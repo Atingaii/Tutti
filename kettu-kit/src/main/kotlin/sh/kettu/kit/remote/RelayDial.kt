@@ -10,6 +10,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** 中继错峰并发拨号的结果。 */
@@ -52,12 +53,14 @@ enum class RelayAttempt {
  */
 object RelayDial {
     private sealed class DialEvent {
-        data class Joined(val socket: RelaySocket, val relay: String) : DialEvent()
+        data class Joined(val socket: RelaySocket, val relay: String, val attemptId: Int) : DialEvent()
         data class Settled(
             val refusal: RelayRefusal?,
+            val outcome: RelayAttempt?,
             val pinMismatch: Boolean = false,
             val sendsToken: Boolean = true,
             val tierIndex: Int = -1,
+            val attemptId: Int = -1,
         ) : DialEvent()
         data class Stagger(val marker: Int) : DialEvent()
         data object Timeout : DialEvent()
@@ -112,8 +115,14 @@ object RelayDial {
         var completedResult: RelayDialResult? = null
         try {
             coroutineScope {
-                val events = Channel<DialEvent>(Channel.UNLIMITED)
+                val events = Channel<DialEvent>(Channel.UNLIMITED) { undelivered ->
+                    if (undelivered is DialEvent.Joined) {
+                        undelivered.socket.close()
+                    }
+                }
                 val jobs = ArrayList<Job>()
+                var nextAttemptId = 0
+                val inFlight = LinkedHashMap<Int, String>()
                 var nextIndex = 0
                 var nextTierIdx = 0
                 var frontierTierIdx = -1
@@ -139,110 +148,143 @@ object RelayDial {
                     return RelayDialResult.Unreachable
                 }
 
-                fun launchAttempt(endpoint: RelayEndpoint, tierIndex: Int = -1): Job = launch {
-                    val relayOrigin = endpoint.origin
-                    val url = Relay.socketUrl(relayOrigin, Relay.connectPath(id))
-                    val socket = if (url != null) {
-                        try {
-                            open(url, endpoint.pin)
-                        } catch (_: Throwable) {
+                fun launchAttempt(endpoint: RelayEndpoint, tierIndex: Int = -1): Job {
+                    val attemptId = nextAttemptId++
+                    inFlight[attemptId] = endpoint.origin
+                    return launch {
+                        val relayOrigin = endpoint.origin
+                        val url = Relay.socketUrl(relayOrigin, Relay.connectPath(id))
+                        val socket = if (url != null) {
+                            try {
+                                open(url, endpoint.pin)
+                            } catch (_: Throwable) {
+                                null
+                            }
+                        } else {
                             null
                         }
-                    } else {
-                        null
-                    }
-                    if (socket == null) {
-                        attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                        events.trySend(DialEvent.Settled(null, sendsToken = endpoint.sendsToken, tierIndex = tierIndex))
-                        return@launch
-                    }
-                    try {
-                        currentCoroutineContext().ensureActive()
-                        socket.open()
-                        currentCoroutineContext().ensureActive()
-                        // Security invariant: NEVER send Kettu tokens to self-hosted relays (`sendsToken == false`).
-                        val effectiveToken = endpoint.credential(token)
-                        socket.send(RelaySocketMessage.Text(Relay.connectMessage(effectiveToken)))
-                    } catch (e: CancellationException) {
-                        socket.close()
-                        throw e
-                    } catch (e: RelaySocketClosedException) {
-                        socket.close()
-                        val httpRefusal = refusalFromHttpStatus(e.httpStatus)
-                        if (httpRefusal != null) {
-                            attempted(relayOrigin, RelayAttempt.ANSWERED)
-                            events.trySend(DialEvent.Settled(httpRefusal, sendsToken = endpoint.sendsToken, tierIndex = tierIndex))
-                        } else {
-                            attempted(relayOrigin, RelayAttempt.UNREACHABLE)
+                        if (socket == null) {
+                            val outcome = if (currentCoroutineContext().isActive) RelayAttempt.UNREACHABLE else null
                             events.trySend(
                                 DialEvent.Settled(
                                     null,
-                                    pinMismatch = isPinFailure(endpoint.pin, e),
+                                    outcome = outcome,
                                     sendsToken = endpoint.sendsToken,
                                     tierIndex = tierIndex,
+                                    attemptId = attemptId,
                                 ),
                             )
+                            return@launch
                         }
-                        return@launch
-                    } catch (e: Throwable) {
-                        socket.close()
-                        attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                        events.trySend(
-                            DialEvent.Settled(
-                                null,
-                                pinMismatch = isPinFailure(endpoint.pin, e),
-                                sendsToken = endpoint.sendsToken,
-                                tierIndex = tierIndex,
-                            ),
-                        )
-                        return@launch
-                    }
-                    try {
-                        while (true) {
+                        try {
                             currentCoroutineContext().ensureActive()
-                            val msg = socket.receive()
-                            if (msg is RelaySocketMessage.Text && Relay.isJoined(msg.text)) {
-                                attempted(relayOrigin, RelayAttempt.JOINED)
-                                if (!events.trySend(DialEvent.Joined(socket, relayOrigin)).isSuccess) {
-                                    socket.close()
-                                }
-                                return@launch
+                            socket.open()
+                            currentCoroutineContext().ensureActive()
+                            // Security invariant: NEVER send Kettu tokens to self-hosted relays (`sendsToken == false`).
+                            val effectiveToken = endpoint.credential(token)
+                            socket.send(RelaySocketMessage.Text(Relay.connectMessage(effectiveToken)))
+                        } catch (e: CancellationException) {
+                            socket.close()
+                            throw e
+                        } catch (e: RelaySocketClosedException) {
+                            socket.close()
+                            val httpRefusal = refusalFromHttpStatus(e.httpStatus)
+                            val active = currentCoroutineContext().isActive
+                            if (httpRefusal != null) {
+                                events.trySend(
+                                    DialEvent.Settled(
+                                        httpRefusal,
+                                        outcome = if (active) RelayAttempt.ANSWERED else null,
+                                        sendsToken = endpoint.sendsToken,
+                                        tierIndex = tierIndex,
+                                        attemptId = attemptId,
+                                    ),
+                                )
+                            } else {
+                                events.trySend(
+                                    DialEvent.Settled(
+                                        null,
+                                        outcome = if (active) RelayAttempt.UNREACHABLE else null,
+                                        pinMismatch = isPinFailure(endpoint.pin, e),
+                                        sendsToken = endpoint.sendsToken,
+                                        tierIndex = tierIndex,
+                                        attemptId = attemptId,
+                                    ),
+                                )
                             }
-                        }
-                    } catch (e: CancellationException) {
-                        socket.close()
-                        throw e
-                    } catch (e: RelaySocketClosedException) {
-                        socket.close()
-                        val httpRefusal = refusalFromHttpStatus(e.httpStatus)
-                        if (e.code == null && e.cause != null && httpRefusal == null) {
-                            // A transport failure without a WebSocket close code means the network
-                            // dropped, not that the relay reported the computer as offline.
-                            attempted(relayOrigin, RelayAttempt.UNREACHABLE)
+                            return@launch
+                        } catch (e: Throwable) {
+                            socket.close()
+                            val outcome = if (currentCoroutineContext().isActive) RelayAttempt.UNREACHABLE else null
                             events.trySend(
                                 DialEvent.Settled(
                                     null,
+                                    outcome = outcome,
                                     pinMismatch = isPinFailure(endpoint.pin, e),
                                     sendsToken = endpoint.sendsToken,
                                     tierIndex = tierIndex,
+                                    attemptId = attemptId,
                                 ),
                             )
-                        } else {
-                            attempted(relayOrigin, RelayAttempt.ANSWERED)
-                            val refusal = RelayRefusal.fromCloseCode(e.code) ?: httpRefusal ?: RelayRefusal.OFFLINE
-                            events.trySend(DialEvent.Settled(refusal, sendsToken = endpoint.sendsToken, tierIndex = tierIndex))
+                            return@launch
                         }
-                    } catch (e: Throwable) {
-                        socket.close()
-                        attempted(relayOrigin, RelayAttempt.UNREACHABLE)
-                        events.trySend(
-                            DialEvent.Settled(
-                                null,
-                                pinMismatch = isPinFailure(endpoint.pin, e),
-                                sendsToken = endpoint.sendsToken,
-                                tierIndex = tierIndex,
-                            ),
-                        )
+                        try {
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val msg = socket.receive()
+                                if (msg is RelaySocketMessage.Text && Relay.isJoined(msg.text)) {
+                                    if (!events.trySend(DialEvent.Joined(socket, relayOrigin, attemptId)).isSuccess) {
+                                        socket.close()
+                                    }
+                                    return@launch
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            socket.close()
+                            throw e
+                        } catch (e: RelaySocketClosedException) {
+                            socket.close()
+                            val httpRefusal = refusalFromHttpStatus(e.httpStatus)
+                            val active = currentCoroutineContext().isActive
+                            if (e.code == null && e.cause != null && httpRefusal == null) {
+                                // A transport failure without a WebSocket close code means the network
+                                // dropped, not that the relay reported the computer as offline.
+                                events.trySend(
+                                    DialEvent.Settled(
+                                        null,
+                                        outcome = if (active) RelayAttempt.UNREACHABLE else null,
+                                        pinMismatch = isPinFailure(endpoint.pin, e),
+                                        sendsToken = endpoint.sendsToken,
+                                        tierIndex = tierIndex,
+                                        attemptId = attemptId,
+                                    ),
+                                )
+                            } else {
+                                val refusal = RelayRefusal.fromCloseCode(e.code) ?: httpRefusal ?: RelayRefusal.OFFLINE
+                                events.trySend(
+                                    DialEvent.Settled(
+                                        refusal,
+                                        outcome = if (active) RelayAttempt.ANSWERED else null,
+                                        sendsToken = endpoint.sendsToken,
+                                        tierIndex = tierIndex,
+                                        attemptId = attemptId,
+                                    ),
+                                )
+                            }
+                        } catch (e: Throwable) {
+                            socket.close()
+                            val outcome = if (currentCoroutineContext().isActive) RelayAttempt.UNREACHABLE else null
+                            events.trySend(
+                                DialEvent.Settled(
+                                    null,
+                                    outcome = outcome,
+                                    pinMismatch = isPinFailure(endpoint.pin, e),
+                                    sendsToken = endpoint.sendsToken,
+                                    tierIndex = tierIndex,
+                                    attemptId = attemptId,
+                                ),
+                            )
+                        }
                     }
                 }
 
@@ -292,9 +334,17 @@ object RelayDial {
                     while (chosen == null) {
                         when (val event = events.receive()) {
                             is DialEvent.Joined -> {
+                                if (inFlight.remove(event.attemptId) != null) {
+                                    attempted(event.relay, RelayAttempt.JOINED)
+                                }
                                 chosen = RelayDialResult.Joined(event.socket, event.relay)
+                                completedResult = chosen
                             }
                             is DialEvent.Settled -> {
+                                val origin = inFlight.remove(event.attemptId)
+                                if (origin != null && event.outcome != null) {
+                                    attempted(origin, event.outcome)
+                                }
                                 unsettled -= 1
                                 if (event.refusal != null) {
                                     if (event.sendsToken) {
@@ -329,6 +379,14 @@ object RelayDial {
                                 }
                             }
                             DialEvent.Timeout -> {
+                                // Started relays that never answered still count as failed on round
+                                // timeout, so the next round moves past them instead of repeating them.
+                                if (currentCoroutineContext().isActive) {
+                                    for (origin in inFlight.values.toList()) {
+                                        attempted(origin, RelayAttempt.UNREACHABLE)
+                                    }
+                                    inFlight.clear()
+                                }
                                 chosen = verdict()
                             }
                         }

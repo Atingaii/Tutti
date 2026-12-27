@@ -84,6 +84,7 @@ class BotAVAndPagesStateLogicTest {
             exportFormatsForKind(ArtifactKind.DOCUMENT),
         )
         assertEquals(listOf(ArtifactExportFormat.POWERPOINT), exportFormatsForKind(ArtifactKind.SLIDES))
+        assertEquals(emptyList<ArtifactExportFormat>(), exportFormatsForKind(ArtifactKind.UNKNOWN))
 
         assertEquals("Q2-Report.pdf", sanitizeExportFileName("Q2/Report", "pdf"))
         assertEquals("spec.md", sanitizeExportFileName("spec.md", "md"))

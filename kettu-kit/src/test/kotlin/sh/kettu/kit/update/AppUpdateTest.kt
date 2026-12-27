@@ -69,4 +69,58 @@ class AppUpdateTest {
             AppUpdateHelper.buildUserAgent("v0.0.3", "arm64-v8a"),
         )
     }
+
+    @Test
+    fun `rejects over-long numeric version segments and compares prereleases by semver rules`() {
+        val overflowVersion = "99999999999999999999.0.0"
+        assertFalse(AppUpdateHelper.isValidVersion(overflowVersion))
+        assertFalse(AppUpdateHelper.isNewer(overflowVersion, "0.0.42"))
+        assertFalse(AppUpdateHelper.isValidVersion("1.0.0-alpha..1"))
+        assertFalse(AppUpdateHelper.isValidVersion("1.0.0-.alpha"))
+        assertFalse(AppUpdateHelper.isValidVersion("1.0.0-alpha."))
+        assertFalse(AppUpdateHelper.isValidVersion("1.0.0-"))
+
+        val validSha = "b".repeat(64)
+        val overflowJson = """
+            {
+              "version": "$overflowVersion",
+              "tag": "v$overflowVersion",
+              "publishedAt": 1795620000000,
+              "url": "https://tutti.sparkon.cn/workspace/android/download/v1/Tutti.apk",
+              "size": 1024,
+              "sha256": "$validSha"
+            }
+        """.trimIndent()
+        assertNull(AppUpdateHelper.parseLatestJson(overflowJson))
+
+        // SemVer 2.0.0 section 11.4 precedence chain.
+        val ordered = listOf(
+            "1.0.0-1",
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.10",
+            "1.0.0-beta.11",
+            "1.0.0-beta.99999999999999999999",
+            "1.0.0-rc.1",
+            "1.0.0",
+        )
+        for (i in ordered.indices) {
+            assertEquals(0, AppUpdateHelper.compareVersions(ordered[i], ordered[i]))
+            for (j in (i + 1) until ordered.size) {
+                assertTrue(
+                    AppUpdateHelper.compareVersions(ordered[j], ordered[i]) > 0,
+                    "Expected ${ordered[j]} > ${ordered[i]}",
+                )
+                assertTrue(
+                    AppUpdateHelper.compareVersions(ordered[i], ordered[j]) < 0,
+                    "Expected ${ordered[i]} < ${ordered[j]}",
+                )
+                assertTrue(AppUpdateHelper.isNewer(ordered[j], ordered[i]))
+                assertFalse(AppUpdateHelper.isNewer(ordered[i], ordered[j]))
+            }
+        }
+    }
 }

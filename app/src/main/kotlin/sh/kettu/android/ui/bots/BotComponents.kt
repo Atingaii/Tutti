@@ -1,7 +1,5 @@
 package cn.sparkon.tutti.ui.bots
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -30,7 +28,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,8 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -55,8 +50,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import cn.sparkon.tutti.R
 import cn.sparkon.tutti.app.BotSortMode
 import cn.sparkon.tutti.app.HostModel
@@ -87,6 +80,8 @@ import sh.kettu.kit.model.BotRequestStatus
 import sh.kettu.kit.model.BotSessionRef
 import sh.kettu.kit.model.BotStatus
 import sh.kettu.kit.model.BotView
+import sh.kettu.kit.model.PinMenuSpec
+import sh.kettu.kit.model.PinPlace
 import sh.kettu.kit.model.ProjectIcon
 import java.util.Locale
 import kotlin.math.abs
@@ -111,7 +106,8 @@ fun BotAvatarPreset.drawableRes(): Int = when (animalName) {
 
 /**
  * Squircle Bot avatar rendering one of the 12 programmatic flat origami animals,
- * a monogram tile, or an uploaded custom photo (`bots.readAvatar`) with crop support,
+ * a monogram tile, an uploaded custom photo (`bots.readAvatar`) with crop support, or the
+ * still image of an avatar from a pack,
  * plus optional status dot overlay and top-right private lock badge.
  */
 @Composable
@@ -133,12 +129,10 @@ fun BotAvatarView(
     val colors = Palette.colors
     val shape = RoundedCornerShape(size * 0.265f)
 
-    var customBitmap by remember(botId, avatar) { mutableStateOf<ImageBitmap?>(null) }
-    if (avatar is BotAvatar.Image && botId != null && host != null && avatar.file.isNotBlank()) {
-        LaunchedEffect(botId, avatar.file) {
-            val dataUrl = host.loadBotAvatarDataUrl(botId, avatar.file) ?: return@LaunchedEffect
-            customBitmap = withContext(Dispatchers.Default) { decodeDataUrlBitmap(dataUrl) }
-        }
+    val customBitmap = if (host != null && botId != null && avatar.imageFile != null) {
+        rememberBotAvatarImage(host, botId, avatar)
+    } else {
+        null
     }
 
     Box(modifier = modifier.size(size)) {
@@ -214,22 +208,32 @@ fun BotAvatarView(
                                 },
                         )
                     } else {
-                        val initial = name.trim().take(1).uppercase(Locale.ROOT).ifEmpty { "B" }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(BotAvatarPalette.SLATE.tileBackground(colors.isDark)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = initial,
-                                fontSize = (size.value * 0.44f).sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BotAvatarPalette.SLATE.ink(colors.isDark),
-                            )
-                        }
+                        AvatarInitial(name, BotAvatarPalette.SLATE, size)
                     }
                 }
+
+                is BotAvatar.Pack -> {
+                    val bmp = customBitmap
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = name,
+                            contentScale = ContentScale.Crop,
+                            colorFilter = if (offline) {
+                                ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.25f) })
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(avatar.tilePalette.tileBackground(colors.isDark)),
+                        )
+                    } else {
+                        AvatarInitial(name, avatar.tilePalette, size)
+                    }
+                }
+
+                is BotAvatar.Unknown -> AvatarInitial(name, BotAvatarPalette.SLATE, size)
             }
         }
 
@@ -290,15 +294,23 @@ fun BotAvatarView(
     }
 }
 
-private fun decodeDataUrlBitmap(dataUrl: String): ImageBitmap? {
-    val comma = dataUrl.indexOf(',')
-    if (comma < 0) return null
-    val b64 = dataUrl.substring(comma + 1).trim()
-    if (b64.isEmpty()) return null
-    return runCatching {
-        val bytes = Base64.decode(b64, Base64.DEFAULT)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-    }.getOrNull()
+/** The Bot's first letter, for an avatar whose image is not here yet or whose kind is unknown. */
+@Composable
+private fun AvatarInitial(name: String, palette: BotAvatarPalette, size: Dp) {
+    val isDark = Palette.colors.isDark
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.tileBackground(isDark)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = name.trim().take(1).uppercase(Locale.ROOT).ifEmpty { "B" },
+            fontSize = (size.value * 0.44f).sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.ink(isDark),
+        )
+    }
 }
 
 // ============================================================================
@@ -1162,8 +1174,10 @@ private fun BotSortChoiceItem(
 @Composable
 internal fun BotActionSheet(
     item: ScopedBotItem,
+    pinSpec: PinMenuSpec,
     onDismiss: () -> Unit,
-    onTogglePin: () -> Unit,
+    onOpenPinPlaces: () -> Unit,
+    onPinDirect: (PinPlace?) -> Unit,
     onOpenChat: () -> Unit,
     onOpenChannels: (() -> Unit)? = null,
     onEdit: (() -> Unit)? = null,
@@ -1222,15 +1236,31 @@ internal fun BotActionSheet(
 
             HorizontalDivider(thickness = 0.5.dp, color = colors.line)
 
-            BotSheetActionRow(
-                icon = if (item.isPinned) KettuIcon.Unpin else KettuIcon.Pin,
-                label = if (item.isPinned) KettuStrings.t("Unpin Bot") else KettuStrings.t("Pin Bot"),
-                iconTint = if (item.isPinned) colors.ink2 else colors.usageOrange,
-                onClick = {
-                    onTogglePin()
-                    onDismiss()
-                },
-            )
+            when (pinSpec) {
+                is PinMenuSpec.PlainToggle -> {
+                    BotSheetActionRow(
+                        icon = if (pinSpec.isPinned) KettuIcon.Unpin else KettuIcon.Pin,
+                        label = if (pinSpec.isPinned) KettuStrings.t("Unpin") else KettuStrings.t("Pin"),
+                        iconTint = if (pinSpec.isPinned) colors.ink2 else colors.usageOrange,
+                        onClick = {
+                            onDismiss()
+                            onPinDirect(if (pinSpec.isPinned) null else pinSpec.targetPlace)
+                        },
+                    )
+                }
+                is PinMenuSpec.Places -> {
+                    BotSheetActionRow(
+                        icon = KettuIcon.Pin,
+                        label = KettuStrings.t("Pin"),
+                        iconTint = if (item.isPinned) colors.usageOrange else colors.ink2,
+                        trailingIcon = KettuIcon.ChevronRight,
+                        onClick = {
+                            onDismiss()
+                            onOpenPinPlaces()
+                        },
+                    )
+                }
+            }
             BotSheetActionRow(
                 icon = KettuIcon.Chat,
                 label = KettuStrings.t("Open chat"),
@@ -1297,8 +1327,10 @@ private fun BotSheetActionRow(
     label: String,
     iconTint: Color = Palette.colors.ink2,
     textColor: Color = Palette.colors.ink,
+    trailingIcon: KettuIcon? = null,
     onClick: () -> Unit,
 ) {
+    val colors = Palette.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1309,6 +1341,14 @@ private fun BotSheetActionRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         KettuIconView(icon = icon, size = 18.dp, tint = iconTint)
-        Text(text = label, style = KettuType.body, color = textColor)
+        Text(
+            text = label,
+            style = KettuType.body,
+            color = textColor,
+            modifier = Modifier.weight(1f),
+        )
+        if (trailingIcon != null) {
+            KettuIconView(icon = trailingIcon, size = 14.dp, tint = colors.faint)
+        }
     }
 }

@@ -33,6 +33,7 @@ import sh.kettu.kit.client.answerSurfaceAccess
 import sh.kettu.kit.client.answerWorkflowSuggestion
 import sh.kettu.kit.client.botDeliveryAction
 import sh.kettu.kit.client.declineComputerSetup
+import sh.kettu.kit.client.declineFileAccess
 import sh.kettu.kit.client.genUiDismiss
 import sh.kettu.kit.client.respondWithValues
 import sh.kettu.kit.core.HostRpcException
@@ -65,6 +66,10 @@ import sh.kettu.kit.model.SurfaceAccessEntry
 import sh.kettu.kit.model.ThreadEntry
 import sh.kettu.kit.model.ThreadRequest
 import sh.kettu.kit.model.WorkflowSuggestion
+import java.util.concurrent.ConcurrentHashMap
+
+/** How long the computer may take to drop what [RequestAnswerer.givenHere] answered. */
+private const val GIVEN_HERE_MS = 10_000L
 
 /** What one session's requests look like after the answers given on this device. */
 data class SessionAnswers(
@@ -85,7 +90,7 @@ data class SessionAnswers(
 /**
  * Sends the answers to one computer's requests, wherever they are given: a session's dock, Home's
  * Needs you card or a notification. A request hides as soon as its answer goes and comes back,
- * with why, if the answer fails; one answered first on another device stays gone without a word.
+ * with why, if the answer fails; one that was gone already stays gone, and [gone] says so.
  * The computer never asks twice under one request id, so a request answered here stays hidden.
  */
 class RequestAnswerer(
@@ -97,6 +102,9 @@ class RequestAnswerer(
     private val answered: (sessionId: String) -> Unit = {},
     /** Whenever what the session's requests look like changes. */
     private val changed: (sessionId: String, answers: SessionAnswers) -> Unit = { _, _ -> },
+    private val now: () -> Long = System::currentTimeMillis,
+    /** When the computer said that a request of the session no longer waits, so the answer did nothing. */
+    private val gone: (sessionId: String) -> Unit = {},
 ) {
     private val _state = MutableStateFlow<Map<String, SessionAnswers>>(emptyMap())
 
@@ -105,6 +113,36 @@ class RequestAnswerer(
 
     /** Answers on their way, a verification included, so a second tap sends nothing. */
     private val sending = mutableSetOf<Pair<String, String>>()
+
+    /** Returns true while an answer for [requestId] in [sessionId] is already in flight. */
+    fun isSending(sessionId: String, requestId: String): Boolean = (sessionId to requestId) in sending
+
+    /** Until when an answer given outside [answer] counts as given here, by what it answers. */
+    private val givenHere = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Runs [send], which answers what [key] names by its own call rather than through [answer], so
+     * that a page which sees it go knows it was not handled elsewhere. A failed one does not count.
+     */
+    suspend fun <T> givenHere(key: String, send: suspend () -> Result<T>): Result<T> {
+        givenHere[key] = Long.MAX_VALUE
+        var sent = false
+        try {
+            return send().also { sent = it.isSuccess }
+        } finally {
+            if (sent) givenHere[key] = now() + GIVEN_HERE_MS else givenHere.remove(key)
+        }
+    }
+
+    /** Whether what [key] names has just been answered through [givenHere]. */
+    fun wasGivenHere(key: String): Boolean = givenHere[key]?.let { now() < it } == true
+
+    /** Whether this device answered [request], now that it no longer waits. */
+    fun answeredHere(sessionId: String, request: ThreadRequest): Boolean =
+        of(sessionId).hides(request) ||
+            wasGivenHere(request.answerKey) ||
+            (request is ThreadRequest.BotDelivery && wasGivenHere(request.entry.requestId)) ||
+            (request is ThreadRequest.BotChannelReply && wasGivenHere(request.entry.replyId))
 
     fun of(sessionId: String): SessionAnswers = _state.value[sessionId] ?: SessionAnswers()
 
@@ -121,6 +159,7 @@ class RequestAnswerer(
         skipVerification: Boolean = false,
         fallbackOnRestricted: (suspend () -> Any?)? = null,
         onRestrictedFailure: (() -> Unit)? = null,
+        onAccepted: () -> Unit = {},
         onFailed: (String) -> Unit = {},
         onSettled: () -> Unit = {},
         onAnswered: (Any?) -> Unit = {},
@@ -134,6 +173,7 @@ class RequestAnswerer(
             skipVerification = skipVerification,
             fallbackOnRestricted = fallbackOnRestricted,
             onRestrictedFailure = onRestrictedFailure,
+            onAccepted = onAccepted,
             onFailed = onFailed,
             onSettled = onSettled,
             onAnswered = onAnswered,
@@ -157,6 +197,7 @@ class RequestAnswerer(
         fallbackSessionId: String? = null,
         skipVerification: Boolean = false,
         onRestrictedFailure: (() -> Unit)? = null,
+        onAccepted: () -> Unit = {},
         onFailed: (String) -> Unit = {},
         onSettled: () -> Unit = {},
         onAnswered: (Any?) -> Unit = {},
@@ -177,13 +218,14 @@ class RequestAnswerer(
             skipVerification = skipVerification,
             fallbackOnRestricted = fallbackCall,
             onRestrictedFailure = onRestrictedFailure,
+            onAccepted = onAccepted,
             onFailed = onFailed,
             onSettled = onSettled,
             onAnswered = onAnswered,
         )
     }
 
-    /** Sends [call] as the answer to the request [requestId] names, its [answerKey]. */
+    /** Sends [call] as the answer to the request [requestId] names, its [answerKey]. [onGone] takes the place of [gone]. */
     fun send(
         sessionId: String,
         requestId: String,
@@ -192,12 +234,15 @@ class RequestAnswerer(
         skipVerification: Boolean = false,
         fallbackOnRestricted: (suspend () -> Any?)? = null,
         onRestrictedFailure: (() -> Unit)? = null,
+        onAccepted: () -> Unit = {},
         onFailed: (String) -> Unit = {},
+        onGone: () -> Unit = { gone(sessionId) },
         onSettled: () -> Unit = {},
         onAnswered: (Any?) -> Unit = {},
     ): Boolean {
         val key = sessionId to requestId
         if (!sending.add(key)) return false
+        onAccepted()
         scope.launch {
             try {
                 if (allows && !skipVerification && !mayAllow()) return@launch
@@ -209,7 +254,10 @@ class RequestAnswerer(
                     throw e
                 } catch (e: Throwable) {
                     // Answered first on another device, or ended: nothing waits for this answer any more.
-                    if (e is HostRpcException && e.code == "not_found") return@launch
+                    if (e is HostRpcException && e.code == "not_found") {
+                        onGone()
+                        return@launch
+                    }
                     if (e is HostRpcException && e.code == "restricted") {
                         if (fallbackOnRestricted != null) {
                             try {
@@ -221,7 +269,10 @@ class RequestAnswerer(
                                 edit(sessionId) { it.copy(hidden = it.hidden - requestId) }
                                 throw fe
                             } catch (fe: Throwable) {
-                                if (fe is HostRpcException && fe.code == "not_found") return@launch
+                                if (fe is HostRpcException && fe.code == "not_found") {
+                                    onGone()
+                                    return@launch
+                                }
                                 onRestrictedFailure?.invoke()
                                 val words = failureWords(fe, computerName())
                                 edit(sessionId) { it.copy(hidden = it.hidden - requestId, failures = it.failures + (requestId to words)) }
@@ -269,12 +320,21 @@ val ThreadRequest.answerKey: String
         // 同一 ssh_exec 条目会先后经历 exec 审批与 rollout 试跑确认，必须使用不同键防止第二阶段被误隐藏
         is ThreadRequest.SshExec -> "${entry.id}:exec"
         is ThreadRequest.SshRollout -> "${entry.id}:rollout"
+        is ThreadRequest.FileAccess -> "file_access:${entry.id}"
         else -> id
     }
 
 /** The requests among [entries] that still wait for an answer, oldest first. */
-internal fun waitingRequests(entries: List<ThreadEntry>): List<ThreadRequest> =
-    entries.mapNotNull { it.toPendingRequest() }
+internal fun waitingRequests(
+    entries: List<ThreadEntry>,
+    botRequests: List<sh.kettu.kit.model.BotRequest> = emptyList(),
+): List<ThreadRequest> {
+    if (botRequests.isEmpty()) return entries.mapNotNull { it.toPendingRequest() }
+    val liveById = botRequests.associateBy { it.id }
+    return entries.mapNotNull { entry ->
+        entry.toPendingRequest { requestId -> liveById[requestId]?.delivery }
+    }
+}
 
 /** The answer a request's card gives, as the call that sends it; null when it names nothing the request offers. */
 internal fun answerCall(
@@ -524,6 +584,9 @@ internal fun answerCall(
             })
         }
     }
+    is ThreadRequest.FileAccess -> {
+        ({ client -> client.declineFileAccess(sessionId, request.entry.id) })
+    }
 }
 
 private fun permissionCall(
@@ -552,8 +615,10 @@ internal fun failureWords(error: Throwable, computer: String): String {
         error.code == "host_restarted" -> KettuStrings.tf("The connection to %@ dropped. Try again once it's back.", computer)
         error.code == "unknown_method" || error.code == "method_not_found" ->
             KettuStrings.tf("%@ can't do this yet. Update Kettu on it, then try again.", computer)
-        error.code == "busy" && error.message.isBlank() ->
+        error.code == "busy" && (error.message.isBlank() || error.message.equals("busy", ignoreCase = true)) ->
             KettuStrings.tf("%@ is busy with this right now. Try again in a moment.", computer)
+        error.code == "restricted" && error.isOfficialRelayRestricted ->
+            KettuStrings.t("Remote Desktop is not available over the Community Sponsored Pool or main relay. Connect on the same network, via VPN, peer-to-peer, Official Relay, or a self-hosted relay.")
         error.message.isNotBlank() -> error.message
         else -> KettuStrings.t("Something went wrong on this phone. Try again.")
     }
@@ -608,6 +673,7 @@ internal fun answerAllows(request: ThreadRequest, decision: String, payload: Map
         is ThreadRequest.WorkflowProposal,
         is ThreadRequest.GenUi,
         is ThreadRequest.Decision,
+        is ThreadRequest.FileAccess,
         -> false
     }
 

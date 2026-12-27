@@ -4,6 +4,7 @@ import sh.kettu.kit.remote.AccountHost
 import sh.kettu.kit.remote.HostRelay
 import sh.kettu.kit.remote.KnownHostStore
 import sh.kettu.kit.remote.Relay
+import sh.kettu.kit.remote.RelayGroup
 import sh.kettu.kit.remote.RelayRegionService
 import sh.kettu.kit.remote.RemoteChannel
 
@@ -18,6 +19,8 @@ object OfflineRelayAutoHeal {
     interface ChannelHandle {
         val isOnline: Boolean
         fun healOfflineRelay(relay: HostRelay, lastRelay: String?): Boolean
+        fun healOfflineRelay(relay: HostRelay, lastRelay: String?, hasNewRegional: Boolean): Boolean =
+            healOfflineRelay(relay, lastRelay)
     }
 
     /** Builds the merged [HostRelay] and preferred `lastRelay` for a paired host from discovery. */
@@ -28,18 +31,30 @@ object OfflineRelayAutoHeal {
         isOfficialOrigin: (String) -> Boolean = { Relay.isTrusted(it, main) },
     ): Pair<HostRelay, String?> {
         val normalizedMain = Relay.origin(main) ?: main
-        val preservedOwn = existing?.ownEndpoint(normalizedMain, isOfficialOrigin)
+        val preservedOwns = existing?.ownEndpoints(normalizedMain, isOfficialOrigin).orEmpty()
+        val preservedOwn = preservedOwns.firstOrNull()
+        val allowMain = existing?.groups?.let { RelayGroup.COMMUNITY in it } ?: true
         val discoveredOrigins = discovered.relays.mapNotNull { Relay.origin(it) }.distinct()
-        val trustedUrls = discoveredOrigins.filter { Relay.isTrusted(it, normalizedMain) }
-        val officialUrls = (trustedUrls + normalizedMain).distinct().take(4)
+        val trustedUrls = discoveredOrigins.filter { origin ->
+            Relay.isTrusted(origin, normalizedMain) && (allowMain || origin != normalizedMain)
+        }
+        val officialUrls = if (allowMain) {
+            (trustedUrls + normalizedMain).distinct().take(4)
+        } else {
+            trustedUrls.distinct().take(4)
+        }
         val merged = HostRelay(
             id = discovered.relayId,
             urls = officialUrls,
             pin = null,
             own = preservedOwn,
+            owns = preservedOwns.takeIf { it.isNotEmpty() },
+            groups = existing?.groups,
+            policy = existing?.policy,
         )
-        val preferredLast = discoveredOrigins.firstOrNull { it != normalizedMain }
-            ?: discoveredOrigins.firstOrNull()
+        val candidateOrigins = if (allowMain) discoveredOrigins else discoveredOrigins.filter { it != normalizedMain }
+        val preferredLast = candidateOrigins.firstOrNull { it != normalizedMain }
+            ?: candidateOrigins.firstOrNull()
         return merged to preferredLast
     }
 
@@ -78,12 +93,14 @@ object OfflineRelayAutoHeal {
                 isOfficialOrigin = isOfficial,
             )
             val discoveredOrigins = entry.relays.mapNotNull { Relay.origin(it) }.distinct()
-            if (regions != null && discoveredOrigins.isNotEmpty()) {
+            val seededNewRegional = if (regions != null && discoveredOrigins.isNotEmpty()) {
                 regions.seedHostRegions(matched.id, discoveredOrigins)
+            } else {
+                false
             }
 
             if (handle != null) {
-                if (handle.healOfflineRelay(nextRelay, lastRelay)) {
+                if (handle.healOfflineRelay(nextRelay, lastRelay, seededNewRegional)) {
                     healedIds.add(matched.id)
                 }
             } else {
@@ -104,5 +121,8 @@ object OfflineRelayAutoHeal {
 
         override fun healOfflineRelay(relay: HostRelay, lastRelay: String?): Boolean =
             channel.healOfflineRelay(relay = relay, lastRelay = lastRelay)
+
+        override fun healOfflineRelay(relay: HostRelay, lastRelay: String?, hasNewRegional: Boolean): Boolean =
+            channel.healOfflineRelay(relay = relay, lastRelay = lastRelay, hasNewRegional = hasNewRegional)
     }
 }

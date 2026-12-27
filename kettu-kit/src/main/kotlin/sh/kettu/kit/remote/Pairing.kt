@@ -510,6 +510,9 @@ sealed class PairingException(message: String) : Exception(message) {
     /** 当前登录账号与主机账号不一致。 */
     class WrongAccount : PairingException("当前登录的账号与目标主机不一致")
 
+    /** 配对无法存到本机：已配对电脑的文件还没读出来，或写入失败。 */
+    class Storage : PairingException("配对没能存到本机")
+
     /** 账号设备数已达套餐上限，无法接入新的 daemon。 */
     class DeviceLimit(val devices: Int? = null, val maxDevices: Int? = null) :
         PairingException("账号设备数已达上限")
@@ -1169,7 +1172,10 @@ enum class AccountPairingFailure(val rawValue: String) {
     COOLING_DOWN("cooling_down"),
     UPDATE_CLIENT("update_client"),
     UPDATE_HOST("update_host"),
-    VOID("void");
+    VOID("void"),
+
+    /** The pairing could not be stored on this device. */
+    STORAGE("storage");
 
     companion object {
         /** Maps a host `closing.reason` string to a structured discovery pairing failure. */
@@ -1295,6 +1301,11 @@ class AccountPairing(
     }
 
     private suspend fun run() {
+        // A pairing this device cannot store would only leave the computer with a device too many.
+        if (store != null && !store.open()) {
+            fail(AccountPairingFailure.STORAGE)
+            return
+        }
         val (tr, origin) = try {
             connect()
         } catch (e: UnreachedException) {
@@ -1433,7 +1444,7 @@ class AccountPairing(
                 .take(Relay.MAX_REGIONS)
             HostRelay(id = host.relayId, urls = fallbackUrls)
         }
-        val known = KnownHost(
+        val incoming = KnownHost(
             name = welcome.name,
             publicKey = host.publicKey,
             addresses = welcome.addresses,
@@ -1444,10 +1455,20 @@ class AccountPairing(
             lastRelay = origin,
             accountId = if (own != null) null else accountId,
         )
+        val existing = store?.find(incoming.id)
+        val known = if (existing != null) {
+            incoming.preservingLocalStateFrom(
+                existing = existing,
+                preserveExistingOwnRelays = welcome.relay == null,
+                mainOrigin = main,
+            )
+        } else {
+            incoming
+        }
         try {
             store?.save(known)
         } catch (_: Throwable) {
-            fail(AccountPairingFailure.VOID)
+            fail(AccountPairingFailure.STORAGE)
             return
         }
         val tr = mutex.withLock {

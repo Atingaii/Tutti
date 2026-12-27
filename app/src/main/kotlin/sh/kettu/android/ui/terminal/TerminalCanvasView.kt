@@ -103,6 +103,111 @@ object TerminalGridMetrics {
     }
 }
 
+/** Font selection result for drawing a single terminal cell. */
+internal enum class TerminalGlyphFont {
+    PRIMARY,
+    NERD_FONT_ICON,
+    NERD_FONT_POWERLINE,
+}
+
+/**
+ * Codepoint classification and fallback selection for bundled Symbols Nerd Font Mono (v3.5.1).
+ *
+ * Pure JVM helper so fallback routing is verified without Android instrumentation.
+ */
+internal object TerminalNerdFontFallback {
+    /** Returns true for Private Use Area codepoints covered by Symbols Nerd Font Mono v3.5.1. */
+    fun isNerdFontPuaCodePoint(codePoint: Int): Boolean = when (codePoint) {
+        in 0xE000..0xE00A, // Pomicons
+        in 0xE0A0..0xE0A3, // Powerline symbols
+        in 0xE0B0..0xE0C8, // Powerline & Powerline Extra dividers
+        0xE0CA,
+        in 0xE0CC..0xE0D2,
+        0xE0D4,
+        in 0xE0D6..0xE0D7,
+        in 0xE200..0xE2A9, // Font Awesome Extension
+        in 0xE300..0xE3E3, // Weather Icons
+        in 0xE5FA..0xE6BB, // Seti-UI + Custom
+        in 0xE700..0xE958, // Devicons
+        in 0xEA60..0xEA88, // Codicons
+        in 0xEA8A..0xEA8C,
+        in 0xEA8F..0xEAC7,
+        0xEAC9,
+        in 0xEACC..0xEB09,
+        in 0xEB0B..0xEB4E,
+        in 0xEB50..0xEC5E,
+        in 0xEC60..0xEC84,
+        in 0xED00..0xEFCF, // Font Awesome
+        in 0xF000..0xF385, // Font Awesome + Font Logos
+        in 0xF400..0xF533, // Octicons
+        in 0xF0001..0xF1AF0, // Material Design Icons (Supplementary PUA-A)
+        -> true
+        else -> false
+    }
+
+    /** Returns true for full-height Powerline divider glyphs that should span the entire cell. */
+    fun isPowerlineSeparatorCodePoint(codePoint: Int): Boolean = when (codePoint) {
+        in 0xE0B0..0xE0C8,
+        0xE0CA,
+        in 0xE0CC..0xE0D2,
+        0xE0D4,
+        in 0xE0D6..0xE0D7,
+        -> true
+        else -> false
+    }
+
+    /**
+     * Non-PUA symbol codepoints bundled in Symbols Nerd Font Mono (IEC Power Symbols and
+     * Powerline angle ornaments) used only when the primary font chain lacks a glyph.
+     */
+    fun isNerdFontSupplementalSymbol(codePoint: Int): Boolean = when (codePoint) {
+        in 0x23FB..0x23FE, // IEC Power Symbols
+        0x2B58, // Heavy Circle
+        in 0x276C..0x2771, // Angle bracket ornaments
+        -> true
+        else -> false
+    }
+
+    /**
+     * Selects whether a cell's text should be drawn with the primary monospace paint or the
+     * bundled Symbols Nerd Font Mono fallback paint.
+     *
+     * When using the default bundled monospace font (`primaryHasCustomTypeface == false`),
+     * Nerd Font PUA codepoints route directly to the fallback font without probing system fonts.
+     * When a custom theme font is active, `primaryHasGlyph` is consulted first so a user-provided
+     * patched Nerd Font keeps its own glyphs.
+     */
+    fun resolveGlyphFont(
+        text: String,
+        hasNerdFont: Boolean,
+        primaryHasCustomTypeface: Boolean,
+        primaryHasGlyph: () -> Boolean,
+    ): TerminalGlyphFont {
+        if (!hasNerdFont || text.isEmpty()) return TerminalGlyphFont.PRIMARY
+        val cp = Character.codePointAt(text, 0)
+        val charCount = Character.charCount(cp)
+        if (text.length != charCount &&
+            !(text.length == charCount + 1 && text[charCount].code == 0xFE0E)
+        ) {
+            return TerminalGlyphFont.PRIMARY
+        }
+        if (isNerdFontPuaCodePoint(cp)) {
+            if (primaryHasCustomTypeface && primaryHasGlyph()) {
+                return TerminalGlyphFont.PRIMARY
+            }
+            return if (isPowerlineSeparatorCodePoint(cp)) {
+                TerminalGlyphFont.NERD_FONT_POWERLINE
+            } else {
+                TerminalGlyphFont.NERD_FONT_ICON
+            }
+        }
+        if (isNerdFontSupplementalSymbol(cp) && !primaryHasGlyph()) {
+            return TerminalGlyphFont.NERD_FONT_ICON
+        }
+        return TerminalGlyphFont.PRIMARY
+    }
+}
+
 private const val CARET_BG_ARGB: Int = 0xFFF2581B.toInt()
 private const val CARET_FG_ARGB: Int = 0xFFFFFFFF.toInt()
 
@@ -127,6 +232,10 @@ internal fun TerminalCanvasView(
     onGridSizeChanged: (cols: Int, rows: Int) -> Unit,
     onCopyVisibleText: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onTap: (() -> Unit)? = null,
+    caretBg: Color? = null,
+    ansiRemap: Map<Int, Int> = emptyMap(),
+    customTypeface: Typeface? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -134,9 +243,13 @@ internal fun TerminalCanvasView(
     val padVerticalPx = with(density) { 6.dp.toPx() }
     val fontSizePx = with(density) { fontSizeSp.sp.toPx() }
 
-    val monoTypeface = remember(context) {
-        runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull()
+    val monoTypeface = remember(context, customTypeface) {
+        customTypeface
+            ?: runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull()
             ?: Typeface.MONOSPACE
+    }
+    val nerdFontTypeface = remember(context) {
+        runCatching { ResourcesCompat.getFont(context, R.font.symbols_nerd_font_mono) }.getOrNull()
     }
 
     val metrics = remember(monoTypeface, fontSizePx) {
@@ -156,6 +269,19 @@ internal fun TerminalCanvasView(
             style = Paint.Style.FILL
         }
     }
+    val nerdFontPaint = remember(nerdFontTypeface, fontSizePx) {
+        nerdFontTypeface?.let { tf ->
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+                typeface = tf
+                textSize = fontSizePx
+                style = Paint.Style.FILL
+            }
+        }
+    }
+    val nerdFontMetrics = remember(nerdFontPaint) {
+        nerdFontPaint?.fontMetrics
+    }
+    val primaryGlyphCache = remember(monoTypeface) { HashMap<Int, Boolean>() }
     val strokePaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -173,6 +299,7 @@ internal fun TerminalCanvasView(
     val latestOnScrollChange by rememberUpdatedState(onScrollOffsetChange)
     val latestOnGridChanged by rememberUpdatedState(onGridSizeChanged)
     val latestOnCopy by rememberUpdatedState(onCopyVisibleText)
+    val latestOnTap by rememberUpdatedState(onTap)
 
     // 容器宽高或字号变化时重新计算精确 (cols, rows) 并上报
     LaunchedEffect(containerSize, metrics) {
@@ -191,6 +318,7 @@ internal fun TerminalCanvasView(
 
     val defaultBgArgb = defaultBg.toArgb()
     val defaultFgArgb = defaultFg.toArgb()
+    val caretBgArgb = caretBg?.toArgb() ?: CARET_BG_ARGB
 
     Box(
         modifier = modifier
@@ -219,6 +347,7 @@ internal fun TerminalCanvasView(
             }
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onTap = { latestOnTap?.invoke() },
                     onLongPress = {
                         val plain = latestSnapshot.toPlainText()
                         if (plain.isNotBlank()) {
@@ -277,9 +406,9 @@ internal fun TerminalCanvasView(
                             r == snapshot.cursorRow &&
                             (c == snapshot.cursorCol || (c == snapshot.cursorCol + 1 && cell.isContinuation))
                         val resolvedBg = if (isCaretBlock) {
-                            CARET_BG_ARGB
+                            caretBgArgb
                         } else {
-                            resolveCellBg(cell, defaultFgArgb, defaultBgArgb)
+                            resolveCellBg(cell, defaultFgArgb, defaultBgArgb, ansiRemap)
                         }
                         if (resolvedBg != bgRunColor) {
                             if (bgRunStart >= 0 && bgRunColor != defaultBgArgb) {
@@ -323,7 +452,7 @@ internal fun TerminalCanvasView(
                         val resolvedFg = if (isCaretBlock) {
                             CARET_FG_ARGB
                         } else {
-                            resolveCellFg(cell, defaultFgArgb, defaultBgArgb)
+                            resolveCellFg(cell, defaultFgArgb, defaultBgArgb, ansiRemap)
                         }
                         val cellX = padHorizontalPx + c * drawCellW
                         val spanW = drawCellW * cell.width.coerceAtLeast(1)
@@ -381,7 +510,7 @@ internal fun TerminalCanvasView(
                                     c == snapshot.cursorCol
                                 if (curCaretBlock || !isFastAsciiCell(cur)) break
                                 if ((cur.flags and STYLE_TEXT_MASK) != runFlags) break
-                                if (resolveCellFg(cur, defaultFgArgb, defaultBgArgb) != runFg) break
+                                if (resolveCellFg(cur, defaultFgArgb, defaultBgArgb, ansiRemap) != runFg) break
                                 // 若中间单元格带下划线或删除线，在此先补画装饰线
                                 if (c > runStartCol) {
                                     val curX = padHorizontalPx + c * drawCellW
@@ -413,6 +542,48 @@ internal fun TerminalCanvasView(
                             continue
                         }
 
+                        // Built-in Symbols Nerd Font Mono fallback for PUA/Powerline icons
+                        val glyphFont = TerminalNerdFontFallback.resolveGlyphFont(
+                            text = cell.text,
+                            hasNerdFont = nerdFontPaint != null && nerdFontMetrics != null,
+                            primaryHasCustomTypeface = customTypeface != null,
+                            primaryHasGlyph = {
+                                val cp = Character.codePointAt(cell.text, 0)
+                                primaryGlyphCache.getOrPut(cp) { textPaint.hasGlyph(cell.text) }
+                            },
+                        )
+                        if (glyphFont != TerminalGlyphFont.PRIMARY && nerdFontPaint != null && nerdFontMetrics != null) {
+                            nerdFontPaint.color = resolvedFg
+                            val cp = Character.codePointAt(cell.text, 0)
+                            val drawLen = Character.charCount(cp)
+                            val measuredW = nerdFontPaint.measureText(cell.text, 0, drawLen)
+                            val nerdTextH = (nerdFontMetrics.descent - nerdFontMetrics.ascent).coerceAtLeast(1f)
+                            if (glyphFont == TerminalGlyphFont.NERD_FONT_POWERLINE) {
+                                val scaleX = if (measuredW > 0f) spanW / measuredW else 1f
+                                val scaleY = cellH / nerdTextH
+                                canvas.withSave {
+                                    translate(cellX, topY)
+                                    scale(scaleX, scaleY)
+                                    drawText(cell.text, 0, drawLen, 0f, -nerdFontMetrics.ascent, nerdFontPaint)
+                                }
+                            } else {
+                                val uniformScale = if (measuredW > 0f) {
+                                    min(1f, min(spanW / measuredW, cellH / nerdTextH))
+                                } else {
+                                    1f
+                                }
+                                val drawX = cellX + ((spanW - measuredW * uniformScale) / 2f).coerceAtLeast(0f)
+                                val nerdMidY = (nerdFontMetrics.ascent + nerdFontMetrics.descent) * 0.5f
+                                canvas.withSave {
+                                    translate(drawX, topY + cellH * 0.5f)
+                                    scale(uniformScale, uniformScale)
+                                    drawText(cell.text, 0, drawLen, 0f, -nerdMidY, nerdFontPaint)
+                                }
+                            }
+                            c += cell.width.coerceAtLeast(1)
+                            continue
+                        }
+
                         // 非 ASCII / CJK / Emoji / 特殊符号 / 压缩宽度：按单元格精确锚定并防溢格缩放
                         applyTextPaintStyle(textPaint, resolvedFg, cell.bold, cell.italic)
                         val measuredW = textPaint.measureText(cell.text)
@@ -435,7 +606,7 @@ internal fun TerminalCanvasView(
                 if (showCaret && snapshot.cursorStyle != TerminalCursorStyle.BLOCK) {
                     val cx = padHorizontalPx + snapshot.cursorCol * drawCellW
                     val cy = padVerticalPx + snapshot.cursorRow * cellH
-                    bgPaint.color = CARET_BG_ARGB
+                    bgPaint.color = caretBgArgb
                     when (snapshot.cursorStyle) {
                         TerminalCursorStyle.UNDERLINE -> {
                             val barH = max(2f, density.density * 2f)
@@ -507,20 +678,33 @@ private fun isFastAsciiCell(cell: TerminalCell): Boolean {
     return code in 0x21..0x7E
 }
 
-private fun resolveCellFg(cell: TerminalCell, defaultFg: Int, defaultBg: Int): Int {
+private fun remapAnsi(argb: Int, ansiRemap: Map<Int, Int>): Int =
+    if (ansiRemap.isEmpty()) argb else ansiRemap[argb] ?: argb
+
+private fun resolveCellFg(
+    cell: TerminalCell,
+    defaultFg: Int,
+    defaultBg: Int,
+    ansiRemap: Map<Int, Int> = emptyMap(),
+): Int {
     val base = if (cell.inverse) {
-        if (cell.bg == TerminalCell.DEFAULT_COLOR) defaultBg else cell.bg
+        if (cell.bg == TerminalCell.DEFAULT_COLOR) defaultBg else remapAnsi(cell.bg, ansiRemap)
     } else {
-        if (cell.fg == TerminalCell.DEFAULT_COLOR) defaultFg else cell.fg
+        if (cell.fg == TerminalCell.DEFAULT_COLOR) defaultFg else remapAnsi(cell.fg, ansiRemap)
     }
     return if (cell.dim) multiplyAlpha(base, 0.58f) else base
 }
 
-private fun resolveCellBg(cell: TerminalCell, defaultFg: Int, defaultBg: Int): Int =
+private fun resolveCellBg(
+    cell: TerminalCell,
+    defaultFg: Int,
+    defaultBg: Int,
+    ansiRemap: Map<Int, Int> = emptyMap(),
+): Int =
     if (cell.inverse) {
-        if (cell.fg == TerminalCell.DEFAULT_COLOR) defaultFg else cell.fg
+        if (cell.fg == TerminalCell.DEFAULT_COLOR) defaultFg else remapAnsi(cell.fg, ansiRemap)
     } else {
-        if (cell.bg == TerminalCell.DEFAULT_COLOR) defaultBg else cell.bg
+        if (cell.bg == TerminalCell.DEFAULT_COLOR) defaultBg else remapAnsi(cell.bg, ansiRemap)
     }
 
 private fun multiplyAlpha(argb: Int, factor: Float): Int {

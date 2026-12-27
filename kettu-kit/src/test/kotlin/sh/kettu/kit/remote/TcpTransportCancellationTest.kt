@@ -2,13 +2,16 @@ package sh.kettu.kit.remote
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.CoroutineContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,6 +40,7 @@ import java.net.SocketAddress
 import java.net.SocketException
 import java.nio.file.Files
 import java.util.Collections
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -377,11 +381,14 @@ class TcpTransportCancellationTest {
                 relay = hostRelay,
             )
 
-            // 两条路径都能完成 Noise 握手，但主机端故意延迟发送 welcome，
-            // 以便在选出 winner 并送出 hello 后立即 stop() 通道，验证所有已建连接全部关闭。
-            val openedClients = Collections.synchronizedList(mutableListOf<MemoryTransport>())
-            val handshaken = CompletableDeferred<Unit>()
-            val hostJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
+            // 两条路径都能完成 Noise 握手，但主机端故意不回 welcome：
+            // 用确定性屏障确保直连与中继两条路径都进入握手阶段再同时回复握手消息，
+            // 等胜者实际发出 hello 后立即 stop() 通道，验证胜者与败者传输全部关闭且不依赖固定 sleep。
+            val openedClients = CopyOnWriteArrayList<MemoryTransport>()
+            val enteredHandshakeCount = AtomicInteger(0)
+            val releaseHandshakeReply = CompletableDeferred<Unit>()
+            val helloReceived = CompletableDeferred<Unit>()
+            val hostJobs = CopyOnWriteArrayList<kotlinx.coroutines.Job>()
 
             suspend fun handshakeOnlyHost(hostEnd: MemoryTransport) {
                 try {
@@ -391,9 +398,14 @@ class TcpTransportCancellationTest {
                         staticKey = hostKey,
                     )
                     hs.readMessage(hostEnd.receive())
+                    if (enteredHandshakeCount.incrementAndGet() >= 2) {
+                        releaseHandshakeReply.complete(Unit)
+                    }
+                    releaseHandshakeReply.await()
                     hostEnd.send(hs.writeMessage())
-                    handshaken.complete(Unit)
-                    // 不回 welcome，挂起等待客户端取消关闭
+                    // 只有选出的 winner 会在握手后发送 hello；收到后再挂起等待客户端 stop() 关闭。
+                    hostEnd.receive()
+                    helloReceived.complete(Unit)
                     hostEnd.receive()
                 } catch (_: Throwable) {
                 }
@@ -418,7 +430,7 @@ class TcpTransportCancellationTest {
                 deviceKey = { deviceKey },
                 store = KnownHostStore(storeFile),
                 relay = relayAccess,
-                timing = RemoteChannel.Timing(attemptMs = 5_000L),
+                timing = RemoteChannel.Timing(attemptMs = 15_000L),
             ) { _ ->
                 val (devEnd, hostEnd) = MemoryTransport.pair()
                 openedClients.add(devEnd)
@@ -426,25 +438,86 @@ class TcpTransportCancellationTest {
                 devEnd
             }
 
-            channel.start()
-            // 等待至少一条连接完成握手进入等待 welcome 状态
-            withTimeout(15_000L) {
-                handshaken.await()
-            }
-            delay(50L)
-            channel.stop()
-
-            withTimeout(15_000L) {
-                while (openedClients.any { !it.isClosed }) {
-                    delay(10L)
+            try {
+                channel.start()
+                // 等待两条路径都进入握手并选出 winner 发出 hello（进入等待 welcome 状态）
+                withTimeout(15_000L) {
+                    helloReceived.await()
                 }
+                channel.stop()
+
+                withTimeout(15_000L) {
+                    while (openedClients.any { !it.isClosed }) {
+                        delay(10L)
+                    }
+                }
+                assertTrue(openedClients.size >= 2, "应同时打开直连与中继两条传输连接，实际=${openedClients.size}")
+                assertTrue(
+                    openedClients.all { it.isClosed },
+                    "通道停止后所有胜者与败者传输均应关闭，未关闭数=${openedClients.count { !it.isClosed }}",
+                )
+            } finally {
+                releaseHandshakeReply.complete(Unit)
+                channel.stop()
+                for (j in hostJobs) j.cancel()
             }
-            assertTrue(openedClients.isNotEmpty(), "应至少打开过一条传输连接")
-            assertTrue(openedClients.all { it.isClosed }, "通道停止后所有胜者与败者传输均应关闭，未关闭数=${openedClients.count { !it.isClosed }}")
-            for (j in hostJobs) j.cancel()
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `RelayDial dial 在 joined 事件刚移交接收方时被取消也必须关闭 socket 避免泄漏`() = runBlocking {
+        val queue = ArrayDeque<Runnable>()
+        val manualDispatcher = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                queue.addLast(block)
+            }
+        }
+        fun drainQueue() {
+            while (queue.isNotEmpty()) queue.removeFirst().run()
+        }
+
+        val allowJoined = CompletableDeferred<Unit>()
+        val closed = AtomicBoolean(false)
+        val fakeSocket = object : RelaySocket {
+            override suspend fun open() = Unit
+            override fun send(message: RelaySocketMessage) = Unit
+            override suspend fun receive(): RelaySocketMessage {
+                allowJoined.await()
+                return RelaySocketMessage.Text("""{"type":"joined"}""")
+            }
+
+            override suspend fun drained(below: Int) = Unit
+            override fun close() {
+                closed.set(true)
+            }
+        }
+
+        val dialJob = launch(manualDispatcher) {
+            RelayDial.dial(
+                relays = listOf(RelayEndpoint(origin = Relay.MAIN, pin = null, sendsToken = true)),
+                id = Relay.hostId(ByteArray(32) { 0x77 }),
+                token = "tok",
+                timeoutMs = 10_000L,
+                open = { _, _ -> fakeSocket },
+            )
+        }
+        // 排空队列：此时 RelayDial.dial 挂起在 events.receive()，launchAttempt 挂起在 socket.receive()
+        drainQueue()
+
+        // 放行 joined 并只执行 launchAttempt 这一步：
+        // launchAttempt 调用 events.trySend(DialEvent.Joined(fakeSocket)) 把事件直接移交给挂起中的
+        // events.receive() 续体并将 dialJob 的恢复任务入队。
+        allowJoined.complete(Unit)
+        assertTrue(queue.isNotEmpty(), "放行 joined 后应入队 launchAttempt 续体")
+        queue.removeFirst().run()
+
+        // 在 dialJob 的恢复续体真正执行前取消 dialJob，精确命中 Channel onUndeliveredElement 窗口。
+        dialJob.cancel()
+        drainQueue()
+
+        assertTrue(closed.get(), "RelayDial.dial 在 joined 移交窗口被取消时必须关闭已接通的 RelaySocket")
     }
 
     @Test

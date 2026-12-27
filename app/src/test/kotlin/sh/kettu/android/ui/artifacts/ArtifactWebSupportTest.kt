@@ -247,38 +247,207 @@ class ArtifactWebSupportTest {
     }
 
     @Test
-    fun interceptPlanHandlesMainDocumentAssetsFaviconAndBlockedSchemes() {
+    fun artifactSandboxHostIsDeterministicPerHostAndArtifactAndUsesFlatLocalTld() {
+        val hostA1 = artifactSandboxHost("host-1", "art_01AAA")
+        val hostA1Again = artifactSandboxHost("host-1", "art_01AAA")
+        val hostA2 = artifactSandboxHost("host-1", "art_01BBB")
+        val hostB1 = artifactSandboxHost("host-2", "art_01AAA")
+
+        // Deterministic per (hostId, artifactId) so reopening the same artifact retains its own DOM storage.
+        assertEquals(hostA1, hostA1Again)
+        // Distinct artifacts and distinct hosts always receive separate origins.
+        assertFalse(hostA1 == hostA2)
+        assertFalse(hostA1 == hostB1)
+        assertFalse(hostA2 == hostB1)
+
+        // Single-label `.local` TLD ensures artifacts do not share a registrable parent domain.
+        assertTrue(hostA1.matches(Regex("^kettu-art-[0-9a-f]{26}\\.local$")))
+        assertEquals(1, hostA1.count { it == '.' })
+        assertEquals(
+            "https://$hostA1/_kettu/v/2/index.html",
+            buildArtifactSandboxUrl("host-1", "art_01AAA", 2, "index.html"),
+        )
+    }
+
+    @Test
+    fun interceptPlanHandlesMainDocumentAssetsFaviconCdnAllowlistAndOriginIsolation() {
+        val ownHost = artifactSandboxHost("host-1", "art_01AAA")
+        val otherArtifactHost = artifactSandboxHost("host-1", "art_01BBB")
+
         assertEquals(
             ArtifactInterceptPlan.Forbidden,
-            planArtifactIntercept("file", "", "/etc/passwd", 1, "notes.html"),
+            planArtifactIntercept("file", "", "/etc/passwd", ownHost, 1, "notes.html"),
         )
         assertEquals(
             ArtifactInterceptPlan.Forbidden,
-            planArtifactIntercept("content", "media", "/1", 1, "notes.html"),
+            planArtifactIntercept("content", "media", "/1", ownHost, 1, "notes.html"),
         )
         assertEquals(
             ArtifactInterceptPlan.MainDocument,
-            planArtifactIntercept("https", ARTIFACT_SANDBOX_HOST, "/_kettu/v/1/notes.html", 1, "notes.html"),
+            planArtifactIntercept("https", ownHost, "/_kettu/v/1/notes.html", ownHost, 1, "notes.html"),
         )
         assertEquals(
             ArtifactInterceptPlan.StaticFile(1, "kit.css"),
-            planArtifactIntercept("https", ARTIFACT_SANDBOX_HOST, "/_kettu/v/1/kit.css", 1, "notes.html"),
+            planArtifactIntercept("https", ownHost, "/_kettu/v/1/kit.css", ownHost, 1, "notes.html"),
         )
         assertEquals(
             ArtifactInterceptPlan.StaticFile(1, "assets/icon name.svg"),
-            planArtifactIntercept("https", ARTIFACT_SANDBOX_HOST, "/_kettu/v/1/assets/icon%20name.svg", 1, "notes.html"),
+            planArtifactIntercept("https", ownHost, "/_kettu/v/1/assets/icon%20name.svg", ownHost, 1, "notes.html"),
         )
         assertEquals(
             ArtifactInterceptPlan.LocalEmpty(204, "No Content"),
-            planArtifactIntercept("https", ARTIFACT_SANDBOX_HOST, "/favicon.ico", 1, "notes.html"),
+            planArtifactIntercept("https", ownHost, "/favicon.ico", ownHost, 1, "notes.html"),
         )
         assertEquals(
             ArtifactInterceptPlan.LocalEmpty(404, "Not Found"),
-            planArtifactIntercept("https", ARTIFACT_SANDBOX_HOST, "/robots.txt", 1, "notes.html"),
+            planArtifactIntercept("https", ownHost, "/robots.txt", ownHost, 1, "notes.html"),
+        )
+        // Official allowlisted HTTPS CDNs and inline schemes pass through.
+        assertEquals(
+            ArtifactInterceptPlan.PassThrough,
+            planArtifactIntercept("https", "fonts.googleapis.com", "/css2", ownHost, 1, "notes.html"),
         )
         assertEquals(
             ArtifactInterceptPlan.PassThrough,
-            planArtifactIntercept("https", "fonts.googleapis.com", "/css2", 1, "notes.html"),
+            planArtifactIntercept("https", "cdn.jsdelivr.net", "/npm/chart.js", ownHost, 1, "notes.html"),
         )
+        assertEquals(
+            ArtifactInterceptPlan.PassThrough,
+            planArtifactIntercept("data", null, null, ownHost, 1, "notes.html"),
+        )
+        assertEquals(
+            ArtifactInterceptPlan.PassThrough,
+            planArtifactIntercept("blob", null, null, ownHost, 1, "notes.html"),
+        )
+        // Another artifact's origin, non-CDN hosts, cleartext HTTP, non-443 ports, and userinfo are blocked.
+        assertEquals(
+            ArtifactInterceptPlan.Forbidden,
+            planArtifactIntercept("https", otherArtifactHost, "/_kettu/v/1/index.html", ownHost, 1, "notes.html"),
+        )
+        assertEquals(
+            ArtifactInterceptPlan.Forbidden,
+            planArtifactIntercept("https", "example.com", "/pixel.png", ownHost, 1, "notes.html"),
+        )
+        assertEquals(
+            ArtifactInterceptPlan.Forbidden,
+            planArtifactIntercept("http", "fonts.googleapis.com", "/css2", ownHost, 1, "notes.html"),
+        )
+        assertEquals(
+            ArtifactInterceptPlan.Forbidden,
+            planArtifactIntercept("https", "fonts.googleapis.com", "/css2", ownHost, 1, "notes.html", port = 8443),
+        )
+        assertEquals(
+            ArtifactInterceptPlan.Forbidden,
+            planArtifactIntercept("https", "fonts.googleapis.com", "/css2", ownHost, 1, "notes.html", userInfo = "user:pass"),
+        )
+
+        assertTrue(isSameArtifactOriginUri("https", ownHost, -1, null, ownHost))
+        assertTrue(isSameArtifactOriginUri("https", ownHost, 443, "", ownHost))
+        assertFalse(isSameArtifactOriginUri("https", otherArtifactHost, -1, null, ownHost))
+        assertFalse(isSameArtifactOriginUri("https", ownHost, 8443, null, ownHost))
+        assertFalse(isSameArtifactOriginUri("http", ownHost, -1, null, ownHost))
+    }
+
+    @Test
+    fun sandboxedLoadKeyExcludesContainerWidthAndUpdatesScaleWithoutReload() {
+        val sandboxHost = artifactSandboxHost("host-1", "art_01AAA")
+        val initialKey = buildSandboxedArtifactLoadKey(
+            renderRecoveryNonce = 0,
+            sandboxHost = sandboxHost,
+            version = 1,
+            entryPath = "index.html",
+            targetViewportWidth = 1024,
+            preparedHtml = "<html><body>hello</body></html>",
+        )
+        val portraitScale = computeSandboxedArtifactInitialScale(containerWidthPx = 1080, targetViewportWidth = 1024)
+        assertEquals(105, portraitScale)
+
+        val firstPlan = planSandboxedArtifactWebUpdate(
+            lastLoadedKey = null,
+            lastAppliedScale = null,
+            nextLoadKey = initialKey,
+            nextScalePct = portraitScale,
+        )
+        assertTrue(firstPlan.shouldReload)
+        assertTrue(firstPlan.shouldUpdateScale)
+
+        // Rotation or split-screen resize changes width only: keep document loaded, update scale only.
+        val landscapeScale = computeSandboxedArtifactInitialScale(containerWidthPx = 2400, targetViewportWidth = 1024)
+        assertEquals(234, landscapeScale)
+        val resizePlan = planSandboxedArtifactWebUpdate(
+            lastLoadedKey = initialKey,
+            lastAppliedScale = portraitScale,
+            nextLoadKey = buildSandboxedArtifactLoadKey(
+                renderRecoveryNonce = 0,
+                sandboxHost = sandboxHost,
+                version = 1,
+                entryPath = "/index.html",
+                targetViewportWidth = 1024,
+                preparedHtml = "<html><body>hello</body></html>",
+            ),
+            nextScalePct = landscapeScale,
+        )
+        assertFalse(resizePlan.shouldReload)
+        assertTrue(resizePlan.shouldUpdateScale)
+
+        // Unrelated recomposition with identical width neither reloads nor resets scale.
+        val noopPlan = planSandboxedArtifactWebUpdate(
+            lastLoadedKey = initialKey,
+            lastAppliedScale = landscapeScale,
+            nextLoadKey = initialKey,
+            nextScalePct = landscapeScale,
+        )
+        assertFalse(noopPlan.shouldReload)
+        assertFalse(noopPlan.shouldUpdateScale)
+
+        // Responsive mobile mode keeps scale at 0 across width changes without reloading.
+        val mobileKey = buildSandboxedArtifactLoadKey(
+            renderRecoveryNonce = 0,
+            sandboxHost = sandboxHost,
+            version = 1,
+            entryPath = "index.html",
+            targetViewportWidth = null,
+            preparedHtml = "<html><body>mobile</body></html>",
+        )
+        assertEquals(0, computeSandboxedArtifactInitialScale(containerWidthPx = 1080, targetViewportWidth = null))
+        assertEquals(0, computeSandboxedArtifactInitialScale(containerWidthPx = 1920, targetViewportWidth = null))
+        val mobileResize = planSandboxedArtifactWebUpdate(
+            lastLoadedKey = mobileKey,
+            lastAppliedScale = 0,
+            nextLoadKey = mobileKey,
+            nextScalePct = 0,
+        )
+        assertFalse(mobileResize.shouldReload)
+        assertFalse(mobileResize.shouldUpdateScale)
+    }
+
+    @Test
+    fun sandboxedLoadKeyReloadsOnContentVersionEntryPathViewportOrRecoveryChange() {
+        val sandboxHost = artifactSandboxHost("host-1", "art_01AAA")
+        val base = buildSandboxedArtifactLoadKey(
+            renderRecoveryNonce = 0,
+            sandboxHost = sandboxHost,
+            version = 1,
+            entryPath = "index.html",
+            targetViewportWidth = null,
+            preparedHtml = "<html><body>v1</body></html>",
+        )
+
+        val desktopToggle = base.copy(targetViewportWidth = 1024)
+        val nextVersion = base.copy(version = 2)
+        val nextPage = base.copy(entryPath = "page2.html")
+        val updatedContent = base.copy(preparedHtml = "<html><body>v1-updated</body></html>")
+        val recoveredRenderer = base.copy(renderRecoveryNonce = 1)
+
+        listOf(desktopToggle, nextVersion, nextPage, updatedContent, recoveredRenderer).forEach { next ->
+            val plan = planSandboxedArtifactWebUpdate(
+                lastLoadedKey = base,
+                lastAppliedScale = 0,
+                nextLoadKey = next,
+                nextScalePct = computeSandboxedArtifactInitialScale(1080, next.targetViewportWidth),
+            )
+            assertTrue(plan.shouldReload, "Expected reload when load key changed to $next")
+            assertTrue(plan.shouldUpdateScale)
+        }
     }
 }

@@ -61,18 +61,27 @@ class ExternalNavigationPlanTest {
             ),
         )
 
-        // 3. Bot main chat -> [Bot]
+        // 3. Bot main chat -> [Bot, BotChat] preserving target chatId & sessionId
         val botMainCtx = ExternalSessionContext(
             hostId = "h1",
             sessionId = "s-bot-main",
             origin = SessionOrigin.BOT_MAIN,
             botId = "dev",
+            botChatId = "chat-main",
             botKnown = true,
         )
         assertEquals(
             ExternalNavigationAction.Replace(
                 tab = ExternalNavTab.SESSIONS,
-                stack = listOf(ExternalNavRoute.Bot("h1", "dev")),
+                stack = listOf(
+                    ExternalNavRoute.Bot("h1", "dev"),
+                    ExternalNavRoute.BotChat(
+                        hostId = "h1",
+                        botId = "dev",
+                        chatId = "chat-main",
+                        sessionId = "s-bot-main",
+                    ),
+                ),
                 needsBackfill = false,
             ),
             ExternalNavigationPlanner.planSession(
@@ -252,5 +261,119 @@ class ExternalNavigationPlanTest {
         assertNull(ExternalNavigationPlanner.planShortcutUri("https://example.com/search"))
         assertNull(ExternalNavigationPlanner.planShortcutUri("kettu://unknown-route"))
         assertNull(ExternalNavigationPlanner.planShortcutUri("kettu://search\nnewline"))
+    }
+
+    @Test
+    fun `bot message notifications preserve target chat and session instead of landing on Bot overview`() {
+        val secondaryChatCtx = ExternalSessionContext(
+            hostId = "h1",
+            sessionId = "s-bot-chat-2",
+            origin = SessionOrigin.BOT_MAIN,
+            botId = "dev",
+            botChatId = "chat-2",
+            botKnown = true,
+        )
+
+        // 1. Tapping a Bot notification while on Bot overview pushes the target BotChat (not KeepCurrent).
+        assertEquals(
+            ExternalNavigationAction.Replace(
+                tab = ExternalNavTab.SESSIONS,
+                stack = listOf(
+                    ExternalNavRoute.Bot("h1", "dev"),
+                    ExternalNavRoute.BotChat("h1", "dev", "chat-2", "s-bot-chat-2"),
+                ),
+                needsBackfill = false,
+            ),
+            ExternalNavigationPlanner.planSession(
+                currentTab = ExternalNavTab.SESSIONS,
+                currentStacks = mapOf(
+                    ExternalNavTab.SESSIONS to listOf(ExternalNavRoute.Bot("h1", "dev")),
+                ),
+                hostId = "h1",
+                sessionId = "s-bot-chat-2",
+                context = secondaryChatCtx,
+            ),
+        )
+
+        // 2. Tapping a notification for chat-2 while viewing chat-1 switches to chat-2 under the same Bot parent.
+        assertEquals(
+            ExternalNavigationAction.Replace(
+                tab = ExternalNavTab.SESSIONS,
+                stack = listOf(
+                    ExternalNavRoute.Bot("h1", "dev"),
+                    ExternalNavRoute.BotChat("h1", "dev", "chat-2", "s-bot-chat-2"),
+                ),
+                needsBackfill = false,
+            ),
+            ExternalNavigationPlanner.planSession(
+                currentTab = ExternalNavTab.SESSIONS,
+                currentStacks = mapOf(
+                    ExternalNavTab.SESSIONS to listOf(
+                        ExternalNavRoute.Bot("h1", "dev"),
+                        ExternalNavRoute.BotChat("h1", "dev", "chat-1", "s-bot-chat-1"),
+                    ),
+                ),
+                hostId = "h1",
+                sessionId = "s-bot-chat-2",
+                context = secondaryChatCtx,
+            ),
+        )
+
+        // 3. Tapping a notification for the chat already on screen keeps the stack untouched.
+        assertEquals(
+            ExternalNavigationAction.KeepCurrent,
+            ExternalNavigationPlanner.planSession(
+                currentTab = ExternalNavTab.SESSIONS,
+                currentStacks = mapOf(
+                    ExternalNavTab.SESSIONS to listOf(
+                        ExternalNavRoute.Bot("h1", "dev"),
+                        ExternalNavRoute.BotChat("h1", "dev", "chat-2", "s-bot-chat-2"),
+                    ),
+                ),
+                hostId = "h1",
+                sessionId = "s-bot-chat-2",
+                context = secondaryChatCtx,
+            ),
+        )
+
+        // 4. Unresolved botChatId on a known Bot preserves sessionId directly as [Bot, Session].
+        val unresolvedChatCtx = ExternalSessionContext(
+            hostId = "h1",
+            sessionId = "s-bot-unlisted",
+            origin = SessionOrigin.BOT_MAIN,
+            botId = "dev",
+            botChatId = null,
+            botKnown = true,
+        )
+        assertEquals(
+            ExternalNavigationAction.Replace(
+                tab = ExternalNavTab.SESSIONS,
+                stack = listOf(
+                    ExternalNavRoute.Bot("h1", "dev"),
+                    ExternalNavRoute.Session("h1", "s-bot-unlisted"),
+                ),
+                needsBackfill = false,
+            ),
+            ExternalNavigationPlanner.planSession(
+                currentTab = ExternalNavTab.SESSIONS,
+                currentStacks = emptyMap(),
+                hostId = "h1",
+                sessionId = "s-bot-unlisted",
+                context = unresolvedChatCtx,
+            ),
+        )
+
+        // 5. Cold-start backfill upgrades [Session] into [Bot, BotChat] once Bot metadata loads.
+        assertEquals(
+            listOf(
+                ExternalNavRoute.Bot("h1", "dev"),
+                ExternalNavRoute.BotChat("h1", "dev", "chat-2", "s-bot-chat-2"),
+            ),
+            ExternalNavigationPlanner.backfillSession(
+                tab = ExternalNavTab.SESSIONS,
+                currentStack = listOf(ExternalNavRoute.Session("h1", "s-bot-chat-2")),
+                context = secondaryChatCtx,
+            ),
+        )
     }
 }

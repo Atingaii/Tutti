@@ -1,5 +1,6 @@
 package cn.sparkon.tutti.ui.hosts
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
@@ -23,15 +24,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,11 +49,14 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.system.ApkInstaller
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
@@ -65,11 +68,12 @@ import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSectionHeader
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
-import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.settings.formatByteSize
 import cn.sparkon.tutti.ui.settings.formatPlanStorage
-import sh.kettu.kit.client.approveSyncKeyHandoff
+import cn.sparkon.tutti.ui.common.writeExportFileSafely
+import sh.kettu.kit.client.RemoteDownloadCache
 import sh.kettu.kit.client.archiveFiles
 import sh.kettu.kit.client.downloadFileToDir
 import sh.kettu.kit.client.fsDelete
@@ -77,9 +81,7 @@ import sh.kettu.kit.client.fsListDir
 import sh.kettu.kit.client.fsMkdir
 import sh.kettu.kit.client.fsRead
 import sh.kettu.kit.client.fsRoots
-import sh.kettu.kit.client.rejectSyncKeyHandoff
 import sh.kettu.kit.client.requestSyncKeyHandoff
-import sh.kettu.kit.client.resolveSyncGateItems
 import sh.kettu.kit.client.setSyncAutoTrustHandoff
 import sh.kettu.kit.client.setSyncBackend
 import sh.kettu.kit.client.setSyncDomain
@@ -93,8 +95,6 @@ import sh.kettu.kit.model.HostConfigSyncState
 import sh.kettu.kit.model.HostFsEntry
 import sh.kettu.kit.model.HostFsListDirResult
 import sh.kettu.kit.model.HostFsRoot
-import sh.kettu.kit.model.HostSyncKeyHandoffRequest
-import sh.kettu.kit.model.HostSyncPendingApproval
 import java.io.File
 import java.util.UUID
 
@@ -114,10 +114,14 @@ internal fun shareOrOpenExportedFile(
     if (preferOpen && resolvedMime != "application/octet-stream" && resolvedMime != "*/*") {
         val viewIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, resolvedMime)
+            clipData = ClipData.newRawUri(file.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val opened = runCatching {
-            context.startActivity(Intent.createChooser(viewIntent, file.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(
+                Intent.createChooser(viewIntent, file.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION),
+            )
         }.isSuccess
         if (opened) return
     }
@@ -125,10 +129,12 @@ internal fun shareOrOpenExportedFile(
         type = resolvedMime
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_TITLE, file.name)
+        clipData = ClipData.newRawUri(file.name, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(
-        Intent.createChooser(sendIntent, file.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        Intent.createChooser(sendIntent, file.name)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION),
     )
 }
 
@@ -138,10 +144,16 @@ internal suspend fun shareArchiveBytes(
     filename: String,
     bytes: ByteArray,
 ) {
-    val safeName = filename.replace('/', '_').replace('\\', '_').ifBlank { "archive.zip" }
     val outFile = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "kettu-zip-${UUID.randomUUID()}").apply { mkdirs() }
-        File(dir, safeName).apply { writeBytes(bytes) }
+        val dir = File(context.cacheDir, "kettu-zip-${UUID.randomUUID()}")
+        writeExportFileSafely(
+            dir = dir,
+            rawName = filename,
+            extension = "zip",
+            defaultStem = "archive",
+            bytes = bytes,
+            lastSegmentOnly = true,
+        )
     }
     shareOrOpenExportedFile(context, outFile, mimeType = "application/zip", preferOpen = false)
 }
@@ -184,9 +196,9 @@ internal fun HostFileBrowserScreen(
         runCatching {
             val res = host.client.fsRoots()
             roots = res.roots
-            val first = res.roots.firstOrNull()
-            if (first != null && currentDir == null) {
-                currentDir = host.client.fsListDir(first.path, includeHidden = includeHidden)
+            val initialPath = res.roots.firstOrNull()?.path ?: res.home.takeIf { it.isNotBlank() }
+            if (initialPath != null && currentDir == null) {
+                currentDir = host.client.fsListDir(initialPath, includeHidden = includeHidden)
             }
         }.onFailure { error = it.message ?: KettuStrings.t("Host file browsing is not supported by this host.") }
         loading = false
@@ -266,20 +278,22 @@ internal fun HostFileBrowserScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         roots.take(4).forEach { root ->
-                            val selected = currentDir?.path == root.path
-                            Text(
-                                text = root.label,
-                                style = KettuType.tag.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
-                                color = if (selected) colors.primaryInk else colors.ink2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) colors.primaryBg else colors.card)
-                                    .border(0.5.dp, colors.line, RoundedCornerShape(999.dp))
-                                    .clickable { scope.launch { openDir(root.path) } }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                            )
+                            key(root.stableId) {
+                                val selected = currentDir?.path == root.path
+                                Text(
+                                    text = root.label,
+                                    style = KettuType.tag.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                                    color = if (selected) colors.primaryInk else colors.ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) colors.primaryBg else colors.card)
+                                        .border(0.5.dp, colors.line, RoundedCornerShape(999.dp))
+                                        .clickable { scope.launch { openDir(root.path) } }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -326,8 +340,19 @@ internal fun HostFileBrowserScreen(
                                                             val (file, _, mime) = host.client.downloadFileToDir(
                                                                 cacheRoot = context.cacheDir,
                                                                 path = entry.path,
+                                                                hostId = host.id,
+                                                                expectedSize = entry.size,
+                                                                expectedMtimeMs = entry.mtimeMs,
                                                             )
-                                                            shareOrOpenExportedFile(context, file, mime, preferOpen = true)
+                                                            if (ApkInstaller.isApkFile(file.name, mime)) {
+                                                                app.apkInstaller.presentDownloadedApk(
+                                                                    file = file,
+                                                                    displayName = entry.name,
+                                                                    mimeType = mime,
+                                                                )
+                                                            } else {
+                                                                shareOrOpenExportedFile(context, file, mime, preferOpen = true)
+                                                            }
                                                         }
                                                     }
                                                 }.onFailure { error = it.message }
@@ -339,7 +364,11 @@ internal fun HostFileBrowserScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 KettuIconView(
-                                    icon = if (entry.isDirectory) KettuIcon.Folder else KettuIcon.File,
+                                    icon = when {
+                                        entry.isDirectory -> KettuIcon.Folder
+                                        ApkInstaller.isApkFile(entry.name) -> KettuIcon.Package
+                                        else -> KettuIcon.File
+                                    },
                                     size = 18.dp,
                                     tint = if (entry.isDirectory) colors.primaryInk else colors.ink3,
                                 )
@@ -378,8 +407,19 @@ internal fun HostFileBrowserScreen(
                                                         val (file, _, mime) = host.client.downloadFileToDir(
                                                             cacheRoot = context.cacheDir,
                                                             path = entry.path,
+                                                            hostId = host.id,
+                                                            expectedSize = entry.size,
+                                                            expectedMtimeMs = entry.mtimeMs,
                                                         )
-                                                        shareOrOpenExportedFile(context, file, mime, preferOpen = false)
+                                                        if (ApkInstaller.isApkFile(file.name, mime)) {
+                                                            app.apkInstaller.presentDownloadedApk(
+                                                                file = file,
+                                                                displayName = entry.name,
+                                                                mimeType = mime,
+                                                            )
+                                                        } else {
+                                                            shareOrOpenExportedFile(context, file, mime, preferOpen = false)
+                                                        }
                                                     }
                                                 }.onFailure { error = it.message }
                                                 busy = false
@@ -491,7 +531,13 @@ internal fun HostFileBrowserScreen(
                         scope.launch {
                             busy = true
                             runCatching {
-                                host.client.fsDelete(entry.path, trash = true)
+                                host.client.fsDelete(entry.path, permanently = false)
+                                withContext(Dispatchers.IO) {
+                                    RemoteDownloadCache(context.cacheDir).evictLogicalFile(
+                                        hostId = host.id,
+                                        remotePath = entry.path,
+                                    )
+                                }
                                 if (dirPath != null) openDir(dirPath)
                             }.onFailure { error = it.message }
                             busy = false
@@ -532,7 +578,6 @@ private val OPTIONAL_SYNC_DOMAIN_KEYS: List<Pair<String, () -> String>> = listOf
     "modelProviders" to { KettuStrings.t("Model providers") },
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HostCloudSyncScreen(
     app: AppModel,
@@ -544,19 +589,19 @@ fun HostCloudSyncScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
-    var sync by remember(host.id) { mutableStateOf<HostConfigSyncState?>(null) }
+    var syncState by remember(host.id) { mutableStateOf(OptimisticOverlayState<HostConfigSyncState?>(null)) }
+    val sync = syncState.effective
     var loading by remember(host.id) { mutableStateOf(true) }
-    var busy by remember(host.id) { mutableStateOf(false) }
+    var actionBusy by remember(host.id) { mutableStateOf(false) }
+    val syncMutex = remember(host.id) { Mutex() }
     var error by remember(host.id) { mutableStateOf<String?>(null) }
-    var showApproveSheet by remember { mutableStateOf(false) }
-    var showKeyHandoffSheet by remember { mutableStateOf(false) }
     var showPeerPicker by remember { mutableStateOf(false) }
 
     suspend fun reload() {
         loading = sync == null
         error = null
         runCatching {
-            sync = host.client.syncStatus()
+            syncState = syncState.reset(host.client.syncStatus())
         }.onFailure { error = it.message ?: KettuStrings.t("Cloud Sync is not supported by this host.") }
         loading = false
     }
@@ -568,18 +613,46 @@ fun HostCloudSyncScreen(
             val obj = raw.payload as? JsonObject ?: return@collect
             val ev = HostAdminEvent.fromJson(obj)
             if (ev is HostAdminEvent.SyncChanged) {
-                sync = ev.state
+                syncState = syncState.onServerSnapshot(ev.state)
             }
         }
     }
 
-    fun mutate(block: suspend () -> HostConfigSyncState) {
+    fun mutateAction(block: suspend () -> HostConfigSyncState) {
         scope.launch {
-            busy = true
+            actionBusy = true
             error = null
-            runCatching { sync = block() }
-                .onFailure { error = it.message }
-            busy = false
+            try {
+                syncMutex.withLock {
+                    runCatching {
+                        val updated = block()
+                        syncState = syncState.onServerSnapshot(updated)
+                    }.onFailure { error = it.message }
+                }
+            } finally {
+                actionBusy = false
+            }
+        }
+    }
+
+    fun mutateToggle(
+        key: String,
+        optimistic: (HostConfigSyncState) -> HostConfigSyncState,
+        block: suspend () -> HostConfigSyncState,
+    ) {
+        val (nextState, token) = syncState.begin(key) { current -> current?.let(optimistic) }
+        syncState = nextState
+        error = null
+        scope.launch {
+            syncMutex.withLock {
+                runCatching {
+                    val updated = block()
+                    syncState = syncState.commit(key, token, updated)
+                }.onFailure { err ->
+                    syncState = syncState.rollback(key, token)
+                    error = err.message
+                }
+            }
         }
     }
 
@@ -595,7 +668,7 @@ fun HostCloudSyncScreen(
             subtitlePlatform = hostUi.platform,
             onBack = onBack,
             trailing = {
-                if (busy || sync?.status == "syncing") {
+                if (actionBusy || sync?.status == "syncing") {
                     Box(modifier = Modifier.size(38.dp), contentAlignment = Alignment.Center) {
                         DotMatrix(size = 14.dp, color = colors.control)
                     }
@@ -603,8 +676,8 @@ fun HostCloudSyncScreen(
                     KettuButton(
                         text = KettuStrings.t("Sync now"),
                         compact = true,
-                        enabled = !busy && sync?.enabled == true && sync?.keyInitialized == true,
-                        onClick = { mutate { host.client.syncNow() } },
+                        enabled = !actionBusy && sync?.enabled == true && sync.keyInitialized,
+                        onClick = { mutateAction { host.client.syncNow() } },
                     )
                 }
             },
@@ -632,8 +705,16 @@ fun HostCloudSyncScreen(
                 item(key = "sync_status") {
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
                         if (st.keyInitialized) {
+                            val onToggleSync: (Boolean) -> Unit = { on ->
+                                mutateToggle(
+                                    key = "syncEnabled",
+                                    optimistic = { cur -> cur.copy(enabled = on) },
+                                ) { host.client.setSyncEnabled(on) }
+                            }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .kettuSwitchRow(checked = st.enabled, onCheckedChange = onToggleSync),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -651,8 +732,8 @@ fun HostCloudSyncScreen(
                                 }
                                 KettuSwitch(
                                     checked = st.enabled,
-                                    enabled = !busy,
-                                    onCheckedChange = { on -> mutate { host.client.setSyncEnabled(on) } },
+                                    onCheckedChange = onToggleSync,
+                                    decorative = true,
                                 )
                             }
                             if (!st.error.isNullOrBlank()) {
@@ -679,12 +760,12 @@ fun HostCloudSyncScreen(
                                         text = KettuStrings.t("Transfer key from paired computer"),
                                         icon = KettuIcon.Key,
                                         compact = true,
-                                        enabled = !busy,
+                                        enabled = !actionBusy,
                                         onClick = {
                                             if (st.onlinePeers.size > 1) {
                                                 showPeerPicker = true
                                             } else {
-                                                mutate {
+                                                mutateAction {
                                                     host.client.requestSyncKeyHandoff(st.onlinePeers.firstOrNull()?.hostId).also {
                                                         app.showToast(KettuStrings.t("Key transfer requested"))
                                                     }
@@ -698,36 +779,50 @@ fun HostCloudSyncScreen(
                     }
                 }
 
-                // 2. Pending approvals (executable gate, 6-digit SAS key handoff, conflicts)
+                // 2. Host-local pending attention (6-digit SAS key handoff, executable gate, conflicts).
+                // Remote clients only surface status here; confirming key transfers and approving
+                // executable configs must be completed locally on the desktop host.
                 if (st.pendingAttentionCount > 0) {
                     item(key = "sync_pending") {
                         KettuSectionHeader(title = KettuStrings.t("Needs review"), count = st.pendingAttentionCount)
                         Spacer(Modifier.height(4.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             st.activeHandoff?.let { handoff ->
+                                val peerName = handoff.peerDeviceName.ifBlank { handoff.peerDeviceId }
+                                val viaLabel = handoff.viaLabel.ifBlank { KettuStrings.t("Relay") }
+                                val sasCode = formatSasCode(handoff.sasCode)
                                 HostBanner(
                                     title = KettuStrings.t("Verify encryption key transfer"),
-                                    text = KettuStrings.tf(
-                                        "%@ requested your sync key (%@). Compare code %@ before approving.",
-                                        handoff.peerDeviceName,
-                                        handoff.viaLabel.ifBlank { "Relay" },
-                                        formatSasCode(handoff.sasCode),
-                                    ),
+                                    text = if (handoff.isOutgoing) {
+                                        KettuStrings.tf(
+                                            "Waiting for %1\$@ to confirm key transfer (%2\$@). Compare the 6-digit code %3\$@ and confirm locally on %1\$@ in Settings › Cloud sync.",
+                                            peerName,
+                                            viaLabel,
+                                            sasCode,
+                                        )
+                                    } else {
+                                        KettuStrings.tf(
+                                            "%@ requested your sync key (%@). Compare the 6-digit code %@ and confirm locally on %@ in Settings › Cloud sync.",
+                                            peerName,
+                                            viaLabel,
+                                            sasCode,
+                                            hostUi.name,
+                                        )
+                                    },
                                     icon = KettuIcon.Key,
                                     tone = "warn",
-                                    actionLabel = KettuStrings.t("Verify"),
-                                    onAction = { showKeyHandoffSheet = true },
                                 )
                             }
 
                             if (st.activePendingApprovals.isNotEmpty()) {
                                 HostBanner(
                                     title = KettuStrings.tf("%lld executable items awaiting approval", st.activePendingApprovals.size),
-                                    text = KettuStrings.t("Synced MCP servers, workflows, or native plugins stay paused until approved."),
+                                    text = KettuStrings.tf(
+                                        "Synced MCP servers, workflows, or native plugins stay paused until you review and approve them locally on %@ in Settings › Cloud sync.",
+                                        hostUi.name,
+                                    ),
                                     icon = KettuIcon.Shield,
                                     tone = "warn",
-                                    actionLabel = KettuStrings.t("Review"),
-                                    onAction = { showApproveSheet = true },
                                 )
                             }
 
@@ -833,7 +928,12 @@ fun HostCloudSyncScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable(enabled = !busy) { mutate { host.client.setSyncBackend(opt.id) } }
+                                        .clickable {
+                                            mutateToggle(
+                                                key = "syncBackend",
+                                                optimistic = { cur -> cur.copy(backendId = opt.id) },
+                                            ) { host.client.setSyncBackend(opt.id) }
+                                        }
                                         .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -862,8 +962,12 @@ fun HostCloudSyncScreen(
                             title = KettuStrings.t("Auto-trust paired key transfer"),
                             subtitle = KettuStrings.t("Allow already paired computers on your account to request the sync key seamlessly"),
                             checked = st.effectiveAutoTrustHandoff,
-                            enabled = !busy,
-                            onCheckedChange = { on -> mutate { host.client.setSyncAutoTrustHandoff(on) } },
+                            onCheckedChange = { on ->
+                                mutateToggle(
+                                    key = "autoTrustHandoff",
+                                    optimistic = { cur -> cur.copy(autoTrustPairedKeyHandoff = on) },
+                                ) { host.client.setSyncAutoTrustHandoff(on) }
+                            },
                         )
                         Spacer(Modifier.height(10.dp))
                         HostCardDivider(startIndent = 0.dp)
@@ -872,8 +976,12 @@ fun HostCloudSyncScreen(
                             title = KettuStrings.t("Require approval for executable configs"),
                             subtitle = KettuStrings.t("Pause newly synced MCP commands, native plugins, and workflows until reviewed"),
                             checked = st.effectiveRequireExecutableGate,
-                            enabled = !busy,
-                            onCheckedChange = { on -> mutate { host.client.setSyncRequireExecutableGate(on) } },
+                            onCheckedChange = { on ->
+                                mutateToggle(
+                                    key = "requireExecutableGate",
+                                    optimistic = { cur -> cur.copy(requireExecutableGate = on) },
+                                ) { host.client.setSyncRequireExecutableGate(on) }
+                            },
                         )
                     }
                 }
@@ -893,9 +1001,20 @@ fun HostCloudSyncScreen(
                             allCore.forEachIndexed { idx, (key, label) ->
                                 if (idx > 0) HostCardDivider()
                                 val checked = st.coreDomains[key] ?: false
+                                val onToggleDomain: (Boolean) -> Unit = { on ->
+                                    mutateToggle(
+                                        key = "coreDomain:$key",
+                                        optimistic = { cur -> cur.copy(coreDomains = cur.coreDomains + (key to on)) },
+                                    ) { host.client.setSyncDomain(key, on) }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .kettuSwitchRow(
+                                            checked = checked,
+                                            enabled = st.enabled,
+                                            onCheckedChange = onToggleDomain,
+                                        )
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -903,8 +1022,9 @@ fun HostCloudSyncScreen(
                                     Text(text = label, style = KettuType.rowTitle, color = colors.ink, modifier = Modifier.weight(1f))
                                     KettuSwitch(
                                         checked = checked,
-                                        enabled = !busy && st.enabled,
-                                        onCheckedChange = { on -> mutate { host.client.setSyncDomain(key, on) } },
+                                        enabled = st.enabled,
+                                        onCheckedChange = onToggleDomain,
+                                        decorative = true,
                                     )
                                 }
                             }
@@ -924,9 +1044,20 @@ fun HostCloudSyncScreen(
                             allOpt.forEachIndexed { idx, (key, label) ->
                                 if (idx > 0) HostCardDivider()
                                 val checked = st.optionalDomains[key] ?: false
+                                val onToggleOptDomain: (Boolean) -> Unit = { on ->
+                                    mutateToggle(
+                                        key = "optDomain:$key",
+                                        optimistic = { cur -> cur.copy(optionalDomains = cur.optionalDomains + (key to on)) },
+                                    ) { host.client.setSyncDomain(key, on) }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .kettuSwitchRow(
+                                            checked = checked,
+                                            enabled = st.enabled,
+                                            onCheckedChange = onToggleOptDomain,
+                                        )
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -934,8 +1065,9 @@ fun HostCloudSyncScreen(
                                     Text(text = label, style = KettuType.rowTitle, color = colors.ink, modifier = Modifier.weight(1f))
                                     KettuSwitch(
                                         checked = checked,
-                                        enabled = !busy && st.enabled,
-                                        onCheckedChange = { on -> mutate { host.client.setSyncDomain(key, on) } },
+                                        enabled = st.enabled,
+                                        onCheckedChange = onToggleOptDomain,
+                                        decorative = true,
                                     )
                                 }
                             }
@@ -944,49 +1076,6 @@ fun HostCloudSyncScreen(
                 }
             }
         }
-    }
-
-    // Executable config approval sheet
-    if (showApproveSheet && sync != null) {
-        SyncApproveExecutableSheet(
-            hostName = hostUi.name,
-            items = sync!!.activePendingApprovals,
-            onResolve = { approveIds, rejectIds ->
-                showApproveSheet = false
-                mutate {
-                    host.client.resolveSyncGateItems(approveIds = approveIds, rejectIds = rejectIds).also {
-                        app.showToast(KettuStrings.t("Sync items updated"))
-                    }
-                }
-            },
-            onDismiss = { showApproveSheet = false },
-        )
-    }
-
-    // 6-digit SAS key transfer verification sheet
-    val activeHandoff = sync?.activeHandoff
-    if (showKeyHandoffSheet && activeHandoff != null) {
-        SyncKeyHandoffVerifySheet(
-            hostName = hostUi.name,
-            handoff = activeHandoff,
-            onApprove = {
-                showKeyHandoffSheet = false
-                mutate {
-                    host.client.approveSyncKeyHandoff(activeHandoff.requestId).also {
-                        app.showToast(KettuStrings.t("Key transfer approved"))
-                    }
-                }
-            },
-            onReject = {
-                showKeyHandoffSheet = false
-                mutate {
-                    host.client.rejectSyncKeyHandoff(activeHandoff.requestId).also {
-                        app.showToast(KettuStrings.t("Key transfer rejected"))
-                    }
-                }
-            },
-            onDismiss = { showKeyHandoffSheet = false },
-        )
     }
 
     // Peer picker for requesting key handoff when multiple peers are online
@@ -1004,7 +1093,7 @@ fun HostCloudSyncScreen(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 showPeerPicker = false
-                                mutate {
+                                mutateAction {
                                     host.client.requestSyncKeyHandoff(peer.hostId).also {
                                         app.showToast(KettuStrings.t("Key transfer requested"))
                                     }
@@ -1019,176 +1108,6 @@ fun HostCloudSyncScreen(
                 TextButton(onClick = { showPeerPicker = false }) { Text(KettuStrings.t("Cancel"), color = colors.ink2) }
             },
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SyncApproveExecutableSheet(
-    hostName: String,
-    items: List<HostSyncPendingApproval>,
-    onResolve: (approveIds: List<String>, rejectIds: List<String>) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = Palette.colors
-    var selectedIds by remember(items) { mutableStateOf(items.map { it.id }.toSet()) }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.desk,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(text = KettuStrings.t("Approve synced executables"), style = KettuType.navTitle, color = colors.ink)
-            Text(
-                text = KettuStrings.tf("Review executable items synced to %@ before they are allowed to run.", hostName),
-                style = KettuType.facts,
-                color = colors.ink3,
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items.forEach { item ->
-                    val checked = item.id in selectedIds
-                    KettuCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(text = item.summary.ifBlank { item.itemId }, style = KettuType.rowTitle, color = colors.ink)
-                                Text(text = "${item.kind} · ${item.domain}", style = KettuType.tag, color = colors.ink3)
-                            }
-                            KettuSwitch(
-                                checked = checked,
-                                onCheckedChange = { on ->
-                                    selectedIds = if (on) selectedIds + item.id else selectedIds - item.id
-                                },
-                            )
-                        }
-                        item.fullCommandLine?.let { cmd ->
-                            Spacer(Modifier.height(6.dp))
-                            SelectionContainer {
-                                Text(
-                                    text = cmd,
-                                    style = KettuType.code.copy(fontSize = 12.sp),
-                                    color = colors.ink2,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(colors.codeBlock)
-                                        .padding(8.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KettuButton(
-                    text = KettuStrings.t("Reject all"),
-                    style = KettuButtonStyle.Danger,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onResolve(emptyList(), items.map { it.id }) },
-                )
-                KettuButton(
-                    text = KettuStrings.t("Approve selected"),
-                    enabled = selectedIds.isNotEmpty(),
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val approve = items.filter { it.id in selectedIds }.map { it.id }
-                        val reject = items.filter { it.id !in selectedIds }.map { it.id }
-                        onResolve(approve, reject)
-                    },
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SyncKeyHandoffVerifySheet(
-    hostName: String,
-    handoff: HostSyncKeyHandoffRequest,
-    onApprove: () -> Unit,
-    onReject: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = Palette.colors
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = colors.desk,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(text = KettuStrings.t("Verify encryption key transfer"), style = KettuType.navTitle, color = colors.ink)
-            Text(
-                text = KettuStrings.tf(
-                    "Confirm that %@ and %@ both show the exact 6-digit code below before sending your Cloud Sync master key.",
-                    hostName,
-                    handoff.peerDeviceName,
-                ),
-                style = KettuType.facts,
-                color = colors.ink2,
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.card)
-                    .border(0.5.dp, colors.line, RoundedCornerShape(14.dp))
-                    .padding(vertical = 18.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = formatSasCode(handoff.sasCode),
-                    style = KettuType.mono.copy(fontSize = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 4.sp),
-                    color = colors.ink,
-                )
-            }
-            if (handoff.viaLabel.isNotBlank()) {
-                Text(
-                    text = KettuStrings.tf("Channel: %@", handoff.viaLabel),
-                    style = KettuType.tag,
-                    color = colors.ink3,
-                )
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KettuButton(
-                    text = KettuStrings.t("Reject"),
-                    style = KettuButtonStyle.Danger,
-                    modifier = Modifier.weight(1f),
-                    onClick = onReject,
-                )
-                KettuButton(
-                    text = KettuStrings.t("Approve"),
-                    style = KettuButtonStyle.Primary,
-                    modifier = Modifier.weight(1f),
-                    onClick = onApprove,
-                )
-            }
-        }
     }
 }
 

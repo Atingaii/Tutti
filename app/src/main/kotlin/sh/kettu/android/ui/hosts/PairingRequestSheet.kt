@@ -61,10 +61,13 @@ import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.PairingAnswerResult
 import cn.sparkon.tutti.app.PairingRequestCard
 import cn.sparkon.tutti.app.PairingRequestsController
+import cn.sparkon.tutti.system.BiometricAuthOutcome
+import cn.sparkon.tutti.system.failureForAuthOutcome
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.KettuProtectedSurface
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuTag
@@ -102,11 +105,13 @@ fun PairingRequestSheetHost(
 ) {
     val pairingState by app.pairingRequests.state.collectAsState()
     val card = pairingState.frontCard ?: return
-    PairingRequestSheet(
-        card = card,
-        app = app,
-        activity = activity,
-    )
+    KettuProtectedSurface {
+        PairingRequestSheet(
+            card = card,
+            app = app,
+            activity = activity,
+        )
+    }
 }
 
 /**
@@ -210,12 +215,12 @@ internal fun PairingRequestSheet(
     var errorText by remember(card.id) { mutableStateOf<String?>(null) }
     var nowMs by remember(card.id) { mutableLongStateOf(System.currentTimeMillis()) }
 
-    // Update the countdown every second and expire the card automatically once past expiresAt.
-    LaunchedEffect(card.id, card.expiresAt) {
+    // Update the countdown every second and expire the card automatically once it ends.
+    LaunchedEffect(card.id, card.endsAt) {
         while (true) {
             val current = System.currentTimeMillis()
             nowMs = current
-            if (current.toDouble() >= card.expiresAt) {
+            if (current.toDouble() >= card.endsAt) {
                 app.pairingRequests.expire(current)
                 break
             }
@@ -229,7 +234,7 @@ internal fun PairingRequestSheet(
     val isBusy = submitting != null || authenticating
     val canAllow = card.confirmed && isNameValid && !isBusy
 
-    val remainingMs = (card.expiresAt.toLong() - nowMs).coerceAtLeast(0L)
+    val remainingMs = (card.endsAt.toLong() - nowMs).coerceAtLeast(0L)
     val countdownText = formatPairingCountdown(remainingMs)
     val subtitleMeta = remember(card.device.model, card.device.platform, card.device.kind) {
         buildList {
@@ -261,19 +266,29 @@ internal fun PairingRequestSheet(
         }
         val authSubtitle = KettuStrings.t("Verify to allow this device")
         authenticating = true
-        app.lock.confirmSensitiveAction(
+        app.lock.confirmSensitiveActionOutcome(
             activity = activity,
             title = authTitle,
             subtitle = authSubtitle,
-        ) { verified ->
+        ) { outcome ->
             authenticating = false
-            if (!verified) return@confirmSensitiveAction
-            submitting = PairingSubmitAction.Allow
-            scope.launch {
-                val result = app.pairingRequests.answer(card = card, add = true, name = trimmedName)
-                submitting = null
-                if (result is PairingAnswerResult.Failed) {
-                    errorText = result.message
+            when (outcome) {
+                BiometricAuthOutcome.Confirmed -> {
+                    errorText = null
+                    submitting = PairingSubmitAction.Allow
+                    scope.launch {
+                        val result = app.pairingRequests.answer(card = card, add = true, name = trimmedName)
+                        submitting = null
+                        if (result is PairingAnswerResult.Failed) {
+                            errorText = result.message
+                        }
+                    }
+                }
+                BiometricAuthOutcome.Cancelled -> Unit
+                is BiometricAuthOutcome.Unavailable,
+                is BiometricAuthOutcome.Failed,
+                -> {
+                    errorText = failureForAuthOutcome(outcome)?.message
                 }
             }
         }

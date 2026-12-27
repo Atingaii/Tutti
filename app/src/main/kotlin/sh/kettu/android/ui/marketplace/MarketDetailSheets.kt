@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,8 +56,11 @@ import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuMarkdown
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.hosts.formatMemoryLayersList
+import cn.sparkon.tutti.ui.requests.CompactDiffPreview
 import sh.kettu.kit.client.addCommunityWorkflow
 import sh.kettu.kit.client.addMcp
 import sh.kettu.kit.client.addSkill
@@ -91,6 +96,7 @@ import sh.kettu.kit.model.CommunityItem
 import sh.kettu.kit.model.CommunityListing
 import sh.kettu.kit.model.CommunityWorkflow
 import sh.kettu.kit.model.InstalledKettuPlugin
+import sh.kettu.kit.model.LineDiff
 import sh.kettu.kit.model.MarketServer
 import sh.kettu.kit.model.MarketSettings
 import sh.kettu.kit.model.McpDiscoveryRow
@@ -103,6 +109,9 @@ import sh.kettu.kit.model.McpTerminalDrift
 import sh.kettu.kit.model.McpTerminalOffPlan
 import sh.kettu.kit.model.McpTerminalPlan
 import sh.kettu.kit.model.McpTerminalRow
+import sh.kettu.kit.model.areDecided
+import sh.kettu.kit.model.commandLine
+import sh.kettu.kit.model.firstChoices
 import sh.kettu.kit.model.PluginPermission
 import sh.kettu.kit.model.PluginPlan
 import sh.kettu.kit.model.PluginRisk
@@ -131,6 +140,10 @@ internal sealed interface TerminalSheetAction {
     data class ResolveDrift(val row: McpTerminalRow) : TerminalSheetAction
     data class Backups(val row: McpTerminalRow) : TerminalSheetAction
 }
+
+/** What the switch of a terminal asks for: the sheet with the plan, in both directions. */
+internal fun terminalSwitchAction(row: McpTerminalRow, on: Boolean): TerminalSheetAction =
+    if (on) TerminalSheetAction.TurnOn(row) else TerminalSheetAction.TurnOff(row)
 
 /** 市场条目详情 BottomSheet（接通 communityListing / communityWorkflow / reportCommunity）。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -825,6 +838,7 @@ internal fun BundleConfigSheet(
                         KettuSwitch(
                             checked = boolVal,
                             onCheckedChange = { values[inp.key] = it.toString() },
+                            label = inp.title,
                         )
                     } else {
                         MarketTextField(
@@ -898,85 +912,135 @@ internal fun PluginInstallPlanSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.card,
     ) {
+        val maxSheetHeight = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.85f)
+            .coerceAtLeast(320f).dp
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                MarketIconTile(
-                    title = plan.contents.shownTitle(locale),
-                    iconUrl = plan.contents.icon,
-                    fallbackIcon = KettuIcon.Puzzle,
-                    useInitialFallback = true,
-                    size = 44.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = plan.contents.shownTitle(locale), style = KettuType.navTitle, color = colors.ink)
-                    val meta = listOfNotNull(
-                        plan.contents.version?.let { "v$it" },
-                        runtimeTierLabel(plan.contents.runtimeTier),
-                    ).joinToString(" · ")
-                    if (meta.isNotBlank()) Text(text = meta, style = KettuType.facts, color = colors.ink3)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MarketIconTile(
+                        title = plan.contents.shownTitle(locale),
+                        iconUrl = plan.contents.icon,
+                        fallbackIcon = KettuIcon.Puzzle,
+                        useInitialFallback = true,
+                        size = 44.dp,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = plan.contents.shownTitle(locale), style = KettuType.navTitle, color = colors.ink)
+                        val meta = listOfNotNull(
+                            plan.contents.version?.let { "v$it" },
+                            runtimeTierLabel(plan.contents.runtimeTier),
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) Text(text = meta, style = KettuType.facts, color = colors.ink3)
+                    }
                 }
-            }
-            val desc = plan.contents.shownDescription(locale)
-            if (desc.isNotBlank()) Text(text = desc, style = KettuType.facts, color = colors.ink2)
+                val desc = plan.contents.shownDescription(locale)
+                if (desc.isNotBlank()) Text(text = desc, style = KettuType.facts, color = colors.ink2)
 
-            if (!plan.blocked.isNullOrBlank()) MarketBanner(text = plan.blocked!!, tone = "danger")
-            if (plan.contents.hooks) {
-                MarketBanner(text = KettuStrings.t("This plugin's portable hooks do not run in Kettu."), tone = "info")
-            }
-            if (!plan.skipped.isNullOrEmpty()) {
-                MarketBanner(
-                    text = KettuStrings.tf(
-                        "Skipped duplicate skills: %@",
-                        plan.skipped!!.joinToString(", ") { "${it.name} (${it.from})" },
-                    ),
-                    tone = "warn",
-                )
-            }
-            plan.contents.warnings.forEach { w -> MarketBanner(text = w, tone = "warn") }
-
-            // 包含内容清单
-            val summaryItems = buildList {
-                if (plan.contents.skills.isNotEmpty()) add(KettuStrings.tf("%lld skills", plan.contents.skills.size))
-                if (plan.contents.servers.isNotEmpty()) add(KettuStrings.tf("%lld MCP servers", plan.contents.servers.size))
-                if (plan.contents.workflows.isNotEmpty()) add(KettuStrings.tf("%lld workflows", plan.contents.workflows.size))
-                if (plan.contents.commands.isNotEmpty()) add(KettuStrings.tf("%lld commands", plan.contents.commands.size))
-                if (plan.contents.roles.isNotEmpty()) add(KettuStrings.tf("%lld roles", plan.contents.roles.size))
-                if (plan.contents.botChannels.isNotEmpty()) add(KettuStrings.tf("%lld bot channels", plan.contents.botChannels.size))
-                if (plan.contents.channels.isNotEmpty()) add(KettuStrings.tf("%lld notification channels", plan.contents.channels.size))
-            }
-            if (summaryItems.isNotEmpty()) {
-                KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
-                    Text(text = KettuStrings.t("Includes"), style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold), color = colors.ink2)
-                    Spacer(Modifier.height(4.dp))
-                    Text(text = summaryItems.joinToString(" · "), style = KettuType.facts, color = colors.ink)
+                if (!plan.blocked.isNullOrBlank()) MarketBanner(text = plan.blocked!!, tone = "danger")
+                if (plan.contents.hooks) {
+                    MarketBanner(text = KettuStrings.t("This plugin's portable hooks do not run in Kettu."), tone = "info")
                 }
-            }
+                if (!plan.skipped.isNullOrEmpty()) {
+                    MarketBanner(
+                        text = KettuStrings.tf(
+                            "Skipped duplicate skills: %@",
+                            plan.skipped!!.joinToString(", ") { "${it.name} (${it.from})" },
+                        ),
+                        tone = "warn",
+                    )
+                }
+                plan.contents.warnings.forEach { w -> MarketBanner(text = w, tone = "warn") }
 
-            if (permissions.isNotEmpty()) {
-                Text(text = KettuStrings.t("Requested permissions"), style = KettuType.section, color = colors.ink3)
-                KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
-                    permissions.forEach { perm ->
-                        val riskColor = when (perm.risk) {
-                            PluginRisk.HIGH -> colors.dangerStrong
-                            PluginRisk.CAUTION -> colors.warning
-                            PluginRisk.NORMAL -> colors.ink2
+                // Memory backend provider summary (when declared by the plugin)
+                plan.contents.memoryBackend?.let { mb ->
+                    KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            KettuIconView(icon = KettuIcon.Brain, size = 14.dp, tint = colors.ink2)
+                            Text(
+                                text = KettuStrings.t("Memory provider"),
+                                style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.ink2,
+                            )
                         }
+                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "• ${perm.raw}",
-                            style = KettuType.code,
-                            color = riskColor,
-                            modifier = Modifier.padding(vertical = 2.dp),
+                            text = mb.shownTitle(locale),
+                            style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                            color = colors.ink,
                         )
+                        if (mb.layers.isNotEmpty()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = KettuStrings.tf("Memory layers: %@", formatMemoryLayersList(mb.layers)),
+                                style = KettuType.tag,
+                                color = colors.ink3,
+                            )
+                        }
+                        mb.shownDescription(locale)?.let { mbDesc ->
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = mbDesc,
+                                style = KettuType.tag,
+                                color = colors.ink3,
+                            )
+                        }
+                    }
+                }
+
+                // 包含内容清单
+                val summaryItems = buildList {
+                    if (plan.contents.memoryBackend != null) add(KettuStrings.t("Memory provider"))
+                    if (plan.contents.skills.isNotEmpty()) add(KettuStrings.tf("%lld skills", plan.contents.skills.size))
+                    if (plan.contents.servers.isNotEmpty()) add(KettuStrings.tf("%lld MCP servers", plan.contents.servers.size))
+                    if (plan.contents.workflows.isNotEmpty()) add(KettuStrings.tf("%lld workflows", plan.contents.workflows.size))
+                    if (plan.contents.commands.isNotEmpty()) add(KettuStrings.tf("%lld commands", plan.contents.commands.size))
+                    if (plan.contents.roles.isNotEmpty()) add(KettuStrings.tf("%lld roles", plan.contents.roles.size))
+                    if (plan.contents.botChannels.isNotEmpty()) add(KettuStrings.tf("%lld bot channels", plan.contents.botChannels.size))
+                    if (plan.contents.channels.isNotEmpty()) add(KettuStrings.tf("%lld notification channels", plan.contents.channels.size))
+                }
+                if (summaryItems.isNotEmpty()) {
+                    KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
+                        Text(text = KettuStrings.t("Includes"), style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold), color = colors.ink2)
+                        Spacer(Modifier.height(4.dp))
+                        Text(text = summaryItems.joinToString(" · "), style = KettuType.facts, color = colors.ink)
+                    }
+                }
+
+                if (permissions.isNotEmpty()) {
+                    Text(text = KettuStrings.t("Requested permissions"), style = KettuType.section, color = colors.ink3)
+                    KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
+                        permissions.forEach { perm ->
+                            val riskColor = when (perm.risk) {
+                                PluginRisk.HIGH -> colors.dangerStrong
+                                PluginRisk.CAUTION -> colors.warning
+                                PluginRisk.NORMAL -> colors.ink2
+                            }
+                            Text(
+                                text = "• ${perm.raw}",
+                                style = KettuType.code,
+                                color = riskColor,
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -1004,7 +1068,7 @@ internal fun PluginInstallPlanSheet(
                     },
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
         }
     }
 }
@@ -1332,9 +1396,23 @@ internal fun McpImportSheet(
 
             picks.forEachIndexed { idx, pick ->
                 val row = rowById[pick.rowId] ?: return@forEachIndexed
+                val onTogglePick: (Boolean) -> Unit = { checked ->
+                    picks = picks.toMutableList().also { it[idx] = pick.copy(checked = checked) }
+                }
                 KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (!isAddMode) {
+                                    Modifier.kettuSwitchRow(
+                                        checked = pick.checked,
+                                        onCheckedChange = onTogglePick,
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -1350,9 +1428,8 @@ internal fun McpImportSheet(
                         if (!isAddMode) {
                             KettuSwitch(
                                 checked = pick.checked,
-                                onCheckedChange = { checked ->
-                                    picks = picks.toMutableList().also { it[idx] = pick.copy(checked = checked) }
-                                },
+                                onCheckedChange = onTogglePick,
+                                decorative = true,
                             )
                         }
                     }
@@ -1434,6 +1511,65 @@ internal fun McpImportSheet(
     }
 }
 
+/** An entry changed outside Kettu: what the file has now and what Kettu would put back, one of them picked. */
+@Composable
+private fun McpDriftCard(
+    drift: McpTerminalDrift,
+    agent: String,
+    isApp: Boolean,
+    kettuCommand: String?,
+    picked: String?,
+    onPick: (String) -> Unit,
+) {
+    val colors = Palette.colors
+    val fileNow = when {
+        drift.isRemoved && isApp -> KettuStrings.tf("%@ goes without this server", agent)
+        drift.isRemoved -> KettuStrings.tf("%@ goes without this server in a terminal", agent)
+        !drift.isReadable -> KettuStrings.t("What the file has now can’t be read. Look at it on the computer before you choose.")
+        else -> listOfNotNull(
+            listOfNotNull(drift.command, KettuStrings.t("has a key").takeIf { drift.keys == true }).joinToString(" · "),
+            KettuStrings.tf("%@ runs it itself, and Kettu lists it under Found elsewhere", agent),
+        ).joinToString("\n")
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.subtle)
+            .selectableGroup(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = drift.name, style = KettuType.rowTitle, color = colors.ink, modifier = Modifier.weight(1f))
+            Text(
+                text = if (drift.isRemoved) KettuStrings.t("Removed") else KettuStrings.t("Changed"),
+                style = KettuType.tag,
+                color = if (drift.isRemoved) colors.ink3 else colors.warning,
+            )
+        }
+        MarketRadioRow(
+            selected = picked == "file",
+            title = if (drift.isRemoved) KettuStrings.t("Leave it out") else KettuStrings.t("Keep the file’s version"),
+            subtitle = fileNow,
+            onClick = { onPick("file") },
+        )
+        MarketRadioRow(
+            selected = picked == "kettu",
+            title = KettuStrings.t("Put Kettu’s back"),
+            subtitle = listOfNotNull(
+                kettuCommand?.takeIf { it.isNotBlank() },
+                KettuStrings.tf("%@ gets it through Kettu again", agent),
+            ).joinToString("\n"),
+            onClick = { onPick("kettu") },
+        )
+    }
+}
+
 /** 终端与第三方应用 MCP 接管预览、关闭还原、漂移解决与备份恢复弹窗。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1463,6 +1599,7 @@ internal fun McpTerminalActionSheet(
     var offPlan by remember(action) { mutableStateOf<McpTerminalOffPlan?>(null) }
     var drifts by remember(action) { mutableStateOf<List<McpTerminalDrift>>(emptyList()) }
     val driftChoices = remember(action) { mutableStateMapOf<String, String>() }
+    var kettuCommands by remember(action) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var backups by remember(action) { mutableStateOf<List<McpTerminalBackup>>(emptyList()) }
 
     LaunchedEffect(action) {
@@ -1474,8 +1611,12 @@ internal fun McpTerminalActionSheet(
                 is TerminalSheetAction.TurnOff -> offPlan = host.client.mcpTerminalOffPlan(targetRow.target)
                 is TerminalSheetAction.ResolveDrift -> {
                     val list = host.client.mcpTerminalDrift(targetRow.target)
+                    driftChoices.putAll(list.firstChoices())
+                    // Only what Kettu's side shows; the choice is there without it.
+                    kettuCommands = runCatching {
+                        host.client.marketplace().mcp.associate { it.name to it.spec.commandLine }
+                    }.getOrDefault(emptyMap())
                     drifts = list
-                    list.forEach { d -> driftChoices[d.name] = "kettu" }
                 }
                 is TerminalSheetAction.Backups -> backups = host.client.mcpTerminalBackups(targetRow.target)
             }
@@ -1537,6 +1678,14 @@ internal fun McpTerminalActionSheet(
                                     Text(text = plan.entries.joinToString(", ") { it.name }, style = KettuType.facts, color = colors.ink2)
                                 }
                             }
+                            plan.files.forEach { file ->
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(text = file.path, style = KettuType.code, color = colors.ink3)
+                                    CompactDiffPreview(
+                                        remember(file) { LineDiff.compute(file.before, file.after, context = 2) },
+                                    )
+                                }
+                            }
                             KettuButton(
                                 text = if (busy) KettuStrings.t("Applying…") else KettuStrings.t("Turn on"),
                                 enabled = !busy,
@@ -1568,6 +1717,21 @@ internal fun McpTerminalActionSheet(
                                 style = KettuType.facts,
                                 color = colors.ink2,
                             )
+                            KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
+                                Text(text = targetRow.file, style = KettuType.code, color = colors.ink3)
+                                plan.removed.forEach { name ->
+                                    Text(text = "− $name", style = KettuType.code, color = colors.removed)
+                                }
+                                plan.back.forEach { entry ->
+                                    // A key is never shown; the line then says only that the entry comes back.
+                                    val command = entry.command.takeIf { !entry.keys && it.isNotBlank() }
+                                    Text(
+                                        text = listOfNotNull("+ ${entry.name}", command).joinToString(": "),
+                                        style = KettuType.code,
+                                        color = colors.added,
+                                    )
+                                }
+                            }
                             KettuButton(
                                 text = if (busy) KettuStrings.t("Restoring…") else KettuStrings.t("Turn off & restore"),
                                 style = KettuButtonStyle.Danger,
@@ -1589,26 +1753,32 @@ internal fun McpTerminalActionSheet(
                     }
 
                     is TerminalSheetAction.ResolveDrift -> {
+                        Text(
+                            text = KettuStrings.tf(
+                                "In %@, entries Kettu wrote were changed outside Kettu. Kettu won’t change them back on its own.",
+                                targetRow.file,
+                            ),
+                            style = KettuType.facts,
+                            color = colors.ink2,
+                        )
                         drifts.forEach { d ->
-                            val picked = driftChoices[d.name] ?: "kettu"
-                            KettuCard(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.subtle) {
-                                Text(text = "${d.name} (${d.kind})", style = KettuType.rowTitle, color = colors.ink)
-                                d.command?.let { Text(text = it, style = KettuType.code, color = colors.ink3) }
-                                Spacer(Modifier.height(8.dp))
-                                KettuSegmentedControl(
-                                    options = listOf(
-                                        "kettu" to KettuStrings.t("Use Kettu"),
-                                        "file" to KettuStrings.t("Keep file"),
-                                    ),
-                                    selected = picked,
-                                    onSelect = { driftChoices[d.name] = it },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
+                            McpDriftCard(
+                                drift = d,
+                                agent = displayName,
+                                isApp = McpTerminalApps.appOf(targetRow.target) != null,
+                                kettuCommand = kettuCommands[d.name],
+                                picked = driftChoices[d.name],
+                                onPick = { driftChoices[d.name] = it },
+                            )
                         }
+                        Text(
+                            text = KettuStrings.t("Kettu backs up the file again before it writes."),
+                            style = KettuType.facts,
+                            color = colors.ink3,
+                        )
                         KettuButton(
                             text = if (busy) KettuStrings.t("Applying…") else KettuStrings.t("Apply choices"),
-                            enabled = !busy && drifts.isNotEmpty(),
+                            enabled = !busy && drifts.areDecided(driftChoices),
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 busy = true

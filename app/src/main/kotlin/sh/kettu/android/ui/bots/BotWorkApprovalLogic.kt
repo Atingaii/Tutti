@@ -2,7 +2,6 @@ package cn.sparkon.tutti.ui.bots
 
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.NeedBot
-import cn.sparkon.tutti.app.SessionAnswers
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.model.BotGrantLevel
 import sh.kettu.kit.model.BotPermissionMode
@@ -26,7 +25,12 @@ internal data class BotWorkApprovalItem(
     val hostName: String,
     val targetHost: HostModel?,
     val workSessionId: String?,
+    val workHostId: String? = targetHost?.id,
     val escalatedEntryId: String? = null,
+    /** The chat the request was passed on to; the Bot's main chat when the computer names none. */
+    val escalatedSessionId: String? = null,
+    /** The Bot's record of the work, when it has one. */
+    val workRequest: BotRequest? = null,
     val sourceKind: BotRequestSourceKind? = null,
     val sourceLabel: String? = null,
     val summary: String? = null,
@@ -217,15 +221,14 @@ internal fun resolveBotMainChatId(bot: BotView?): String {
  * 过滤底部 `BotWorkApprovalDock` 需要单独浮层展示的审批项：
  * 1. 当用户正处于 Bot 主对话且未切到“改为回复”模式时，已在主对话底部 `RequestDock` 中完整呈现的
  *    `ThreadRequest.BotWorkRequest` 不再重复展示在 `BotWorkApprovalDock` 中；
- * 2. 若某项对应的主对话升级请求已在本设备提交并在乐观隐藏中（[botMainAnswers]），也一并隐藏避免闪烁。
+ * 2. An item whose request was answered on this device ([isAnswered]) is hidden while the computer catches up.
  */
 internal fun filterDockWorkApprovals(
     waitingWorkApprovals: List<BotWorkApprovalItem>,
     mainPendingRequests: List<ThreadRequest>,
     isViewingBotMainChat: Boolean,
     replyInsteadMode: Boolean,
-    escalatedMainRequests: List<ThreadRequest.BotWorkRequest> = emptyList(),
-    botMainAnswers: SessionAnswers = SessionAnswers(),
+    isAnswered: (BotWorkApprovalItem) -> Boolean = { false },
 ): List<BotWorkApprovalItem> {
     if (waitingWorkApprovals.isEmpty()) return emptyList()
     val surfaced = if (isViewingBotMainChat && !replyInsteadMode) {
@@ -238,17 +241,73 @@ internal fun filterDockWorkApprovals(
         .mapNotNull { it.entry.workSessionId.takeIf(String::isNotBlank) }
         .toHashSet()
     return waitingWorkApprovals.filterNot { item ->
-        val coveredByMainDock =
-            (item.escalatedEntryId != null && item.escalatedEntryId in surfacedEntryIds) ||
-                (item.workSessionId != null && item.workSessionId in surfacedWorkSessionIds)
-        if (coveredByMainDock) return@filterNot true
-        val matched = resolveEscalatedWorkRequest(
-            item = item,
-            escalatedRequests = escalatedMainRequests,
-            totalApprovalCount = waitingWorkApprovals.size,
-        )
-        matched != null && botMainAnswers.hides(matched)
+        (item.escalatedEntryId != null && item.escalatedEntryId in surfacedEntryIds) ||
+            (item.workSessionId != null && item.workSessionId in surfacedWorkSessionIds) ||
+            isAnswered(item)
     }
+}
+
+/** What a Bot's work waits for, as read from one session, and where the answer goes. */
+internal data class BotWorkAsk(
+    val request: ThreadRequest,
+    /** The computer and the session it was read from, which the answer is kept under. */
+    val hostId: String,
+    val sessionId: String,
+    val route: BotWorkApprovalRoute,
+)
+
+/**
+ * Finds the request [item] waits on among what is already known ([waitingIn], by computer and
+ * session): first as passed on to a chat of the Bot, then in the work session itself, so it can be
+ * answered wherever it was passed on to, or when it was not. The answer goes the way it does
+ * everywhere else, by [resolveBotWorkApprovalRoute]. Null when nothing was read of it yet.
+ */
+internal fun findBotWorkAsk(
+    item: BotWorkApprovalItem,
+    botHostId: String,
+    botHostOnline: Boolean,
+    botMainSessionId: String?,
+    totalApprovalCount: Int,
+    isRefused: (ThreadRequest) -> Boolean,
+    waitingIn: (hostId: String, sessionId: String) -> List<ThreadRequest>,
+): BotWorkAsk? {
+    val chats = listOfNotNull(item.escalatedSessionId, botMainSessionId).filter { it.isNotBlank() }.distinct()
+
+    fun passedOn(approvals: Int): BotWorkAsk? = chats.firstNotNullOfOrNull { chat ->
+        val cards = waitingIn(botHostId, chat).filterIsInstance<ThreadRequest.BotWorkRequest>()
+        resolveEscalatedWorkRequest(item, cards, approvals)?.let { request ->
+            val route = if (isRefused(request)) {
+                BotWorkApprovalRoute.FallbackBanner
+            } else {
+                BotWorkApprovalRoute.Direct(targetHostId = botHostId, targetSessionId = chat)
+            }
+            BotWorkAsk(request, botHostId, chat, route)
+        }
+    }
+
+    fun atWork(): BotWorkAsk? {
+        val workHostId = item.workHostId ?: return null
+        val workSessionId = item.workSessionId?.takeIf { it.isNotBlank() } ?: return null
+        val request = waitingIn(workHostId, workSessionId).firstOrNull { it.isBotWorkHostRestricted } ?: return null
+        val route = if (isRefused(request)) {
+            BotWorkApprovalRoute.FallbackBanner
+        } else {
+            resolveBotWorkApprovalRoute(
+                isBotWorkSession = true,
+                request = request,
+                workHostId = workHostId,
+                workSessionId = workSessionId,
+                workRequest = item.workRequest,
+                botHomeHostId = botHostId,
+                botHomeHostOnline = botHostOnline,
+                botMainSessionId = botMainSessionId,
+            )
+        }
+        return BotWorkAsk(request, workHostId, workSessionId, route)
+    }
+
+    // The only card of the only work is a guess, so it comes after what names this work.
+    return passedOn(approvals = 0) ?: atWork() ?: passedOn(totalApprovalCount)
 }
 
 /**
@@ -274,20 +333,19 @@ internal fun resolveEscalatedWorkRequest(
 }
 
 /**
- * Bot 对话页底部 `BotWorkApprovalDock` 的确定性交互模式（绝不把审批操作回退为跳回只读工作会话）：
- * - [DirectAnswer]：已就绪，直接在停靠区渲染完整请求交互并提交至 Bot 主对话 `mainSessionId`；
- * - [SwitchToMainChat]：用户位于非主对话且需要主对话完整交互（如表单或未同步），一键切至 Bot 主对话；
- * - [Loading]：正在拉取 Bot 主对话的升级审批请求；
- * - [RetryInMainChat]：已在主对话但尚未同步到对应请求（如网络波动或正在流转），提供重试刷新；
- * - [Offline]：Bot 所在电脑离线，禁止提交并展示离线提示。
+ * What the `BotWorkApprovalDock` shows for one work:
+ * - [DirectAnswer]: the request itself, answered right there;
+ * - [SwitchToMainChat]: the request needs the room of the Bot's main chat, or may show there;
+ * - [OpenWorkSession]: the computer refused the answer from here;
+ * - [Loading] and [RetryInMainChat]: what it waits for is being read, or could not be;
+ * - [Offline]: the computer the answer goes to is away.
  */
 internal sealed class BotWorkDockMode {
-    data class DirectAnswer(
-        val request: ThreadRequest.BotWorkRequest,
-        val mainSessionId: String,
-    ) : BotWorkDockMode()
+    data class DirectAnswer(val ask: BotWorkAsk) : BotWorkDockMode()
 
     data class SwitchToMainChat(val mainChatId: String) : BotWorkDockMode()
+
+    data object OpenWorkSession : BotWorkDockMode()
 
     data object Loading : BotWorkDockMode()
 
@@ -296,24 +354,26 @@ internal sealed class BotWorkDockMode {
     data object Offline : BotWorkDockMode()
 }
 
-/** 根据在线状态、当前所在对话与主对话升级请求同步状态，决策 `BotWorkApprovalDock` 的交互模式。 */
+/** Decides what the dock shows; [isOnline] is of the computer the answer goes to, or that is read from. */
 internal fun resolveBotWorkDockMode(
     isOnline: Boolean,
     isViewingBotMainChat: Boolean,
     bot: BotView,
-    matchedRequest: ThreadRequest.BotWorkRequest?,
+    ask: BotWorkAsk?,
     isLoading: Boolean,
     fetchError: String?,
 ): BotWorkDockMode {
     if (!isOnline) return BotWorkDockMode.Offline
-    val botMainSessionId = bot.mainSessionId?.takeIf { it.isNotBlank() }
     val mainChatId = resolveBotMainChatId(bot)
-    if (matchedRequest != null && botMainSessionId != null) {
-        val needsFullSheet = matchedRequest.entry.permission?.elicitation != null
+    if (ask != null) {
+        if (ask.route is BotWorkApprovalRoute.FallbackBanner) return BotWorkDockMode.OpenWorkSession
+        // A form that was passed on has more room in the main chat, where its card is.
+        val card = (ask.request as? ThreadRequest.BotWorkRequest)?.entry
+        val needsFullSheet = card?.permission?.elicitation != null
         return if (needsFullSheet && !isViewingBotMainChat) {
             BotWorkDockMode.SwitchToMainChat(mainChatId = mainChatId)
         } else {
-            BotWorkDockMode.DirectAnswer(request = matchedRequest, mainSessionId = botMainSessionId)
+            BotWorkDockMode.DirectAnswer(ask)
         }
     }
     if (isLoading) return BotWorkDockMode.Loading
@@ -347,9 +407,14 @@ internal fun resolveBotWorkApprovalSubRequest(entry: BotWorkRequestEntry): Threa
         elicitation != null -> ThreadRequest.Elicitation(tool, perm, elicitation)
         plan != null -> ThreadRequest.PlanApproval(tool, perm, plan)
         !questions.isNullOrEmpty() -> ThreadRequest.Questions(tool, perm, questions)
-        else -> ThreadRequest.Permission(tool, perm)
+        // The work session's title is not the tool's.
+        else -> ThreadRequest.Permission(tool.copy(title = entry.toolTitle), perm)
     }
 }
+
+/** The plain permission a Bot's work session waits for; null for a question, plan or form. */
+internal fun botWorkPermission(entry: BotWorkRequestEntry): ThreadRequest.Permission? =
+    resolveBotWorkApprovalSubRequest(entry) as? ThreadRequest.Permission
 
 /**
  * 解析全局请求弹窗中 `bot_work` 会话受限请求的合法提交目标 `(homeHostId, mainSessionId)`；

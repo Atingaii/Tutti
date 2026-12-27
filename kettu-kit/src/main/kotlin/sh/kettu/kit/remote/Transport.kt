@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -672,6 +673,48 @@ class OkHttpRelaySocket(
         @Volatile
         private var clientInitialized: Boolean = false
 
+        /**
+         * Ensures RFC 6455 WebSocket upgrade compatibility behind reverse proxies and mobile
+         * carrier middleboxes on OkHttp 4.12:
+         * - Omits `Sec-WebSocket-Extensions` on the wire (matching `kettu-relay`'s disabled
+         *   compression on already-encrypted Noise frames so proxies never negotiate unsupported
+         *   `permessage-deflate` parameters rejected by OkHttp);
+         * - Normalizes HTTP 101 `Connection` / `Upgrade` token lists or repeated headers (for
+         *   example `Connection: keep-alive, Upgrade`) before OkHttp 4.12's exact-equality check.
+         */
+        internal val webSocketUpgradeCompatInterceptor: Interceptor = Interceptor { chain ->
+            val original = chain.request()
+            val request = if (original.header("Upgrade").equals("websocket", ignoreCase = true) &&
+                original.header("Sec-WebSocket-Extensions") != null
+            ) {
+                original.newBuilder().removeHeader("Sec-WebSocket-Extensions").build()
+            } else {
+                original
+            }
+            val response = chain.proceed(request)
+            if (response.code != 101) return@Interceptor response
+            val rawConnection = response.header("Connection")
+            val normalizeConnection = !"Upgrade".equals(rawConnection, ignoreCase = true) &&
+                headerContainsToken(response.headers("Connection"), "upgrade")
+            val rawUpgrade = response.header("Upgrade")
+            val normalizeUpgrade = !"websocket".equals(rawUpgrade, ignoreCase = true) &&
+                headerContainsToken(response.headers("Upgrade"), "websocket")
+            if (!normalizeConnection && !normalizeUpgrade) return@Interceptor response
+            val builder = response.newBuilder()
+            if (normalizeConnection) builder.header("Connection", "Upgrade")
+            if (normalizeUpgrade) builder.header("Upgrade", "websocket")
+            builder.build()
+        }
+
+        internal fun headerContainsToken(values: List<String>, token: String): Boolean {
+            for (value in values) {
+                for (part in value.split(',')) {
+                    if (part.trim().equals(token, ignoreCase = true)) return true
+                }
+            }
+            return false
+        }
+
         internal val defaultOkHttpClient: OkHttpClient by lazy {
             clientInitialized = true
             val dispatcher = okhttp3.Dispatcher().apply {
@@ -682,6 +725,7 @@ class OkHttpRelaySocket(
                 .dispatcher(dispatcher)
                 .followRedirects(false)
                 .followSslRedirects(false)
+                .addInterceptor(webSocketUpgradeCompatInterceptor)
                 .connectTimeout(10, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)

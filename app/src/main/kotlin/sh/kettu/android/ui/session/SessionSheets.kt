@@ -85,9 +85,14 @@ import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.resolveExportFileInDir
+import cn.sparkon.tutti.ui.common.sanitizeExportFileName
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
 import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.turnsText
 import sh.kettu.kit.client.branches
 import sh.kettu.kit.client.delegate
 import sh.kettu.kit.client.delegateAgents
@@ -100,6 +105,7 @@ import sh.kettu.kit.model.ForkWorktreeMode
 import sh.kettu.kit.model.NewWorktree
 import sh.kettu.kit.model.OutlineEntry
 import sh.kettu.kit.model.RemoteDelegationRecord
+import sh.kettu.kit.model.ReplyCard
 import sh.kettu.kit.model.SessionBranchNode
 import sh.kettu.kit.model.SessionBranchesResult
 import sh.kettu.kit.model.SessionSummary
@@ -192,7 +198,8 @@ internal fun SessionOutlineSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 440.dp),
+                        .heightIn(max = 440.dp)
+                        .sheetProtectedBody(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     itemsIndexed(filtered, key = { _, pair -> pair.second.entryId }) { _, (number, entry) ->
@@ -391,6 +398,7 @@ internal fun SessionBranchesSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 420.dp)
+                            .sheetProtectedBody()
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
@@ -492,7 +500,7 @@ private fun BranchNodeRow(
             }
             val meta = buildList {
                 if (node.turnCount > 0) {
-                    add(KettuStrings.tf("%lld turns", node.turnCount))
+                    add(turnsText(node.turnCount))
                 }
                 node.timestamp?.takeIf { it > 0.0 }?.let { add(formatOutlineClock(it)) }
             }.joinToString(" · ")
@@ -548,7 +556,7 @@ internal fun buildSessionExportMarkdown(
                 }
             }
             is ThreadEntry.Agent -> {
-                val text = entry.entry.markdown.trim()
+                val text = ReplyCard.plain(entry.entry.markdown).trim()
                 if (text.isNotEmpty()) {
                     append("## ").append(agentName).append("\n\n").append(text).append("\n\n")
                 }
@@ -629,6 +637,13 @@ internal fun buildSessionExportJson(
     return ExportPrettyJson.encodeToString(JsonObject.serializer(), doc) + "\n"
 }
 
+internal fun buildSessionExportFilename(title: String, format: SessionExportFormat): String =
+    sanitizeExportFileName(
+        rawName = title,
+        extension = format.ext,
+        defaultStem = "conversation",
+    )
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SessionExportSheet(
@@ -655,12 +670,7 @@ internal fun SessionExportSheet(
         }
     }
     val safeFilename = remember(title, format) {
-        val base = title.ifBlank { "conversation" }
-            .replace(Regex("""[^\w\-. ]+"""), "_")
-            .trim()
-            .take(48)
-            .ifBlank { "conversation" }
-        "$base.${format.ext}"
+        buildSessionExportFilename(title, format)
     }
 
     val saveLauncher = rememberLauncherForActivityResult(
@@ -785,8 +795,15 @@ internal fun SessionExportSheet(
 
 private suspend fun shareTextFile(context: Context, filename: String, mimeType: String, content: String) {
     val file = withContext(Dispatchers.IO) {
-        val dir = File(context.cacheDir, "shared-exports").apply { mkdirs() }
-        File(dir, filename).apply { writeText(content, Charsets.UTF_8) }
+        val dir = File(context.cacheDir, "shared-exports")
+        val ext = filename.substringAfterLast('.', "").ifBlank { "txt" }
+        val safeName = sanitizeExportFileName(
+            rawName = filename,
+            extension = ext,
+            defaultStem = "conversation",
+            lastSegmentOnly = true,
+        )
+        resolveExportFileInDir(dir, safeName).apply { writeText(content, Charsets.UTF_8) }
     }
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1096,12 +1113,21 @@ internal fun SessionDelegateSheet(
         scope.launch {
             try {
                 val created = if (sameHostDirect) {
-                    originHost.client.delegate(
-                        sessionId = sessionId,
-                        agentId = selectedAgentId,
-                        content = content,
-                        title = sessionTitleStr,
-                    )
+                    // The same work handed over again after a lost answer gets the session the first try made.
+                    originHost.sendOnce.send(
+                        place = "delegate",
+                        to = sessionId,
+                        sent = listOf(selectedAgentId, sessionTitleStr, promptText),
+                        untilAnswered = true,
+                    ) { requestId ->
+                        originHost.client.delegate(
+                            sessionId = sessionId,
+                            agentId = selectedAgentId,
+                            content = content,
+                            title = sessionTitleStr,
+                            requestId = requestId,
+                        )
+                    }
                 } else {
                     val worktreeSpec = if (separateWorktree && !selectedProjectPath.isNullOrBlank()) {
                         NewWorktree(base = "HEAD")
@@ -1148,7 +1174,8 @@ internal fun SessionDelegateSheet(
                 onDismiss()
                 onOpened(SessionRef(destHost.id, created.id))
             } catch (e: Throwable) {
-                errorText = e.message ?: KettuStrings.t("Couldn't continue on target computer")
+                errorText = (if (sameHostDirect) originHost.sendFailureWords(e) else e.message)
+                    ?: KettuStrings.t("Couldn't continue on target computer")
             } finally {
                 submitting = false
             }
@@ -1382,6 +1409,10 @@ internal fun SessionDelegateSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .kettuSwitchRow(
+                                    checked = separateWorktree,
+                                    onCheckedChange = { separateWorktree = it },
+                                )
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1401,6 +1432,7 @@ internal fun SessionDelegateSheet(
                             KettuSwitch(
                                 checked = separateWorktree,
                                 onCheckedChange = { separateWorktree = it },
+                                decorative = true,
                             )
                         }
                     }
@@ -1416,6 +1448,10 @@ internal fun SessionDelegateSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .kettuSwitchRow(
+                                checked = includeContext,
+                                onCheckedChange = { includeContext = it },
+                            )
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1435,6 +1471,7 @@ internal fun SessionDelegateSheet(
                         KettuSwitch(
                             checked = includeContext,
                             onCheckedChange = { includeContext = it },
+                            decorative = true,
                         )
                     }
                     if (includeContext) {

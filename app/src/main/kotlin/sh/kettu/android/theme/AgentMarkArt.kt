@@ -38,6 +38,7 @@ object AgentMarkArt {
         "kilo" -> kilo
         "kimchi" -> kimchi
         "kimi" -> kimi
+        "kiro" -> kiro
         "minimax" -> minimax
         "minion" -> minion
         "mistral-vibe" -> mistralVibe
@@ -51,7 +52,9 @@ object AgentMarkArt {
         "qwen" -> qwen
         "sigit" -> sigit
         "stakpak" -> stakpak
+        "trae" -> trae
         "vtcode" -> vtcode
+        "zcode" -> zcode
         else -> null
     }
 
@@ -105,6 +108,9 @@ object AgentMarkArt {
         "vtcode",
         "fast-agent",
         "minion",
+        "zcode",
+        "kiro",
+        "trae",
         "fake-agent",
     )
 
@@ -141,31 +147,30 @@ object AgentMarkArt {
 
     private val antigravity: MarkArt by lazy {
         val p0 = "M14.1452 14.6818C14.9937 15.3182 16.2664 14.894 15.0997 13.7273C11.5998 10.3333 12.3421 1 7.99366 1C3.64518 1 4.3876 10.3333 0.887603 13.7273C-0.385123 15 0.993664 15.3182 1.84215 14.6818C5.13002 12.4545 4.9179 8.5303 7.99366 8.5303C11.0694 8.5303 10.8573 12.4545 14.1452 14.6818Z"
-        val p1 = "M0 43.0872A36.6225 43.0872 0 1 0 73.245 43.0872A36.6225 43.0872 0 1 0 0 43.0872Z"
-        val p2 = "M107.7512 54.9292A47.4118 48.4541 0 1 0 202.5748 54.9292A47.4118 48.4541 0 1 0 107.7512 54.9292Z"
-        val p3 = "M-34.9509 65.4425A49.5515 64.192 0 1 0 64.1521 65.4425A49.5515 64.192 0 1 0 -34.9509 65.4425Z"
-        val p4 = "M-30.4453 67.414A48.5679 53.4688 0 1 0 66.6905 67.414A48.5679 53.4688 0 1 0 -30.4453 67.414Z"
-        val p5 = "M75.2014 166.945A46.6356 44.9084 0 1 0 168.4726 166.945A46.6356 44.9084 0 1 0 75.2014 166.945Z"
-        val p6 = "M0 56.8997A53.9456 56.8997 0 1 0 107.8912 56.8997A53.9456 56.8997 0 1 0 0 56.8997Z"
-        val p7 = "M4.21557 239.063C-25.3231 227.467 25.1577 132.061 37.7105 100.085C50.2634 68.1097 84.3853 51.5888 113.924 63.1848C143.463 74.7809 178.474 138.65 165.921 170.626C153.368 202.601 33.7543 250.659 4.21557 239.063Z"
-        val p8 = "M183.197 120.315C175.289 129.545 154.652 124.839 137.102 109.803C119.553 94.7668 111.738 75.0955 119.646 65.8656C127.554 56.6357 148.191 61.3423 165.74 76.3782C183.289 91.414 191.105 111.085 183.197 120.315Z"
-        val p9 = "M77.8262 36.7252A71.1018 44.199 0 1 0 220.0298 36.7252A71.1018 44.199 0 1 0 77.8262 36.7252Z"
-        val p10 = "M-0.2528 46.0346A38.1008 22.1575 0 1 0 75.9488 46.0346A38.1008 22.1575 0 1 0 -0.2528 46.0346Z"
+        val p1 = "M8.02 5.05A51.6 58.1 0 1 0 111.22 5.05A51.6 58.1 0 1 0 8.02 5.05Z"
+        val p2 = "M35.16 54.93A120 121 0 1 0 275.16 54.93A120 121 0 1 0 35.16 54.93Z"
+        val p3 = "M-96.6 65.44A111.2 125.9 0 1 0 125.8 65.44A111.2 125.9 0 1 0 -96.6 65.44Z"
+        val p4 = "M-92.18 67.41A110.3 115.1 0 1 0 128.42 67.41A110.3 115.1 0 1 0 -92.18 67.41Z"
+        val p5 = "M16.64 166.95A105.2 103.5 0 1 0 227.04 166.95A105.2 103.5 0 1 0 16.64 166.95Z"
+        val p6 = "M-18.29 0.02A107.1 110 0 1 0 195.91 0.02A107.1 110 0 1 0 -18.29 0.02Z"
+        val p7 = "M-17.4 148A109.4 142.4 0 1 0 201.4 148A109.4 142.4 0 1 0 -17.4 148Z"
+        val p8 = "M65 93.1A86.4 64.4 0 1 0 237.8 93.1A86.4 64.4 0 1 0 65 93.1Z"
+        val p9 = "M41.93 36.73A107 80.1 0 1 0 255.93 36.73A107 80.1 0 1 0 41.93 36.73Z"
+        val p10 = "M-44.65 46.03A82.5 66.5 0 1 0 120.35 46.03A82.5 66.5 0 1 0 -44.65 46.03Z"
         MarkArt(
             vbX = 0f, vbY = 0f, vbW = 16f, vbH = 16f,
             color = listOf(
                 MarkLayer(d = p0, paint = MarkPaint.Solid(MarkColor(0xFF3186FFL, 0xFF3186FFL, 1f))),
-                MarkLayer(d = p1, paint = MarkPaint.Solid(MarkColor(0xFFFFE432L, 0xFFFFE432L, 1f)), transform = floatArrayOf(-0.0128f, 0.1124f, -0.1124f, -0.0128f, 9.8816f, -5.1781f), blur = 0.7073f, clip = p0),
-                MarkLayer(d = p2, paint = MarkPaint.Solid(MarkColor(0xFFFC413DL, 0xFFFC413DL, 1f)), transform = floatArrayOf(0.0256f, 0.1102f, -0.1102f, 0.0256f, 17.4622f, -14.4721f), blur = 3.4196f, clip = p0),
-                MarkLayer(d = p3, paint = MarkPaint.Solid(MarkColor(0xFF00B95CL, 0xFF00B95CL, 1f)), transform = floatArrayOf(0.0309f, 0.1088f, -0.1088f, 0.0309f, 6.1479f, 1.6079f), blur = 2.907f, clip = p0),
-                MarkLayer(d = p3, paint = MarkPaint.Solid(MarkColor(0xFF00B95CL, 0xFF00B95CL, 1f)), transform = floatArrayOf(0.0309f, 0.1088f, -0.1088f, 0.0309f, 6.1479f, 1.6079f), blur = 2.907f, clip = p0),
-                MarkLayer(d = p4, paint = MarkPaint.Solid(MarkColor(0xFF00B95CL, 0xFF00B95CL, 1f)), transform = floatArrayOf(0.0791f, 0.0808f, -0.0808f, 0.0791f, 3.8922f, -1.3556f), blur = 2.907f, clip = p0),
-                MarkLayer(d = p5, paint = MarkPaint.Solid(MarkColor(0xFF3186FFL, 0xFF3186FFL, 1f)), transform = floatArrayOf(0.0256f, 0.1102f, -0.1102f, 0.0256f, 26.8888f, -0.9942f), blur = 2.7625f, clip = p0),
-                MarkLayer(d = p6, paint = MarkPaint.Solid(MarkColor(0xFFFBBC04L, 0xFFFBBC04L, 1f)), transform = floatArrayOf(-0.0463f, 0.1032f, -0.1032f, -0.0463f, 16.2456f, -5.1113f), blur = 2.5036f, clip = p0),
-                MarkLayer(d = p7, paint = MarkPaint.Solid(MarkColor(0xFF3186FFL, 0xFF3186FFL, 1f)), transform = floatArrayOf(0.1131f, 0f, 0f, 0.1131f, -2.1733f, -2.1818f), blur = 2.2358f, clip = p0),
-                MarkLayer(d = p8, paint = MarkPaint.Solid(MarkColor(0xFF749BFFL, 0xFF749BFFL, 1f)), transform = floatArrayOf(0.1131f, 0f, 0f, 0.1131f, -2.1733f, -2.1818f), blur = 2.0006f, clip = p0),
-                MarkLayer(d = p9, paint = MarkPaint.Solid(MarkColor(0xFFFC413DL, 0xFFFC413DL, 1f)), transform = floatArrayOf(0.0937f, 0.0634f, -0.0634f, 0.0937f, 3.0476f, -10.9085f), blur = 1.6898f, clip = p0),
-                MarkLayer(d = p10, paint = MarkPaint.Solid(MarkColor(0xFFFFEE48L, 0xFFFFEE48L, 1f)), transform = floatArrayOf(-0.0433f, 0.1045f, -0.1045f, -0.0433f, 8.5591f, 1.0651f), blur = 2.0914f, clip = p0),
+                MarkLayer(d = p1, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFFFFE432L, 0xFFFFE432L, 1f), 0f), MarkStop(MarkColor(0xFFFFE432L, 0xFFFFE432L, 1f), 0.25f), MarkStop(MarkColor(0xFFFFE432L, 0xFFFFE432L, 0.972f), 0.5f), MarkStop(MarkColor(0xFFFFE432L, 0xFFFFE432L, 0.494f), 0.72f), MarkStop(MarkColor(0xFFFFE432L, 0xFFFFE432L, 0.078f), 0.88f), MarkStop(MarkColor(0xFFFFE432L, 0xFFFFE432L, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(-0.0128f, 0.1124f, -0.1124f, -0.0128f, 5.9004f, -8.2478f), clip = p0),
+                MarkLayer(d = p2, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.716f), 0f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.554f), 0.25f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.24f), 0.5f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.064f), 0.72f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.016f), 0.88f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(0.0256f, 0.1102f, -0.1102f, 0.0256f, 17.4606f, -14.4719f), clip = p0),
+                MarkLayer(d = p3, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.993f), 0f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.948f), 0.25f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.612f), 0.5f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.187f), 0.72f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.044f), 0.88f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(0.0309f, 0.1088f, -0.1088f, 0.0309f, 6.1478f, 1.6082f), clip = p0),
+                MarkLayer(d = p4, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.861f), 0f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.7f), 0.25f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.324f), 0.5f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.084f), 0.72f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0.02f), 0.88f), MarkStop(MarkColor(0xFF00B95CL, 0xFF00B95CL, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(0.0791f, 0.0808f, -0.0808f, 0.0791f, 3.8922f, -1.3553f), clip = p0),
+                MarkLayer(d = p5, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.828f), 0f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.662f), 0.25f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.3f), 0.5f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.078f), 0.72f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.019f), 0.88f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(0.0256f, 0.1102f, -0.1102f, 0.0256f, 26.8883f, -0.9952f), clip = p0),
+                MarkLayer(d = p6, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFFFBBC04L, 0xFFFBBC04L, 0.957f), 0f), MarkStop(MarkColor(0xFFFBBC04L, 0xFFFBBC04L, 0.837f), 0.25f), MarkStop(MarkColor(0xFFFBBC04L, 0xFFFBBC04L, 0.438f), 0.5f), MarkStop(MarkColor(0xFFFBBC04L, 0xFFFBBC04L, 0.116f), 0.72f), MarkStop(MarkColor(0xFFFBBC04L, 0xFFFBBC04L, 0.025f), 0.88f), MarkStop(MarkColor(0xFFFBBC04L, 0xFFFBBC04L, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(-0.0463f, 0.1032f, -0.1032f, -0.0463f, 11.9913f, -11.3443f), clip = p0),
+                MarkLayer(d = p7, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 1f), 0f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.988f), 0.25f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.755f), 0.5f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.24f), 0.72f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0.042f), 0.88f), MarkStop(MarkColor(0xFF3186FFL, 0xFF3186FFL, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(0.0927f, 0.0649f, -0.0649f, 0.0927f, 9.3126f, -5.1236f), clip = p0),
+                MarkLayer(d = p8, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFF749BFFL, 0xFF749BFFL, 0.856f), 0f), MarkStop(MarkColor(0xFF749BFFL, 0xFF749BFFL, 0.693f), 0.25f), MarkStop(MarkColor(0xFF749BFFL, 0xFF749BFFL, 0.32f), 0.5f), MarkStop(MarkColor(0xFF749BFFL, 0xFF749BFFL, 0.083f), 0.72f), MarkStop(MarkColor(0xFF749BFFL, 0xFF749BFFL, 0.02f), 0.88f), MarkStop(MarkColor(0xFF749BFFL, 0xFF749BFFL, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(0.0859f, 0.0736f, -0.0736f, 0.0859f, 8.8042f, -10.7928f), clip = p0),
+                MarkLayer(d = p9, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 1f), 0f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.985f), 0.25f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.739f), 0.5f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.23f), 0.72f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0.041f), 0.88f), MarkStop(MarkColor(0xFFFC413DL, 0xFFFC413DL, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(0.0937f, 0.0634f, -0.0634f, 0.0937f, 3.0487f, -10.9093f), clip = p0),
+                MarkLayer(d = p10, paint = MarkPaint.Grad(MarkGradient(stops = listOf(MarkStop(MarkColor(0xFFFFEE48L, 0xFFFFEE48L, 0.759f), 0f), MarkStop(MarkColor(0xFFFFEE48L, 0xFFFFEE48L, 0.593f), 0.25f), MarkStop(MarkColor(0xFFFFEE48L, 0xFFFFEE48L, 0.26f), 0.5f), MarkStop(MarkColor(0xFFFFEE48L, 0xFFFFEE48L, 0.069f), 0.72f), MarkStop(MarkColor(0xFFFFEE48L, 0xFFFFEE48L, 0.017f), 0.88f), MarkStop(MarkColor(0xFFFFEE48L, 0xFFFFEE48L, 0f), 1f)), radial = true, points = floatArrayOf(0.5f, 0.5f, 0.5f), objectBox = true)), transform = floatArrayOf(-0.0433f, 0.1045f, -0.1045f, -0.0433f, 8.559f, 1.0646f), clip = p0),
             ),
             mono = listOf(
                 MarkLayer(d = p0, paint = MarkPaint.Ink),
@@ -728,6 +733,19 @@ object AgentMarkArt {
         )
     }
 
+    private val kiro: MarkArt by lazy {
+        val p0 = "M17.383 5.422a7.556 7.556 0 0 1 6.008 3.805c.148.257.406.796.52 1.085.394 1 .632 2.157.769 3.75.035.38.05 1.965.023 2.407-.125 2.168-.625 4.183-1.515 6.078a9.77 9.77 0 0 1-.801 1.437c-.93 1.305-2.320 2.332-3.480 2.570-.895.184-1.602-.1-2.048-.827a3.420 3.420 0 0 1-.25-.528c-.035-.097-.062-.129-.086-.09-.003.008-.09.075-.191.153-.95.722-2.02 1.175-3.059 1.293-.273.03-.859.023-1.085-.016-.715-.121-1.286-.441-1.649-.93a2.563 2.563 0 0 1-.328-.632c-.117-.36-.156-.813-.117-1.227.054-.55.226-1.184.484-1.766a.48.48 0 0 0 .043-.117 2.11 2.11 0 0 0-.137.055c-.363.16-.898.305-1.308.351-.844.098-1.426-.14-1.715-.699-.106-.203-.149-.39-.16-.676-.008-.261.008-.43.066-.656.059-.23.121-.367.403-.89.382-.72.492-.946.636-1.348.328-.899.48-1.723.688-3.754.148-1.469.254-2.14.433-2.766.028-.09.078-.277.114-.414.796-3.074 3.113-5.183 6.148-5.601.129-.016.309-.04.399-.047.238-.016.96-.02 1.195 0ZM16.754 11.336a.815.815 0 0 0-.375.219c-.176.18-.293.441-.356.804-.039.235-.058.602-.039.868.028.406.082.64.204.894.128.262.304.426.546.496.106.031.383.031.5 0 .422-.113.703-.531.801-1.191a4.822 4.822 0 0 0-.012-.95c-.062-.378-.183-.675-.359-.863a.808.808 0 0 0-.648-.293.804.804 0 0 0-.262.016ZM20.375 11.328a1.01 1.01 0 0 0-.363.188c-.164.144-.293.402-.364.718-.05.23-.07.426-.07.743 0 .32.02.511.07.742.11.496.352.808.688.898.121.031.379.031.5 0 .402-.105.68-.5.781-1.11.035-.198.047-.648.024-.87-.063-.63-.293-1.059-.649-1.23a1.513 1.513 0 0 0-.219-.079 1.362 1.362 0 0 0-.398 0Z"
+        MarkArt(
+            vbX = 4.6f, vbY = 5f, vbW = 22f, vbH = 22f,
+            color = listOf(
+                MarkLayer(d = p0, paint = MarkPaint.Ink, evenOdd = true),
+            ),
+            mono = listOf(
+                MarkLayer(d = p0, paint = MarkPaint.Ink, evenOdd = true),
+            ),
+        )
+    }
+
     private val minimax: MarkArt by lazy {
         val p0 = "M26.1139 4.97856C27.0309 5.3238 27.9237 4.03738 26.646 3.1182C24.6317 1.66905 23.1936 2.46289 22.4987 3.03243C22.4723 3.05442 21.7246 2.46069 21.2277 2.15283C19.6422 1.16987 17.8984 0.470588 16.0578 0.178119C15.3585 0.0681688 14.6526 0.0131941 13.9467 0V0.00879121C13.0364 -0.00880087 12.1238 0.048375 11.2244 0.189112C9.3838 0.479381 7.63998 1.17867 6.0545 2.16383C5.55532 2.47389 4.80986 3.06542 4.78347 3.04343C4.08858 2.47169 2.64823 1.67784 0.636135 3.12919C-0.64149 4.04837 0.251308 5.337 1.1683 4.98956C1.79941 4.75206 2.60645 4.16712 3.20898 4.64431C1.53113 6.70258 0.526185 9.31941 0.526185 12.1693C0.526185 15.0192 1.46076 17.4491 3.03086 19.47L2.77797 19.6658C1.22987 20.8686 0.957189 23.083 2.16664 24.6201C3.3739 26.155 5.6103 26.4255 7.1562 25.2271L8.87582 23.8922C9.06274 23.7471 9.28264 23.7075 9.48495 23.7493C9.51134 23.7559 9.53773 23.7625 9.56412 23.7691C9.85439 23.8615 10.0853 24.1253 10.0853 24.475C10.0853 26.4189 11.6708 27.9934 13.6301 28H13.6477C15.607 27.9934 17.1947 26.4189 17.1925 24.475C17.1925 24.1319 17.4146 23.8725 17.6961 23.7757C17.7334 23.7669 17.7708 23.7559 17.8082 23.7471C18.0039 23.7119 18.2172 23.7537 18.3997 23.8945L20.1194 25.2292C21.6653 26.4299 23.9017 26.1572 25.1089 24.6245C26.3184 23.0874 26.0457 20.873 24.4976 19.6701L24.2491 19.4744C25.0539 18.4365 25.6917 17.2666 26.1227 16C26.1315 15.9736 26.1403 15.9472 26.1491 15.9208C26.1886 15.8021 26.2282 15.6811 26.2634 15.5602C26.281 15.5008 26.2964 15.4414 26.314 15.3821C26.3382 15.2919 26.3646 15.2018 26.3887 15.1116C26.4151 15.0104 26.4371 14.9093 26.4613 14.8081C26.4723 14.7576 26.4855 14.707 26.4965 14.6542C26.668 13.8494 26.7604 13.0159 26.7604 12.1605C26.7604 9.31061 25.7554 6.69159 24.0776 4.63551C24.6801 4.15613 25.4872 4.74107 26.1183 4.98076L26.1139 4.97856Z"
         MarkArt(
@@ -1027,6 +1045,19 @@ object AgentMarkArt {
         )
     }
 
+    private val trae: MarkArt by lazy {
+        val p0 = "M24 20.541H3.428v-3.426H0V3.4h24V20.54zM3.428 17.115h17.144V6.827H3.428v10.288zm8.573-5.196l-2.425 2.424-2.424-2.424 2.424-2.424 2.425 2.424zm6.857-.001l-2.424 2.423-2.425-2.423 2.425-2.425 2.424 2.425z"
+        MarkArt(
+            vbX = 0f, vbY = 0f, vbW = 24f, vbH = 24f,
+            color = listOf(
+                MarkLayer(d = p0, paint = MarkPaint.Ink, evenOdd = true),
+            ),
+            mono = listOf(
+                MarkLayer(d = p0, paint = MarkPaint.Ink, evenOdd = true),
+            ),
+        )
+    }
+
     private val vtcode: MarkArt by lazy {
         val p0 = "M0.5 5.5L2.5 8 0.5 10.5"
         val p1 = "M6.347 10.265L7.962 4.454L9.143 4.454L6.971 11.5L5.613 11.5L3.439 4.454L4.7 4.454L6.299 10.265ZM12.561 11.5L11.384 11.5L11.384 5.483L9.323 5.483L9.323 4.454L14.622 4.454L14.622 5.483L12.561 5.483Z"
@@ -1039,6 +1070,22 @@ object AgentMarkArt {
             mono = listOf(
                 MarkLayer(d = p0, paint = MarkPaint.Ink, stroke = MarkStroke(width = 1.5f, cap = "round", join = "round")),
                 MarkLayer(d = p1, paint = MarkPaint.Ink),
+            ),
+        )
+    }
+
+    private val zcode: MarkArt by lazy {
+        val p0 = "M2.25 2.25h11.5v2.35L6.52 11.4h7.23v2.35H2.25V11.4l7.23-6.8H2.25V2.25z"
+        val p1 = "M1.25 6.35L3.6 4.75v1.6l-1.2.85 1.2.85v1.6l-2.35-1.6V6.35zm13.5 3.3l-2.35 1.6v-1.6l1.2-.85-1.2-.85v-1.6l2.35 1.6v1.7z"
+        MarkArt(
+            vbX = 0f, vbY = 0f, vbW = 16f, vbH = 16f,
+            color = listOf(
+                MarkLayer(d = p0, paint = MarkPaint.Ink, evenOdd = true),
+                MarkLayer(d = p1, paint = MarkPaint.Ink, evenOdd = true),
+            ),
+            mono = listOf(
+                MarkLayer(d = p0, paint = MarkPaint.Ink, evenOdd = true),
+                MarkLayer(d = p1, paint = MarkPaint.Ink, evenOdd = true),
             ),
         )
     }

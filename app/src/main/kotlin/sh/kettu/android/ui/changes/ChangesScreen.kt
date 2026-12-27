@@ -37,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,6 +62,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,6 +72,7 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuMonoFont
@@ -82,16 +83,21 @@ import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuSectionHeader
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.filesText
 import cn.sparkon.tutti.ui.common.kettuGlass
 import cn.sparkon.tutti.ui.files.GitStatusBadge
 import cn.sparkon.tutti.ui.files.highlightSingleLine
+import cn.sparkon.tutti.ui.main.RegisterTabletWorkbenchHeader
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
+import cn.sparkon.tutti.ui.main.TabletWorkbenchHeaderAction
 import sh.kettu.kit.client.currentPullRequest
 import sh.kettu.kit.client.fileDiff
 import sh.kettu.kit.client.gitBranches
@@ -107,10 +113,8 @@ import sh.kettu.kit.client.gitPublishRepository
 import sh.kettu.kit.client.gitPull
 import sh.kettu.kit.client.gitPullRequestDraft
 import sh.kettu.kit.client.gitPush
-import sh.kettu.kit.client.gitStatus
 import sh.kettu.kit.client.gitSwitchBranch
 import sh.kettu.kit.client.gitTools
-import sh.kettu.kit.client.gitUnwatch
 import sh.kettu.kit.core.str
 import sh.kettu.kit.highlight.CodeLanguage
 import sh.kettu.kit.model.BranchInfo
@@ -143,7 +147,6 @@ import sh.kettu.kit.model.unpushedCount
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
 import kotlin.math.roundToInt
 
 // ============================================================================
@@ -169,28 +172,29 @@ fun ChangesPanelScreen(
     onBack: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
     sessionRef: SessionRef? = null,
+    embedded: Boolean = false,
 ) {
     val colors = Palette.colors
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
-    val watcherId = remember(host.id, projectPath) { "android-changes-${UUID.randomUUID()}" }
+    val gitWatch = rememberChangesGitWatch(host = host, projectPath = projectPath)
 
-    var status by remember(host.id, projectPath) { mutableStateOf<GitStatus?>(null) }
-    var files by remember(host.id, projectPath) { mutableStateOf<List<ChangedFile>>(emptyList()) }
-    var unticked by remember(host.id, projectPath) { mutableStateOf<Set<String>>(emptySet()) }
-    var pullRequest by remember(host.id, projectPath) { mutableStateOf<PullRequest?>(null) }
-    var tools by remember(host.id, projectPath) { mutableStateOf<GitTools?>(null) }
-    var branches by remember(host.id, projectPath) { mutableStateOf<List<BranchInfo>>(emptyList()) }
-    var loading by remember(host.id, projectPath) { mutableStateOf(true) }
-    var loadError by remember(host.id, projectPath) { mutableStateOf<String?>(null) }
+    var status by remember(host, projectPath) { mutableStateOf<GitStatus?>(null) }
+    var files by remember(host, projectPath) { mutableStateOf<List<ChangedFile>>(emptyList()) }
+    var unticked by remember(host, projectPath) { mutableStateOf<Set<String>>(emptySet()) }
+    var pullRequest by remember(host, projectPath) { mutableStateOf<PullRequest?>(null) }
+    var tools by remember(host, projectPath) { mutableStateOf<GitTools?>(null) }
+    var branches by remember(host, projectPath) { mutableStateOf<List<BranchInfo>>(emptyList()) }
+    var loading by remember(host, projectPath) { mutableStateOf(true) }
+    var loadError by remember(host, projectPath) { mutableStateOf<String?>(null) }
     var busyAction by remember { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var copiedContinue by remember { mutableStateOf(false) }
 
-    var showAllCommits by remember(host.id, projectPath) { mutableStateOf(false) }
-    val expandedCommits = remember(host.id, projectPath) { mutableStateMapOf<String, Boolean>() }
-    val commitDetailsMap = remember(host.id, projectPath) { mutableStateMapOf<String, CommitDetails>() }
+    var showAllCommits by remember(host, projectPath) { mutableStateOf(false) }
+    val expandedCommits = remember(host, projectPath) { mutableStateMapOf<String, Boolean>() }
+    val commitDetailsMap = remember(host, projectPath) { mutableStateMapOf<String, CommitDetails>() }
 
     // Modals & confirmation dialogs
     var commitSheetAndPush by remember { mutableStateOf<Boolean?>(null) }
@@ -206,8 +210,8 @@ fun ChangesPanelScreen(
     suspend fun loadAll(silent: Boolean = false) {
         if (!silent) loading = true
         loadError = null
-        runCatching {
-            val st = host.client.gitStatus(projectPath, watcher = watcherId)
+        try {
+            val st = gitWatch.loadStatus()
             status = st
             if (st.repo != null) {
                 val changedList = host.client.gitChanges(projectPath)
@@ -221,17 +225,20 @@ fun ChangesPanelScreen(
                 files = emptyList()
                 pullRequest = null
             }
-        }.onFailure { err ->
+        } catch (e: CancellationException) {
+            throw e
+        } catch (err: Throwable) {
             loadError = err.message ?: KettuStrings.t("Couldn't load the changes")
+        } finally {
+            loading = false
         }
-        loading = false
     }
 
-    LaunchedEffect(host.id, projectPath) {
+    LaunchedEffect(gitWatch) {
         loadAll(silent = false)
     }
 
-    LaunchedEffect(host.id, projectPath) {
+    LaunchedEffect(gitWatch) {
         host.channel.events.collect { raw ->
             val type = raw.payload.str("type") ?: raw.name
             if (type == "git.changed") {
@@ -240,26 +247,23 @@ fun ChangesPanelScreen(
         }
     }
 
-    DisposableEffect(host.id, projectPath) {
-        onDispose {
-            scope.launch { runCatching { host.client.gitUnwatch(projectPath, watcher = watcherId) } }
-        }
-    }
-
     fun performGitAction(label: String, successToast: String? = null, block: suspend () -> GitStatus) {
         if (busyAction != null) return
         busyAction = label
         actionError = null
         scope.launch {
-            runCatching {
+            try {
                 val updated = block()
                 status = updated
                 loadAll(silent = true)
                 if (successToast != null) app.showToast(successToast)
-            }.onFailure { err ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (err: Throwable) {
                 actionError = err.message ?: KettuStrings.t("Operation failed")
+            } finally {
+                busyAction = null
             }
-            busyAction = null
         }
     }
 
@@ -347,34 +351,50 @@ fun ChangesPanelScreen(
         sessionRef?.let { ref -> host.sessionSummary(ref.sessionId)?.worktree?.branch }
     }
 
+    RegisterTabletWorkbenchHeader(
+        enabled = embedded,
+        subtitle = projectName,
+        actions = listOf(
+            TabletWorkbenchHeaderAction(
+                id = "changes_refresh",
+                icon = KettuIcon.Refresh,
+                contentDescription = KettuStrings.t("Refresh"),
+                loading = loading && currentStatus != null,
+                onClick = { scope.launch { loadAll(silent = false) } },
+            ),
+        ),
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.app)
             .navigationBarsPadding(),
     ) {
-        SecondaryTopBar(
-            title = KettuStrings.t("Changes"),
-            subtitle = projectName,
-            onBack = onBack,
-            trailing = {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(colors.card)
-                        .border(0.5.dp, colors.line, CircleShape)
-                        .clickable { scope.launch { loadAll(silent = false) } },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (loading && currentStatus != null) {
-                        DotMatrix(size = 14.dp, color = colors.fox, animated = true)
-                    } else {
-                        KettuIconView(icon = KettuIcon.Refresh, size = 16.dp, tint = colors.ink)
+        if (!embedded) {
+            SecondaryTopBar(
+                title = KettuStrings.t("Changes"),
+                subtitle = projectName,
+                onBack = onBack,
+                trailing = {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(colors.card)
+                            .border(0.5.dp, colors.line, CircleShape)
+                            .clickable { scope.launch { loadAll(silent = false) } },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (loading && currentStatus != null) {
+                            DotMatrix(size = 14.dp, color = colors.fox, animated = true)
+                        } else {
+                            KettuIconView(icon = KettuIcon.Refresh, size = 16.dp, tint = colors.ink)
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -492,7 +512,7 @@ fun ChangesPanelScreen(
                                         },
                                     )
                                     Text(
-                                        text = KettuStrings.tf("%lld files", files.size),
+                                        text = filesText(files.size),
                                         style = KettuType.rowTitle.copy(fontWeight = FontWeight.Medium),
                                         color = colors.ink,
                                     )
@@ -673,7 +693,7 @@ fun ChangesPanelScreen(
                     val needsPublish = currentStatus.upstream == null
                     scope.launch {
                         busyAction = if (pushAfter) "push" else "commit"
-                        runCatching {
+                        try {
                             host.client.gitCommitChanges(projectPath, message, paths)
                             if (pushAfter) {
                                 val target = currentStatus.pushTarget
@@ -686,10 +706,13 @@ fun ChangesPanelScreen(
                             commitSheetAndPush = null
                             loadAll(silent = true)
                             app.showToast(if (pushAfter) KettuStrings.t("Committed and pushed") else KettuStrings.t("Committed"))
-                        }.onFailure { err ->
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (err: Throwable) {
                             actionError = err.message ?: KettuStrings.t("Commit failed")
+                        } finally {
+                            busyAction = null
                         }
-                        busyAction = null
                     }
                 },
             )
@@ -988,7 +1011,7 @@ fun DiffViewerScreen(
     suspend fun loadDiff(path: String) {
         loading = true
         errorText = null
-        runCatching {
+        runCatchingActive {
             val raw = host.client.fileDiff(projectPath, path, oldPath = null)
             fileDiff = raw
             if (!raw.binary && !raw.tooLarge) {
@@ -1769,7 +1792,11 @@ private fun BranchCommitTreeCard(
             ) {
                 Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(colors.faint))
                 Text(
-                    text = KettuStrings.tf("%lld new commits on %@", behind, remoteName),
+                    text = if (behind == 1) {
+                        KettuStrings.tf("1 new commit on %@", remoteName)
+                    } else {
+                        KettuStrings.tf("%lld new commits on %@", behind, remoteName)
+                    },
                     style = KettuType.facts,
                     color = colors.ink3,
                     modifier = Modifier.weight(1f),
@@ -2445,6 +2472,10 @@ private fun CreatePullRequestModalSheet(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(colors.subtle)
+                .kettuSwitchRow(
+                    checked = draft,
+                    onCheckedChange = { draft = it },
+                )
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -2454,7 +2485,7 @@ private fun CreatePullRequestModalSheet(
                 color = colors.ink,
                 modifier = Modifier.weight(1f),
             )
-            KettuSwitch(checked = draft, onCheckedChange = { draft = it })
+            KettuSwitch(checked = draft, onCheckedChange = { draft = it }, decorative = true)
         }
         if (unpushed > 0) {
             Text(
@@ -2565,7 +2596,7 @@ private fun SwitchBranchModalSheet(
                 item(key = "sec_session") {
                     KettuSectionHeader(title = KettuStrings.t("This session"))
                 }
-                item(key = "own_${ownBranch.name}") {
+                item(key = "own:${ownBranch.name}") {
                     BranchListRow(ownBranch, defaultBranch, busy) { onSwitch(ownBranch.name, false) }
                 }
             }
@@ -2573,7 +2604,7 @@ private fun SwitchBranchModalSheet(
                 item(key = "sec_recent") {
                     KettuSectionHeader(title = KettuStrings.t("Recent"))
                 }
-                items(recentBranches, key = { it.name }) { b ->
+                items(LazyListKeyUtils.deduplicateByKey(recentBranches) { it.name }, key = { "recent:${it.name}" }) { b ->
                     BranchListRow(b, defaultBranch, busy) { onSwitch(b.name, false) }
                 }
             }
@@ -2810,7 +2841,7 @@ private fun journeyStepLabel(label: GitJourneyStep.Label): String = when (label)
 
 private fun journeyStepNote(note: GitJourneyStep.Note?): String = when (note) {
     null -> ""
-    is GitJourneyStep.Note.Files -> KettuStrings.tf("%lld files", note.count)
+    is GitJourneyStep.Note.Files -> filesText(note.count)
     is GitJourneyStep.Note.Commits -> KettuStrings.tf("%lld commits", note.count)
     GitJourneyStep.Note.Published -> KettuStrings.t("Published")
     GitJourneyStep.Note.NotPublished -> KettuStrings.t("Not published")
@@ -2838,7 +2869,11 @@ private fun nextStepWords(step: GitNextStep, status: GitStatus): Pair<String, St
     return when (step.kind) {
         GitNextStep.Kind.CONFLICTS -> {
             val title = if (step.operation != null) {
-                KettuStrings.tf("%@ stopped on %lld conflicting files", opName, v.count)
+                if (v.count == 1) {
+                    KettuStrings.tf("%@ stopped on 1 conflicting file", opName)
+                } else {
+                    KettuStrings.tf("%@ stopped on %lld conflicting files", opName, v.count)
+                }
             } else {
                 KettuStrings.tf("%lld files have conflicts", v.count)
             }
@@ -2890,9 +2925,18 @@ private fun nextStepWords(step: GitNextStep, status: GitStatus): Pair<String, St
             val note = when (step.variant) {
                 "pr" -> KettuStrings.t("Push first, then open a pull request.")
                 "updatesPr" -> KettuStrings.tf("Pull request #%lld updates with the push.", v.number)
-                else -> KettuStrings.t("They are only on this computer.")
+                else -> if (v.count == 1) {
+                    KettuStrings.t("It is only on this computer.")
+                } else {
+                    KettuStrings.t("They are only on this computer.")
+                }
             }
-            KettuStrings.tf("Push %lld commits to %@", v.count, v.remote) to note
+            val title = if (v.count == 1) {
+                KettuStrings.tf("Push 1 commit to %@", v.remote)
+            } else {
+                KettuStrings.tf("Push %lld commits to %@", v.count, v.remote)
+            }
+            title to note
         }
         GitNextStep.Kind.PUBLISH_BRANCH -> {
             KettuStrings.tf("Publish the branch to %@", v.remote) to

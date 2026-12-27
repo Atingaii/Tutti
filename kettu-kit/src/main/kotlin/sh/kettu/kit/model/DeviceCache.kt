@@ -79,11 +79,17 @@ class HostCache {
     private val _bots = linkedMapOf<String, BotView>()
     private val _botRequests = linkedMapOf<String, BotRequest>()
     private var _botChannels: List<BotChannelView> = emptyList()
+    private var _botPins: Map<String, BotPin> = emptyMap()
     private val _botMemoryProposals = linkedMapOf<String, List<BotMemoryProposal>>()
-    private val archiving = hashMapOf<String, Double>()
+    private val archiving = hashMapOf<String, ArchivingSession>()
     private val leaving = hashMapOf<String, LeavingSubSession>()
     private val pendingDeletes = hashMapOf<String, PendingSessionDelete>()
     private val pendingTaskDeletes = hashMapOf<String, PendingTaskDelete>()
+
+    private data class ArchivingSession(
+        val at: Double,
+        val previousPin: PinSnapshot,
+    )
 
     private data class LeavingSubSession(
         val at: Double,
@@ -121,6 +127,7 @@ class HostCache {
     val bots: Map<String, BotView> get() = _bots.toMap()
     val botRequests: Map<String, BotRequest> get() = _botRequests.toMap()
     val botChannels: List<BotChannelView> get() = _botChannels
+    val botPins: Map<String, BotPin> get() = _botPins
     val botMemoryProposals: Map<String, List<BotMemoryProposal>> get() = _botMemoryProposals.toMap()
     /** 当前连接专属的预热会话。 */
     var prepared: SessionSummary? = null
@@ -307,6 +314,78 @@ class HostCache {
         _botChannels = list.channels
     }
 
+    /** Loads host-persisted Bot pins from `bots.groups`. */
+    fun loadBotGroups(state: BotGroupsState) {
+        _botPins = state.pins.toMap()
+    }
+
+    /** Optimistically updates one Bot's host-side pin and returns its previous pin state. */
+    fun setBotPin(botId: String, pin: BotPin?): BotPin? {
+        val prev = _botPins[botId]
+        _botPins = if (pin == null) _botPins - botId else _botPins + (botId to pin)
+        return prev
+    }
+
+    /** Optimistically updates one session's pin state and returns its previous snapshot. */
+    fun setSessionPin(sessionId: String, pinnedAt: Double?, pinScope: PinScope?): PinSnapshot? {
+        val current = _summaries[sessionId] ?: return null
+        val prev = PinSnapshot(current.pinnedAt, current.pinScope)
+        _summaries[sessionId] = current.copy(
+            pinnedAt = pinnedAt,
+            pinScope = if (pinnedAt != null) pinScope else null,
+        )
+        return prev
+    }
+
+    /** Optimistically updates one workflow task's pin state and returns its previous snapshot. */
+    fun setTaskPin(taskId: String, pinnedAt: Double?, pinScope: PinScope?): PinSnapshot? {
+        val current = _tasks[taskId] ?: return null
+        val prev = PinSnapshot(current.pinnedAt, current.pinScope)
+        _tasks[taskId] = current.copy(
+            pinnedAt = pinnedAt,
+            pinScope = if (pinnedAt != null) pinScope else null,
+        )
+        return prev
+    }
+
+    /** Optimistically archives or unarchives a workflow task (clearing its pin on archive). */
+    fun setTaskArchived(
+        taskId: String,
+        archivedAt: Double?,
+        clearPin: Boolean = archivedAt != null,
+    ): Pair<Double?, PinSnapshot>? {
+        val current = _tasks[taskId] ?: return null
+        val prev = current.archivedAt to PinSnapshot(current.pinnedAt, current.pinScope)
+        _tasks[taskId] = current.copy(
+            archivedAt = archivedAt,
+            pinnedAt = if (clearPin) null else current.pinnedAt,
+            pinScope = if (clearPin) null else current.pinScope,
+        )
+        return prev
+    }
+
+    /**
+     * Optimistically updates a project's (`path != null`) or No project's (`path == null`) pin
+     * state and returns its previous snapshot.
+     */
+    fun setProjectPin(path: String?, pinnedAt: Double?, pinScope: PinScope?): PinSnapshot? {
+        val normalizedScope = if (pinnedAt != null) pinScope else null
+        if (path == null) {
+            val current = noProject ?: NoProject()
+            val prev = PinSnapshot(current.pinnedAt, current.pinScope)
+            noProject = current.copy(pinnedAt = pinnedAt, pinScope = normalizedScope)
+            return prev
+        }
+        val idx = projects.indexOfFirst { it.path == path }
+        if (idx < 0) return null
+        val current = projects[idx]
+        val prev = PinSnapshot(current.pinnedAt, current.pinScope)
+        projects = projects.toMutableList().also {
+            it[idx] = current.copy(pinnedAt = pinnedAt, pinScope = normalizedScope)
+        }
+        return prev
+    }
+
     /** Upserts a single channel view returned by bots.channelConfigure or pairing. */
     fun upsertBotChannel(channel: BotChannelView) {
         val next = _botChannels.toMutableList()
@@ -414,12 +493,16 @@ class HostCache {
                 _bots.remove(event.botId)
                 _botRequests.entries.removeAll { it.value.botId == event.botId }
                 _botMemoryProposals.remove(event.botId)
+                _botPins = _botPins - event.botId
             }
             is HostEventMessage.BotRequestUpdated -> {
                 _botRequests[event.request.id] = event.request
             }
             is HostEventMessage.BotChannelsChanged -> {
                 _botChannels = event.channels
+            }
+            is HostEventMessage.BotGroupsChanged -> {
+                _botPins = event.state.pins.toMap()
             }
             is HostEventMessage.BotMemoryProposals -> {
                 loadBotMemoryProposals(event.botId, event.proposals)
@@ -435,16 +518,21 @@ class HostCache {
             is HostEventMessage.MarketConnectionChanged,
             is HostEventMessage.ProvidersChanged,
             is HostEventMessage.AgentProvidersChanged,
+            is HostEventMessage.AgentInboxChanged,
             is HostEventMessage.Other,
             -> Unit
         }
     }
 
-    /** 乐观标记会话为已归档（`subSessions = false` 时把子会话临时提升到顶层列表）。 */
+    /** 乐观标记会话为已归档（`subSessions = false` 时把子会话临时提升到顶层列表；归档同步清除置顶）。 */
     fun archiveNow(id: String, subSessions: Boolean, at: Double) {
-        archiving[id] = at
-        _summaries[id]?.let { current ->
-            if (current.archivedAt == null) _summaries[id] = current.copy(archivedAt = at)
+        val current = _summaries[id]
+        archiving[id] = ArchivingSession(
+            at = at,
+            previousPin = PinSnapshot(current?.pinnedAt, current?.pinScope),
+        )
+        if (current != null && current.archivedAt == null) {
+            _summaries[id] = current.copy(archivedAt = at, pinnedAt = null, pinScope = null)
         }
         if (subSessions) return
         for (kid in listedSubSessionsOf(id)) {
@@ -456,11 +544,18 @@ class HostCache {
 
     /** 归档 RPC 落地后提交或回滚乐观状态。 */
     fun archiveSettled(id: String, at: Double, archived: Boolean) {
-        if (archiving[id] != at) return
+        val entry = archiving[id] ?: return
+        if (entry.at != at) return
         archiving.remove(id)
         if (!archived) {
             _summaries[id]?.let { current ->
-                if (current.archivedAt == at) _summaries[id] = current.copy(archivedAt = null)
+                if (current.archivedAt == at) {
+                    _summaries[id] = current.copy(
+                        archivedAt = null,
+                        pinnedAt = entry.previousPin.pinnedAt,
+                        pinScope = entry.previousPin.pinScope,
+                    )
+                }
             }
         }
         val toRestore = leaving.entries.filter { it.value.at == at }
@@ -693,6 +788,7 @@ class HostCache {
         bots = _bots.values.toList(),
         botRequests = _botRequests.values.toList(),
         botChannels = _botChannels,
+        botPins = _botPins.takeIf { it.isNotEmpty() },
     )
 
     /** 从磁盘离线缓存初始化列表。 */
@@ -712,6 +808,7 @@ class HostCache {
                 channels = cached.botChannels ?: emptyList(),
             ),
         )
+        _botPins = cached.botPins?.toMap().orEmpty()
     }
 
     /** 按 ID 查询 Agent 名称；未知时返回 `"the agent"`。 */
@@ -726,6 +823,7 @@ class HostCache {
         _bots.clear()
         _botRequests.clear()
         _botChannels = emptyList()
+        _botPins = emptyMap()
         _botMemoryProposals.clear()
         archiving.clear()
         leaving.clear()
@@ -741,9 +839,9 @@ class HostCache {
 
     private fun listed(summary: SessionSummary): SessionSummary {
         var shown = summary
-        val at = archiving[summary.id]
-        if (at != null && shown.archivedAt == null) {
-            shown = shown.copy(archivedAt = at)
+        val arch = archiving[summary.id]
+        if (arch != null && shown.archivedAt == null) {
+            shown = shown.copy(archivedAt = arch.at, pinnedAt = null, pinScope = null)
         }
         val left = leaving[summary.id]
         if (left != null) {
@@ -911,6 +1009,7 @@ data class CachedLists(
     val bots: List<BotView>? = null,
     val botRequests: List<BotRequest>? = null,
     val botChannels: List<BotChannelView>? = null,
+    val botPins: Map<String, BotPin>? = null,
 )
 
 /** 磁盘序列化的单会话离线对话流缓存。 */

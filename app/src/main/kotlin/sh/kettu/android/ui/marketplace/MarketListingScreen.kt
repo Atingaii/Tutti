@@ -687,6 +687,7 @@ fun MarketListingScreen(
                         scope.launch {
                             runCatching {
                                 host.client.deleteListing(listing.id)
+                                host.marketplaceState.markCatalogDirty()
                                 app.showToast(KettuStrings.t("Listing deleted"))
                                 onBack()
                             }.onFailure { error = it.message }

@@ -67,11 +67,13 @@ import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AnswerRow
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.rememberKettuHaptics
 import cn.sparkon.tutti.ui.hosts.HostBanner
@@ -829,10 +831,7 @@ fun EditProblemReportSheet(
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    AnswerRow {
                         KettuButton(
                             text = KettuStrings.t("Back"),
                             icon = KettuIcon.Back,
@@ -1021,7 +1020,10 @@ private fun ReportExtraToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
+            .kettuSwitchRow(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1034,6 +1036,7 @@ private fun ReportExtraToggleRow(
         KettuSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            decorative = true,
         )
     }
 }

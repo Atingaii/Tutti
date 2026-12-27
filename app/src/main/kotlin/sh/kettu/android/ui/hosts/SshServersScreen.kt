@@ -53,6 +53,7 @@ import kotlinx.serialization.json.JsonObject
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
@@ -60,6 +61,7 @@ import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.tabular
 import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.BoundedFileRead
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
@@ -69,6 +71,7 @@ import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.readPickedUriBounded
 import sh.kettu.kit.client.deleteSshCredential
 import sh.kettu.kit.client.deleteSshServers
 import sh.kettu.kit.client.exportSshAudit
@@ -104,6 +107,9 @@ import sh.kettu.kit.model.SshVaultServer
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** Maximum size accepted when loading a local SSH private key file (matches desktop 64 KiB cap). */
+internal const val SSH_KEY_FILE_MAX_BYTES: Int = 64 * 1024
 
 private sealed class SshSubView {
     data object Root : SshSubView()
@@ -148,10 +154,10 @@ fun SshServersScreen(
     suspend fun reload() {
         loading = snapshot == null
         error = null
-        runCatching {
+        runCatchingActive {
             snapshot = host.client.sshVaultDetails()
-            leases = runCatching { host.client.listSshLeases() }.getOrDefault(emptyList())
-            forwards = runCatching { host.client.listSshForwards() }.getOrDefault(emptyList())
+            leases = runCatchingActive { host.client.listSshLeases() }.getOrDefault(emptyList())
+            forwards = runCatchingActive { host.client.listSshForwards() }.getOrDefault(emptyList())
         }.onFailure { err ->
             error = err.message ?: KettuStrings.t("SSH Servers are not supported by this computer.")
         }
@@ -757,7 +763,7 @@ fun SshServerDetailScreen(
                             KettuStrings.t("Tier"),
                             if (server.tier == SshServerTier.PRODUCTION) KettuStrings.t("Production") else KettuStrings.t("Standard"),
                         )
-                        HostFactLine(KettuStrings.t("Credential"), credName ?: KettuStrings.t("None"))
+                        HostFactLine(KettuStrings.t("Credential"), credName ?: KettuStrings.t("None (value)"))
                         if (!jumpName.isNullOrBlank()) {
                             HostFactLine(KettuStrings.t("Jump host"), jumpName)
                         }
@@ -1142,7 +1148,7 @@ private fun SshServerEditorSheet(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    val options: List<Pair<String?, String>> = listOf(null to KettuStrings.t("None")) +
+                    val options: List<Pair<String?, String>> = listOf(null to KettuStrings.t("None (value)")) +
                         credentials.map { it.id to it.name }
                     options.forEach { (id, label) ->
                         val picked = credentialId == id
@@ -1338,10 +1344,26 @@ private fun SshCredentialsSubPage(
         val keyFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 scope.launch {
-                    val text = withContext(Dispatchers.IO) {
-                        runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText() }.getOrNull()
+                    val readResult = withContext(Dispatchers.IO) {
+                        readPickedUriBounded(
+                            context = context,
+                            uri = uri,
+                            maxBytes = SSH_KEY_FILE_MAX_BYTES,
+                            fallbackName = "id_key",
+                        )
                     }
-                    if (!text.isNullOrBlank()) privateKey = text
+                    when (readResult) {
+                        is BoundedFileRead.Ok -> {
+                            val text = readResult.bytes.toString(Charsets.UTF_8)
+                            if (text.isNotBlank()) privateKey = text
+                        }
+                        is BoundedFileRead.TooLarge -> {
+                            app.showToast(KettuStrings.t("File is too large"))
+                        }
+                        is BoundedFileRead.Unreadable -> {
+                            app.showToast(KettuStrings.t("Failed to read selected file"))
+                        }
+                    }
                 }
             }
         }

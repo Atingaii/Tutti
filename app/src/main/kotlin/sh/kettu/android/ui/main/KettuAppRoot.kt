@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.main
+import cn.sparkon.tutti.ui.common.ProvideThreadRefs
 import cn.sparkon.tutti.ui.common.rememberTopSafeInsetDp
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
@@ -96,6 +97,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -115,9 +117,12 @@ import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.app.YouSubPage
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
+import cn.sparkon.tutti.theme.KettuProtectedSurface
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.ThemeBackgroundLayer
+import sh.kettu.kit.model.KettuThemeBackgroundRegion
 import cn.sparkon.tutti.ui.board.BoardPanelScreen
 import cn.sparkon.tutti.ui.board.ModelRequestsPanelScreen
 import cn.sparkon.tutti.ui.board.SubSessionsPanelScreen
@@ -125,12 +130,14 @@ import cn.sparkon.tutti.ui.bots.BotPanelScreen
 import cn.sparkon.tutti.ui.changes.ChangesPanelScreen
 import cn.sparkon.tutti.ui.common.AccountAvatar
 import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.ApkInstallDialogHost
 import cn.sparkon.tutti.ui.common.AppUpdateDialogHost
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuGlassIconButton
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuToastBar
+import cn.sparkon.tutti.ui.common.resolveToastTimeoutMillis
 import cn.sparkon.tutti.ui.common.LocalDustCoordinator
 import cn.sparkon.tutti.ui.common.LocalKettuHazeState
 import cn.sparkon.tutti.ui.common.LocalTopBarOverlayPadding
@@ -159,9 +166,11 @@ import cn.sparkon.tutti.ui.live.SurfacesPanelScreen
 import cn.sparkon.tutti.ui.newsession.NewSessionScreen
 import cn.sparkon.tutti.ui.overview.OverviewDetailScreen
 import cn.sparkon.tutti.ui.overview.OverviewScreen
-import cn.sparkon.tutti.ui.overview.OverviewBadgeTone
-import cn.sparkon.tutti.ui.overview.computeOverviewBadgeState
-import cn.sparkon.tutti.ui.overview.computeOverviewReadyCount
+import cn.sparkon.tutti.ui.overview.computeOverviewBlockingBadgeState
+import cn.sparkon.tutti.ui.overview.countOverviewBlockingEntries
+import cn.sparkon.tutti.ui.overview.resolveScopedHosts
+import cn.sparkon.tutti.ui.overview.scopeWaitingEntries
+import cn.sparkon.tutti.ui.plugins.PluginPanelScreen
 import cn.sparkon.tutti.ui.requests.FloatingRequestBar
 import cn.sparkon.tutti.ui.requests.RequestSheetHost
 import cn.sparkon.tutti.ui.requests.RequestStoreObserver
@@ -170,16 +179,17 @@ import cn.sparkon.tutti.ui.search.SearchScreen
 import cn.sparkon.tutti.ui.session.LocalSessionActionBridge
 import cn.sparkon.tutti.ui.session.SessionActionBridge
 import cn.sparkon.tutti.ui.session.SessionScreen
+import cn.sparkon.tutti.ui.session.WorktreeRemovalSheetHost
 import cn.sparkon.tutti.ui.settings.YouScreen
 import cn.sparkon.tutti.ui.settings.YouSubPageScreen
-import cn.sparkon.tutti.ui.swarm.SessionSwarmLiveDock
 import cn.sparkon.tutti.ui.swarm.SwarmPanelScreen
 import cn.sparkon.tutti.ui.welcome.WelcomeScreen
 import cn.sparkon.tutti.ui.workbench.SessionWorkbenchArtifactsPane
-import cn.sparkon.tutti.ui.workbench.SessionWorkbenchPane
+import cn.sparkon.tutti.ui.workbench.SessionWorkbenchContent
 import cn.sparkon.tutti.ui.workbench.SessionWorkbenchSheet
 import cn.sparkon.tutti.ui.workbench.WorkbenchPanel
 import cn.sparkon.tutti.ui.workbench.WorkbenchSessionAction
+import cn.sparkon.tutti.ui.workbench.toSessionPanelKind
 import sh.kettu.kit.account.AccountProfile
 import sh.kettu.kit.core.KettuJson
 
@@ -252,6 +262,7 @@ fun KettuAppRoot(
         app = app,
         isMainPhase = ui.phase == AppPhase.Main,
         readingRequests = routeReadsRequests,
+        overviewShown = activeRoute is AppRoute.Overview,
     )
 
     // 使用 remember 稳定顶层导航回调，避免每次 AppUiState 刷新都生成新 lambda 引发子树重组
@@ -262,6 +273,7 @@ fun KettuAppRoot(
             val stack = backStacks[sec].orEmpty()
             if (stack.lastOrNull() != route) {
                 backStacks[sec] = stack + route
+                app.updateActiveNavigationSnapshot(backStacks.toMap())
             }
         }
     }
@@ -274,6 +286,7 @@ fun KettuAppRoot(
                 false
             } else {
                 backStacks[sec] = stack.dropLast(1)
+                app.updateActiveNavigationSnapshot(backStacks.toMap())
                 true
             }
         }
@@ -291,6 +304,7 @@ fun KettuAppRoot(
             if (app.state.value.section == targetSection) {
                 // 再次点击当前 Tab 返回该 Tab 根目录
                 backStacks[targetSection] = emptyList()
+                app.updateActiveNavigationSnapshot(backStacks.toMap())
             } else {
                 app.setSection(targetSection)
             }
@@ -301,8 +315,22 @@ fun KettuAppRoot(
         {
             val sec = app.state.value.section
             backStacks[sec] = emptyList()
+            app.updateActiveNavigationSnapshot(backStacks.toMap())
         }
     }
+
+    val replaceStack: (AppSection, List<AppRoute>) -> Unit = remember(app, backStacks) {
+        { targetSection: AppSection, stack: List<AppRoute> ->
+            app.setComputerMenuOpen(false)
+            if (app.state.value.section != targetSection) {
+                app.setSection(targetSection)
+            }
+            backStacks[targetSection] = stack
+            app.updateActiveNavigationSnapshot(backStacks.toMap())
+        }
+    }
+
+    var tabletRequestBarVisible by remember { mutableStateOf(false) }
 
     // Handle contextual external navigation stacks planned by ExternalNavigationPlanner.
     LaunchedEffect(pendingExternalNav?.id) {
@@ -312,6 +340,7 @@ fun KettuAppRoot(
         }
         app.setSection(cmd.section)
         backStacks[cmd.section] = cmd.stack
+        app.updateActiveNavigationSnapshot(backStacks.toMap())
         app.consumePendingExternalNav()
     }
 
@@ -335,10 +364,10 @@ fun KettuAppRoot(
         app.consumePendingRoute()
     }
 
-    // 顶部悬浮 Toast 自动消失（带操作按钮停留 4.5 秒，普通提示停留 2.6 秒）
+    // Auto-dismiss top toast using AccessibilityManager recommended timeout and screen-reader floor.
     LaunchedEffect(ui.toast?.id) {
         val t = ui.toast ?: return@LaunchedEffect
-        val durationMs = if (t.actionLabel != null && t.onAction != null) 4500L else 2600L
+        val durationMs = resolveToastTimeoutMillis(activity, t)
         delay(durationMs)
         if (app.state.value.toast?.id == t.id) {
             app.dismissToast()
@@ -419,6 +448,7 @@ fun KettuAppRoot(
         if (ui.phase == AppPhase.Welcome) {
             LaunchedEffect(app) { app.finishWelcome() }
         } else {
+            ThemeBackgroundLayer(region = KettuThemeBackgroundRegion.WINDOW)
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isTablet = resolveTabletLayoutMode(maxWidth) != TabletLayoutMode.Compact
 
@@ -436,10 +466,13 @@ fun KettuAppRoot(
                         sessionActionBridge = sessionActionBridge,
                         onSelectSection = selectSection,
                         onNavigate = pushRoute,
+                        onReplaceStack = replaceStack,
                         onBack = popRoute,
                         onClearStack = clearStack,
+                        onRequestBarVisibleChanged = { tabletRequestBarVisible = it },
                     )
                 } else {
+                    SideEffect { tabletRequestBarVisible = false }
                     PhoneMainShell(
                         app = app,
                         activity = activity,
@@ -462,7 +495,7 @@ fun KettuAppRoot(
         if (ui.phase == AppPhase.Main) {
             RequestSheetHost(
                 app = app,
-                canStayOpen = tabRootInFront || activeRoute is AppRoute.Overview,
+                canStayOpen = tabRootInFront || activeRoute is AppRoute.Overview || tabletRequestBarVisible,
                 onNavigate = pushRoute,
             )
         }
@@ -482,11 +515,13 @@ fun KettuAppRoot(
                 exit = slideOutVertically { -it } + fadeOut(),
             ) {
                 ui.toast?.let { toast ->
-                    KettuToastBar(
-                        toast = toast,
-                        onDismiss = { app.dismissToast() },
-                        modifier = Modifier.widthIn(max = 520.dp),
-                    )
+                    key(toast.id) {
+                        KettuToastBar(
+                            toast = toast,
+                            onDismiss = { app.dismissToast() },
+                            modifier = Modifier.widthIn(max = 520.dp),
+                        )
+                    }
                 }
             }
         }
@@ -504,8 +539,14 @@ fun KettuAppRoot(
         // 全局应用内在线更新对话框（支持下载进度、SHA-256 校验与系统安装权限引导）
         AppUpdateDialogHost(updater = app.updater)
 
+        // Global downloaded APK install action / permission guidance / error dialog host.
+        ApkInstallDialogHost(apkInstaller = app.apkInstaller)
+
         // Global same-account discovery pairing approval sheet above all tabs and overlays.
         PairingRequestSheetHost(app = app, activity = activity)
+
+        // The question about removing a worktree, wherever it was asked.
+        WorktreeRemovalSheetHost(app = app)
 
         // Global host action error alert isolated so host streaming updates never recompose KettuAppRoot.
         HostActionErrorDialogHost(hosts = ui.hosts)
@@ -890,9 +931,6 @@ private val TabDockPillSpring = spring<Float>(
     stiffness = 430f,
 )
 
-private val TabDockSelectedLabelStyle = KettuType.tag.copy(fontWeight = FontWeight.SemiBold)
-private val TabDockUnselectedLabelStyle = KettuType.tag.copy(fontWeight = FontWeight.Medium)
-
 private fun AppSection.tabOrder(): Int = when (this) {
     AppSection.Sessions -> 0
     AppSection.Artifacts -> 1
@@ -1149,26 +1187,34 @@ private fun OverviewGlassActionButton(
     app: AppModel,
     hosts: List<HostModel>,
     onClick: () -> Unit,
+    visualSize: Dp = 38.dp,
+    touchSize: Dp = 48.dp,
+    iconSize: Dp = 18.dp,
 ) {
-    val colors = Palette.colors
-    val hostPairs = hosts.map { it to it.state.collectAsState().value }
-    val (waitingEntries, _) = rememberGlobalWaitingEntries(app)
-    val readyCount = remember(hostPairs) { computeOverviewReadyCount(hostPairs) }
-    val badge = remember(waitingEntries.size, readyCount) {
-        computeOverviewBadgeState(
-            waitingRequestCount = waitingEntries.size,
-            readyItemCount = readyCount,
-        )
+    val hostFilter by app.state.collectSliceAsState { it.hostFilter }
+    val (_, effectiveHostFilter) = remember(hosts, hostFilter) {
+        resolveScopedHosts(hosts, hostFilter) { it.id }
     }
-    val readyBg = if (colors.isDark) colors.raised else Color(0xFFE4E4E7)
+    val (globalWaitingEntries, _) = rememberGlobalWaitingEntries(app)
+    val scopedWaitingEntries = remember(globalWaitingEntries, effectiveHostFilter) {
+        scopeWaitingEntries(globalWaitingEntries, effectiveHostFilter)
+    }
+    // Strictly blocking-only orange attention badge: non-blocking deliveries, agentInbox
+    // messages, ready items, and unattended failures never inflate or trigger the badge.
+    val blockingCount = remember(scopedWaitingEntries) {
+        countOverviewBlockingEntries(scopedWaitingEntries)
+    }
+    val badge = remember(blockingCount) {
+        computeOverviewBlockingBadgeState(blockingCount)
+    }
     KettuGlassIconButton(
         icon = KettuIcon.Overview,
         contentDescription = KettuStrings.t("Overview"),
         onClick = onClick,
-        iconSize = 18.dp,
+        visualSize = visualSize,
+        touchSize = touchSize,
+        iconSize = iconSize,
         badgeCount = if (badge.visible) badge.count else 0,
-        badgeContainerColor = if (badge.tone == OverviewBadgeTone.Ready) readyBg else Color.Unspecified,
-        badgeContentColor = if (badge.tone == OverviewBadgeTone.Ready) colors.ink2 else Color.Unspecified,
     )
 }
 
@@ -1176,13 +1222,15 @@ private fun OverviewGlassActionButton(
 private fun UserAvatarButton(
     profile: AccountProfile?,
     onClick: () -> Unit,
+    visualSize: Dp = 38.dp,
+    touchSize: Dp = 48.dp,
 ) {
     val accountLabel = KettuStrings.t("Account")
     val interactionSource = remember { MutableInteractionSource() }
     val indication = LocalIndication.current
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(touchSize)
             .semantics {
                 contentDescription = accountLabel
                 role = Role.Button
@@ -1196,7 +1244,7 @@ private fun UserAvatarButton(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(visualSize)
                 .kettuPressScale(pressedScale = 0.92f, interactionSource = interactionSource)
                 .kettuShadow(elevation = 4.dp, shape = CircleShape),
             contentAlignment = Alignment.Center,
@@ -1204,7 +1252,7 @@ private fun UserAvatarButton(
             AccountAvatar(
                 name = profile?.displayName,
                 avatarUrl = profile?.avatarUrl,
-                size = 38.dp,
+                size = visualSize,
                 modifier = Modifier.indication(interactionSource = interactionSource, indication = indication),
             )
         }
@@ -1466,7 +1514,9 @@ private fun RowScope.PhoneDockTabItem(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = label,
-                    style = if (selected) TabDockSelectedLabelStyle else TabDockUnselectedLabelStyle,
+                    style = KettuType.tag.copy(
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
                     color = contentTint,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1494,12 +1544,15 @@ private fun TabletMainShell(
     sessionActionBridge: SessionActionBridge,
     onSelectSection: (AppSection) -> Unit,
     onNavigate: (AppRoute) -> Unit,
+    onReplaceStack: (AppSection, List<AppRoute>) -> Unit,
     onBack: () -> Unit,
     onClearStack: () -> Unit,
+    onRequestBarVisibleChanged: (Boolean) -> Unit,
 ) {
     val colors = Palette.colors
     val mode = resolveTabletLayoutMode(availableWidth)
     val workbenchState = rememberTabletWorkbenchState()
+    val saveableStateHolder = rememberSaveableStateHolder()
 
     val topRoute = currentStack.lastOrNull()
     val newSessionRoute = topRoute as? AppRoute.NewSession
@@ -1514,7 +1567,8 @@ private fun TabletMainShell(
         detailRoute is AppRoute.Language ||
         detailRoute is AppRoute.ThemeLibrary
 
-    val isFullScreenArtifact = detailRoute is AppRoute.Artifact
+    val isFullScreenArtifact = detailRoute is AppRoute.Artifact || detailRoute is AppRoute.RemoteDesktop
+    val hasDetailRoute = detailRoute != null
 
     val activeSessionRef = when (detailRoute) {
         is AppRoute.Session -> detailRoute.ref
@@ -1543,20 +1597,110 @@ private fun TabletMainShell(
             )
         }
         is AppRoute.BotPage -> {
-            val botName = app.hostById(detailRoute.hostId)?.state?.value?.bot(detailRoute.botId)?.name
-            TabletColumn3Context.Bot(hostId = detailRoute.hostId, botId = detailRoute.botId, name = botName)
+            val hostState = app.hostById(detailRoute.hostId)?.state?.value
+            val botName = hostState?.bot(detailRoute.botId)?.name
+            TabletColumn3Context.Bot(
+                hostId = detailRoute.hostId,
+                botId = detailRoute.botId,
+                name = botName,
+                hostName = hostState?.name,
+            )
         }
         is AppRoute.BotChat -> {
-            val botName = app.hostById(detailRoute.hostId)?.state?.value?.bot(detailRoute.botId)?.name
-            TabletColumn3Context.Bot(hostId = detailRoute.hostId, botId = detailRoute.botId, name = botName)
+            val hostState = app.hostById(detailRoute.hostId)?.state?.value
+            val botName = hostState?.bot(detailRoute.botId)?.name
+            TabletColumn3Context.Bot(
+                hostId = detailRoute.hostId,
+                botId = detailRoute.botId,
+                name = botName,
+                hostName = hostState?.name,
+            )
         }
-        is AppRoute.Overview -> TabletColumn3Context.Overview
+        is AppRoute.Overview -> TabletColumn3Context.None
         else -> TabletColumn3Context.None
     }
 
-    val navigateFromSidebar: (AppRoute) -> Unit = remember(onNavigate, workbenchState, mode) {
+    val showDockedColumn3 = shouldDockTabletColumn3(mode, isFullScreenArtifact) &&
+        workbenchState.isOpen &&
+        column3Context !is TabletColumn3Context.None
+    val showsDockedSidebar = shouldDockTabletSidebar(
+        mode = mode,
+        sidebarOpenWide = workbenchState.sidebarOpenWide,
+        column3DockedOpen = showDockedColumn3,
+        isFullScreenArtifact = isFullScreenArtifact,
+    )
+    val showsPrimaryInDetail = shouldShowPrimaryInDetail(
+        hasDetailRoute = hasDetailRoute,
+        showsDockedSidebar = showsDockedSidebar,
+        selectedSection = section,
+    )
+    val sidebarShowsYou = showingYouSidebar && showsDockedSidebar
+    val showMediumDrawer = mode == TabletLayoutMode.Medium && workbenchState.sidebarOpenMedium
+    val effectiveDetailStack = if (newSessionRoute != null) currentStack.dropLast(1) else currentStack
+    val detailHasBack = if (sidebarShowsYou) {
+        detailRoute is AppRoute.Language || detailRoute is AppRoute.ThemeLibrary
+    } else {
+        effectiveDetailStack.size > 1
+    }
+
+    SideEffect {
+        val requestBarShown = !isFullScreenArtifact && (
+            (showsDockedSidebar && !sidebarShowsYou) ||
+                showsPrimaryInDetail ||
+                (showMediumDrawer && hasDetailRoute)
+            )
+        onRequestBarVisibleChanged(requestBarShown)
+    }
+
+    val closeYouFlow: () -> Unit = remember(section, currentStack, onReplaceStack, onClearStack) {
+        {
+            val youIndex = currentStack.indexOfLast { it is AppRoute.You }
+            if (youIndex >= 0) {
+                onReplaceStack(section, currentStack.take(youIndex))
+            } else {
+                onClearStack()
+            }
+        }
+    }
+
+    val selectSectionFromSidebar: (AppSection) -> Unit = remember(
+        section,
+        onSelectSection,
+        onReplaceStack,
+        workbenchState,
+        mode,
+    ) {
+        { targetSection ->
+            if (targetSection == section) {
+                onReplaceStack(targetSection, emptyList())
+            } else {
+                onSelectSection(targetSection)
+            }
+            workbenchState.closeSidebarIfMedium(mode)
+        }
+    }
+
+    val navigateFromSidebar: (AppRoute) -> Unit = remember(
+        section,
+        currentStack,
+        sidebarShowsYou,
+        onReplaceStack,
+        workbenchState,
+        mode,
+    ) {
         { route ->
-            onNavigate(route)
+            val targetSection = if (sidebarShowsYou || route is AppRoute.You || route is AppRoute.NewSession) {
+                section
+            } else {
+                AppSection.Sessions
+            }
+            val baseStack = if (targetSection == section) currentStack else emptyList()
+            val nextStack = resolveTabletSidebarNavigationStack(
+                currentStack = baseStack,
+                route = route,
+                sidebarShowsYou = sidebarShowsYou,
+            )
+            onReplaceStack(targetSection, nextStack)
             workbenchState.closeSidebarIfMedium(mode)
         }
     }
@@ -1591,11 +1735,30 @@ private fun TabletMainShell(
         }
     }
 
+    val openNewSessionFromSidebar: () -> Unit = remember(openNewSession, workbenchState, mode) {
+        {
+            workbenchState.closeSidebarIfMedium(mode)
+            openNewSession()
+        }
+    }
+
+    // Intercept system back for tablet overlays (lowest to highest priority).
+    BackHandler(enabled = mode == TabletLayoutMode.Medium && workbenchState.isOpen && column3Context !is TabletColumn3Context.None) {
+        workbenchState.close()
+    }
+    BackHandler(enabled = showMediumDrawer) {
+        workbenchState.sidebarOpenMedium = false
+    }
+    BackHandler(enabled = workbenchState.shortcutsSheetOpen) {
+        workbenchState.closeShortcuts()
+    }
+
     val shortcutHandlers = remember(
         openNewSession,
         onNavigate,
         onBack,
         workbenchState,
+        mode,
         activeSessionRef,
         sessionActionBridge,
         hosts,
@@ -1604,13 +1767,19 @@ private fun TabletMainShell(
         TabletKeyboardShortcutHandlers(
             newSession = openNewSession,
             search = { onNavigate(AppRoute.Search) },
-            openYou = { onNavigate(AppRoute.You) },
+            openYou = {
+                if (canDockTwoColumns(mode)) {
+                    workbenchState.setSidebarOpen(mode, true)
+                }
+                onNavigate(AppRoute.You)
+            },
             goBack = onBack,
             closeOrLeave = {
-                if (workbenchState.isOpen) {
-                    workbenchState.close()
-                } else {
-                    onBack()
+                when {
+                    workbenchState.shortcutsSheetOpen -> workbenchState.closeShortcuts()
+                    mode == TabletLayoutMode.Medium && workbenchState.sidebarOpenMedium -> workbenchState.sidebarOpenMedium = false
+                    workbenchState.isOpen -> workbenchState.close()
+                    else -> onBack()
                 }
             },
             previousSession = { cycleActiveSession(-1) },
@@ -1642,27 +1811,13 @@ private fun TabletMainShell(
         )
     }
 
-    val sidebarHazeState = rememberKettuHazeState()
-    val sidebarUsageRefresh = remember { TopBarRefreshActionState() }
-    val sidebarTopBarScrolled = remember { mutableStateMapOf<AppSection, Boolean>() }
-    val sidebarScrollReporter: (Boolean) -> Unit = remember(section, sidebarTopBarScrolled) {
-        { scrolled ->
-            if (sidebarTopBarScrolled[section] != scrolled) {
-                sidebarTopBarScrolled[section] = scrolled
-            }
-        }
-    }
-    val statusBarTop = rememberTopSafeInsetDp()
-    val sidebarTopOverlayPadding = statusBarTop + PHONE_TOP_BAR_HEIGHT_DP.dp
-
-    val hasDetailRoute = detailRoute != null
-
     Box(modifier = Modifier.fillMaxSize()) {
         TabletAdaptiveShell(
             availableWidth = availableWidth,
             selectedSection = section,
             hasDetailRoute = hasDetailRoute,
-            onSelectSection = onSelectSection,
+            detailHasBack = detailHasBack,
+            onSelectSection = selectSectionFromSidebar,
             onNewSession = openNewSession,
             isFullScreenArtifact = isFullScreenArtifact,
             showingYouSidebar = showingYouSidebar,
@@ -1678,70 +1833,59 @@ private fun TabletMainShell(
                 FloatingRequestBar(app = app, visible = true)
             },
             sidebarContent = {
-                if (showingYouSidebar) {
+                if (sidebarShowsYou) {
                     YouScreen(
                         app = app,
                         activity = activity,
-                        onBack = onClearStack,
+                        onBack = closeYouFlow,
                         onNavigate = navigateFromSidebar,
                     )
                 } else {
-                    CompositionLocalProvider(
-                        LocalKettuHazeState provides sidebarHazeState,
-                        LocalTopBarOverlayPadding provides sidebarTopOverlayPadding,
-                        LocalTopBarScrollReporter provides sidebarScrollReporter,
-                        LocalUsageTopBarRefreshState provides sidebarUsageRefresh,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(colors.app),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .kettuHazeSource(sidebarHazeState),
-                            ) {
-                                PrimarySectionContent(
-                                    section = section,
-                                    app = app,
-                                    onNavigate = navigateFromSidebar,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth(),
-                            ) {
-                                PhoneTopBarGlassVeil(
-                                    scrolled = { sidebarTopBarScrolled[section] == true },
-                                    modifier = Modifier.matchParentSize(),
-                                )
-                                PhoneUnifiedTopBar(
-                                    app = app,
-                                    section = section,
-                                    hosts = hosts,
-                                    profile = profile,
-                                    onOpenYou = { navigateFromSidebar(AppRoute.You) },
-                                    onOpenOverview = { navigateFromSidebar(AppRoute.Overview) },
-                                    onOpenSearch = { navigateFromSidebar(AppRoute.Search) },
-                                    onNavigate = navigateFromSidebar,
-                                )
-                            }
-                        }
-                    }
+                    TabletSidebarPane(
+                        app = app,
+                        selectedSection = section,
+                        hosts = hosts,
+                        profile = profile,
+                        saveableStateHolder = saveableStateHolder,
+                        onSelectSection = selectSectionFromSidebar,
+                        onNewSession = openNewSessionFromSidebar,
+                        onNavigate = navigateFromSidebar,
+                    )
                 }
+            },
+            primaryDetailContent = {
+                TabletPrimarySectionPane(
+                    app = app,
+                    section = section,
+                    hosts = hosts,
+                    profile = profile,
+                    saveableStateHolder = saveableStateHolder,
+                    stateKeyPrefix = "tablet_primary",
+                    showsDockedSidebar = showsDockedSidebar,
+                    showRequestBar = !showsDockedSidebar,
+                    onNewSession = openNewSession,
+                    onNavigate = onNavigate,
+                )
             },
             detailContent = {
                 when (detailRoute) {
                     null -> Unit
-                    is AppRoute.You -> YouSubPageScreen(
-                        app = app,
-                        activity = activity,
-                        page = YouSubPage.Account,
-                        onBack = onClearStack,
-                        onNavigate = onNavigate,
-                    )
+                    is AppRoute.You -> if (showsDockedSidebar) {
+                        YouSubPageScreen(
+                            app = app,
+                            activity = activity,
+                            page = YouSubPage.Account,
+                            onBack = closeYouFlow,
+                            onNavigate = onNavigate,
+                        )
+                    } else {
+                        YouScreen(
+                            app = app,
+                            activity = activity,
+                            onBack = onBack,
+                            onNavigate = onNavigate,
+                        )
+                    }
                     else -> RouteDispatcher(
                         app = app,
                         route = detailRoute,
@@ -1751,29 +1895,27 @@ private fun TabletMainShell(
                     )
                 }
             },
-            workbenchGridContent = { ref, _ ->
+            workbenchGridContent = { ref, onOpenPanel ->
                 val host = app.hostById(ref.hostId)
                 if (host != null) {
-                    val hostUi by host.state.collectAsState()
                     val summary = host.sessionSummary(ref.sessionId)
-                    val sessionModel = remember(host.id, ref.sessionId) { host.sessionModel(ref.sessionId) }
-                    val sessionUi by sessionModel.state.collectAsState()
-                    val projectPath = summary?.folder
-                        ?: sessionUi.sessionView?.projectPath
-                        ?: hostUi.projects.firstOrNull()?.path
-                        ?: ""
                     val title = summary?.title?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Session")
-                    SessionWorkbenchPane(
+                    SessionWorkbenchContent(
                         app = app,
                         host = host,
                         sessionRef = ref,
-                        projectPath = projectPath,
                         title = title,
-                        showGridHeader = false,
+                        showHeader = false,
+                        onSelectPanel = { panel ->
+                            when (panel) {
+                                is WorkbenchPanel.PluginPanel -> workbenchState.openPluginPanel(panel.panelId)
+                                else -> panel.toSessionPanelKind()?.let(onOpenPanel)
+                            }
+                        },
                         onSelectAction = { action -> dispatchWorkbenchSessionAction(action, sessionActionBridge) },
-                        onNavigate = onNavigate,
-                        onOpenPluginSettings = { pid -> onNavigate(AppRoute.PluginHome(host.id, pid)) },
-                        onClosePane = { workbenchState.close() },
+                        onOpenMarketplace = { onNavigate(AppRoute.Marketplace(host.id)) },
+                        onClose = { workbenchState.close() },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             },
@@ -1797,6 +1939,7 @@ private fun TabletMainShell(
                             onBack = backToGrid,
                             onNavigate = onNavigate,
                             sessionRef = ref,
+                            embedded = true,
                         )
                         SessionPanelKind.Changes -> ChangesPanelScreen(
                             app = app,
@@ -1805,6 +1948,7 @@ private fun TabletMainShell(
                             onBack = backToGrid,
                             onNavigate = onNavigate,
                             sessionRef = ref,
+                            embedded = true,
                         )
                         SessionPanelKind.Terminal -> SurfacesPanelScreen(
                             app = app,
@@ -1842,6 +1986,7 @@ private fun TabletMainShell(
                             sessionRef = ref,
                             onBack = backToGrid,
                             onNavigate = onNavigate,
+                            embedded = true,
                         )
                         SessionPanelKind.SubSessions -> SubSessionsPanelScreen(
                             app = app,
@@ -1849,12 +1994,14 @@ private fun TabletMainShell(
                             sessionRef = ref,
                             onBack = backToGrid,
                             onNavigate = onNavigate,
+                            embedded = true,
                         )
                         SessionPanelKind.Requests -> ModelRequestsPanelScreen(
                             app = app,
                             host = host,
                             sessionRef = ref,
                             onBack = backToGrid,
+                            embedded = true,
                         )
                         SessionPanelKind.Artifacts -> SessionWorkbenchArtifactsPane(
                             app = app,
@@ -1876,6 +2023,31 @@ private fun TabletMainShell(
                     }
                 }
             },
+            workbenchPluginPanelContent = { ref, panelId ->
+                val host = app.hostById(ref.hostId)
+                if (host != null) {
+                    val hostUi by host.state.collectAsState()
+                    val summary = host.sessionSummary(ref.sessionId)
+                    val sessionModel = remember(host.id, ref.sessionId) { host.sessionModel(ref.sessionId) }
+                    val sessionUi by sessionModel.state.collectAsState()
+                    val projectPath = summary?.folder
+                        ?: sessionUi.sessionView?.projectPath
+                        ?: hostUi.projects.firstOrNull()?.path
+                        ?: ""
+                    val backToGrid = { workbenchState.backToGrid() }
+                    PluginPanelScreen(
+                        app = app,
+                        host = host,
+                        panelId = panelId,
+                        onBack = backToGrid,
+                        sessionRef = ref,
+                        projectPath = projectPath,
+                        onOpenPluginSettings = { pid -> onNavigate(AppRoute.PluginHome(host.id, pid)) },
+                        onRemovedFromWorkbench = backToGrid,
+                        embedded = true,
+                    )
+                }
+            },
             botColumnContent = { hostId, botId, tab ->
                 val host = app.hostById(hostId)
                 if (host != null) {
@@ -1886,6 +2058,7 @@ private fun TabletMainShell(
                         section = tab,
                         onNavigate = onNavigate,
                         onBack = { workbenchState.close() },
+                        embedded = true,
                     )
                 }
             },
@@ -1896,6 +2069,7 @@ private fun TabletMainShell(
                     parentId = sel.parentId,
                     onBack = { workbenchState.close() },
                     onNavigate = onNavigate,
+                    embedded = true,
                 )
             },
         )
@@ -1930,6 +2104,357 @@ private fun TabletMainShell(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Unified single-column tablet sidebar (docked on >= 820dp tablets and slide-over drawer on
+ * 600..<820dp foldables): compact top bar (`Avatar`, `ComputerScope`, `Overview`, `Search`, `+`)
+ * above the 4 horizontal primary section rows and the greeting-free Bots/Projects tree.
+ */
+@Composable
+private fun TabletSidebarPane(
+    app: AppModel,
+    selectedSection: AppSection,
+    hosts: List<HostModel>,
+    profile: AccountProfile?,
+    saveableStateHolder: SaveableStateHolder,
+    onSelectSection: (AppSection) -> Unit,
+    onNewSession: () -> Unit,
+    onNavigate: (AppRoute) -> Unit,
+) {
+    val colors = Palette.colors
+    val hazeState = rememberKettuHazeState()
+    var scrolled by remember { mutableStateOf(false) }
+    val scrollReporter = remember { { next: Boolean -> if (scrolled != next) scrolled = next } }
+    val statusBarTop = rememberTopSafeInsetDp()
+    val topOverlayPadding = statusBarTop + PHONE_TOP_BAR_HEIGHT_DP.dp
+
+    CompositionLocalProvider(
+        LocalKettuHazeState provides hazeState,
+        LocalTopBarOverlayPadding provides topOverlayPadding,
+        LocalTopBarScrollReporter provides scrollReporter,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.app),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .kettuHazeSource(hazeState),
+            ) {
+                ThemeBackgroundLayer(
+                    region = KettuThemeBackgroundRegion.SIDEBAR,
+                    fallbackRegion = KettuThemeBackgroundRegion.WINDOW,
+                )
+                saveableStateHolder.SaveableStateProvider("tablet_sidebar:sessions") {
+                    HomeScreen(
+                        app = app,
+                        onNavigate = onNavigate,
+                        hideGreeting = true,
+                        transparentBackground = true,
+                        topHeaderContent = {
+                            TabletSidebarSectionRows(
+                                selectedSection = selectedSection,
+                                onSelectSection = onSelectSection,
+                            )
+                        },
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+            ) {
+                PhoneTopBarGlassVeil(
+                    scrolled = { scrolled },
+                    modifier = Modifier.matchParentSize(),
+                )
+                TabletSidebarTopBar(
+                    app = app,
+                    hosts = hosts,
+                    profile = profile,
+                    onOpenYou = { onNavigate(AppRoute.You) },
+                    onOpenOverview = { onNavigate(AppRoute.Overview) },
+                    onOpenSearch = { onNavigate(AppRoute.Search) },
+                    onNewSession = onNewSession,
+                    onNavigate = onNavigate,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabletSidebarTopBar(
+    app: AppModel,
+    hosts: List<HostModel>,
+    profile: AccountProfile?,
+    onOpenYou: () -> Unit,
+    onOpenOverview: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onNewSession: () -> Unit,
+    onNavigate: (AppRoute) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .topSafeInsetPadding()
+            .height(PHONE_TOP_BAR_HEIGHT_DP.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        UserAvatarButton(
+            profile = profile,
+            onClick = onOpenYou,
+            visualSize = 34.dp,
+            touchSize = 38.dp,
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            ComputerScopeCapsule(
+                app = app,
+                onNavigate = onNavigate,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            OverviewGlassActionButton(
+                app = app,
+                hosts = hosts,
+                onClick = onOpenOverview,
+                visualSize = 34.dp,
+                touchSize = 36.dp,
+                iconSize = 17.dp,
+            )
+            KettuGlassIconButton(
+                icon = KettuIcon.Search,
+                contentDescription = KettuStrings.t("Search"),
+                onClick = onOpenSearch,
+                visualSize = 34.dp,
+                touchSize = 36.dp,
+                iconSize = 17.dp,
+            )
+            KettuGlassIconButton(
+                icon = KettuIcon.Plus,
+                contentDescription = KettuStrings.t("New session"),
+                onClick = onNewSession,
+                visualSize = 34.dp,
+                touchSize = 36.dp,
+                iconSize = 17.dp,
+            )
+        }
+    }
+}
+
+/**
+ * Primary tab surface hosted in Column 2 when no detail route is open:
+ * - Beside the docked sidebar (`Artifacts` / `Routines` / `Usage` on >= 820dp): minimalist top bar
+ *   with leading Sidebar toggle and section-only trailing action (no duplicate Avatar/Computer/Search).
+ * - Without docked sidebar (`Medium` 600..<820dp foldables or collapsed sidebar): full-width top bar
+ *   with leading Sidebar toggle, Avatar, ComputerScope, section action, Search, `+`, and RequestBar.
+ * Each mount owns an isolated [HazeState] so animated sidebar/detail transitions never share blur state.
+ */
+@Composable
+private fun TabletPrimarySectionPane(
+    app: AppModel,
+    section: AppSection,
+    hosts: List<HostModel>,
+    profile: AccountProfile?,
+    saveableStateHolder: SaveableStateHolder,
+    stateKeyPrefix: String,
+    showsDockedSidebar: Boolean,
+    showRequestBar: Boolean,
+    onNewSession: () -> Unit,
+    onNavigate: (AppRoute) -> Unit,
+) {
+    val colors = Palette.colors
+    val hazeState = rememberKettuHazeState()
+    val usageRefresh = remember { TopBarRefreshActionState() }
+    val topBarScrolledBySection = remember { mutableStateMapOf<AppSection, Boolean>() }
+    val scrollReportersBySection = remember(topBarScrolledBySection) {
+        AppSection.entries.associateWith { targetSection ->
+            { scrolled: Boolean ->
+                if (topBarScrolledBySection[targetSection] != scrolled) {
+                    topBarScrolledBySection[targetSection] = scrolled
+                }
+            }
+        }
+    }
+    val statusBarTop = rememberTopSafeInsetDp()
+    val topOverlayPadding = statusBarTop + PHONE_TOP_BAR_HEIGHT_DP.dp
+
+    CompositionLocalProvider(
+        LocalKettuHazeState provides hazeState,
+        LocalTopBarOverlayPadding provides topOverlayPadding,
+        LocalTopBarScrollReporter provides scrollReportersBySection.getValue(section),
+        LocalUsageTopBarRefreshState provides usageRefresh,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.app),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .kettuHazeSource(hazeState),
+            ) {
+                saveableStateHolder.SaveableStateProvider("$stateKeyPrefix:${section.name}") {
+                    PrimarySectionContent(
+                        section = section,
+                        app = app,
+                        onNavigate = onNavigate,
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth(),
+            ) {
+                PhoneTopBarGlassVeil(
+                    scrolled = { topBarScrolledBySection[section] == true },
+                    modifier = Modifier.matchParentSize(),
+                )
+                TabletPrimaryTopBar(
+                    app = app,
+                    section = section,
+                    hosts = hosts,
+                    profile = profile,
+                    showsDockedSidebar = showsDockedSidebar,
+                    onOpenYou = { onNavigate(AppRoute.You) },
+                    onOpenOverview = { onNavigate(AppRoute.Overview) },
+                    onOpenSearch = { onNavigate(AppRoute.Search) },
+                    onNewSession = onNewSession,
+                    onNavigate = onNavigate,
+                )
+            }
+            if (showRequestBar) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .bottomSafeInsetPadding(minBottomWhenNoNavBar = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FloatingRequestBar(
+                        app = app,
+                        visible = true,
+                        modifier = Modifier.widthIn(max = 560.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabletPrimaryTopBar(
+    app: AppModel,
+    section: AppSection,
+    hosts: List<HostModel>,
+    profile: AccountProfile?,
+    showsDockedSidebar: Boolean,
+    onOpenYou: () -> Unit,
+    onOpenOverview: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onNewSession: () -> Unit,
+    onNavigate: (AppRoute) -> Unit,
+) {
+    val sidebarToggle = LocalTabletSidebarToggle.current
+    val sidebarOpen = LocalTabletSidebarOpen.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .topSafeInsetPadding()
+            .height(PHONE_TOP_BAR_HEIGHT_DP.dp)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (sidebarToggle != null) {
+            TabletSidebarToggleButton(
+                isOpen = sidebarOpen,
+                onClick = sidebarToggle,
+            )
+        }
+
+        if (!showsDockedSidebar) {
+            UserAvatarButton(
+                profile = profile,
+                onClick = onOpenYou,
+                visualSize = 36.dp,
+                touchSize = 42.dp,
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                ComputerScopeCapsule(
+                    app = app,
+                    onNavigate = onNavigate,
+                )
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            when (section) {
+                AppSection.Sessions -> if (!showsDockedSidebar) {
+                    OverviewGlassActionButton(
+                        app = app,
+                        hosts = hosts,
+                        onClick = onOpenOverview,
+                    )
+                }
+                AppSection.Routines -> KettuGlassIconButton(
+                    icon = KettuIcon.Plus,
+                    contentDescription = KettuStrings.t("New routine"),
+                    onClick = { onNavigate(AppRoute.NewRoutine(app.state.value.hostFilter)) },
+                    iconSize = 18.dp,
+                )
+                AppSection.Usage -> {
+                    val usageRefresh = LocalUsageTopBarRefreshState.current
+                    KettuGlassIconButton(
+                        icon = KettuIcon.Refresh,
+                        contentDescription = KettuStrings.t("Refresh"),
+                        onClick = { usageRefresh?.onRefresh?.invoke() },
+                        enabled = usageRefresh?.enabled == true,
+                        loading = usageRefresh?.busy == true,
+                        iconSize = 18.dp,
+                    )
+                }
+                AppSection.Artifacts -> Unit
+            }
+            if (!showsDockedSidebar) {
+                KettuGlassIconButton(
+                    icon = KettuIcon.Search,
+                    contentDescription = KettuStrings.t("Search"),
+                    onClick = onOpenSearch,
+                    iconSize = 18.dp,
+                )
+                KettuGlassIconButton(
+                    icon = KettuIcon.Plus,
+                    contentDescription = KettuStrings.t("New session"),
+                    onClick = onNewSession,
+                    iconSize = 18.dp,
+                )
             }
         }
     }
@@ -2023,30 +2548,24 @@ private fun SessionRouteWithWorkbenchHost(
         }
     }
 
-    SessionScreen(
-        app = app,
-        host = host,
-        sessionRef = sessionRef,
-        routineRun = routineRun,
-        onBack = onBack,
-        onNavigate = onNavigate,
-        onOpenWorkbench = {
-            if (tabletWorkbench != null) {
-                tabletWorkbench.toggle()
-            } else {
-                phoneWorkbenchOpen = true
-            }
-        },
-        onOpenSwarm = openSwarm,
-        swarmDockSlot = {
-            SessionSwarmLiveDock(
-                host = host,
-                sessionId = sessionRef.sessionId,
-                onOpenSwarm = openSwarm,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-        },
-    )
+    ProvideThreadRefs(app = app, host = host, onNavigate = onNavigate) {
+        SessionScreen(
+            app = app,
+            host = host,
+            sessionRef = sessionRef,
+            routineRun = routineRun,
+            onBack = onBack,
+            onNavigate = onNavigate,
+            onOpenWorkbench = {
+                if (tabletWorkbench != null) {
+                    tabletWorkbench.toggle()
+                } else {
+                    phoneWorkbenchOpen = true
+                }
+            },
+            onOpenSwarm = openSwarm,
+        )
+    }
 
     if (phoneWorkbenchOpen && tabletWorkbench == null) {
         val hostUi by host.state.collectAsState()

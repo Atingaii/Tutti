@@ -42,9 +42,12 @@ import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.artifacts.artifactKindPalette
+import cn.sparkon.tutti.ui.artifacts.artifactKindShortName
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.main.RegisterTabletWorkbenchHeader
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
 import sh.kettu.kit.client.artifacts
 import sh.kettu.kit.model.ArtifactKind
@@ -113,6 +116,11 @@ fun SessionWorkbenchArtifactsPane(
     }
     val hostUi by host.state.collectAsState()
     val projectName = hostUi.projectName(projectPath).ifBlank { hostUi.name }
+
+    RegisterTabletWorkbenchHeader(
+        enabled = embedded,
+        subtitle = projectName.takeIf { it.isNotBlank() },
+    )
 
     Column(
         modifier = Modifier
@@ -245,32 +253,11 @@ private fun WorkbenchArtifactCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
-    val (accent, tint, icon, kindLabel) = when (artifact.kind) {
-        ArtifactKind.WEB -> Quadruple(
-            if (colors.isDark) Color(0xFF6CC0D2) else Color(0xFF2D6E7E),
-            if (colors.isDark) Color(0xFF1E3236) else Color(0xFFE6F2F4),
-            KettuIcon.Globe,
-            KettuStrings.t("Page"),
-        )
-        ArtifactKind.DOCUMENT -> Quadruple(
-            if (colors.isDark) Color(0xFF7FA9F2) else Color(0xFF2F6BD1),
-            if (colors.isDark) Color(0xFF1F2A3D) else Color(0xFFE8F0FC),
-            KettuIcon.Doc,
-            KettuStrings.t("Document"),
-        )
-        ArtifactKind.SLIDES -> Quadruple(
-            if (colors.isDark) Color(0xFFF2A066) else Color(0xFFC65A14),
-            if (colors.isDark) Color(0xFF3A271B) else Color(0xFFFCEFE5),
-            KettuIcon.Slides,
-            KettuStrings.t("Slides"),
-        )
-        ArtifactKind.CANVAS -> Quadruple(
-            if (colors.isDark) Color(0xFFA88BEB) else Color(0xFF7653C9),
-            if (colors.isDark) Color(0xFF2B2540) else Color(0xFFF1EDFB),
-            KettuIcon.Paint,
-            KettuStrings.t("Canvas"),
-        )
-    }
+    val kindPal = artifactKindPalette(artifact.kind)
+    val accent = kindPal.color
+    val tint = kindPal.tint
+    val icon = kindPal.tileIcon
+    val kindLabel = artifactKindShortName(artifact.kind)
     val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
@@ -342,8 +329,6 @@ private fun WorkbenchArtifactCard(
         }
     }
 }
-
-private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 private fun formatArtifactShortDate(epochMs: Double): String {
     if (epochMs <= 0.0) return ""

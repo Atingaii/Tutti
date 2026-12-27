@@ -1,12 +1,15 @@
 package sh.kettu.kit.client
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.model.InstalledKettuPlugin
+import sh.kettu.kit.model.ModelJson
 import sh.kettu.kit.model.PluginFormValue
 import sh.kettu.kit.model.PluginPanelId
 import sh.kettu.kit.model.PluginViewActionResult
@@ -17,9 +20,17 @@ import sh.kettu.kit.model.PluginViewResult
  * `plugins.actionRun`) complementing [HostClientMarket].
  */
 
-/** Lists installed plugins on the host, returning an empty list on older hosts without `plugins.list`. */
+/**
+ * Lists installed plugins on the host (`plugins.list`, wrapped as `{ "plugins": [...] }`),
+ * returning an empty list on older hosts without `plugins.list` or when the payload/field is
+ * empty or malformed.
+ */
 suspend fun HostClient.installedPanelPlugins(): List<InstalledKettuPlugin> = try {
-    call("plugins.list")
+    val result = channel.request("plugins.list") as? JsonObject
+    val items = result?.get("plugins") as? JsonArray ?: return emptyList()
+    items.mapNotNull { item ->
+        runCatching { ModelJson.decodeFromJsonElement<InstalledKettuPlugin>(item) }.getOrNull()
+    }
 } catch (e: HostRpcException) {
     if (e.isMethodUnavailable) emptyList() else throw e
 }

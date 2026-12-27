@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import sh.kettu.kit.core.KettuJson
+import sh.kettu.kit.model.KettuNotificationSoundScenario
 
 class HostAttentionTest {
 
@@ -68,5 +69,32 @@ class HostAttentionTest {
         assertEquals("a".repeat(118) + "…", attention.title)
         assertEquals(HostAttention.MAX_BODY, attention.body.length)
         assertEquals("b".repeat(HostAttention.MAX_BODY - 1) + "…", attention.body)
+    }
+
+    @Test
+    fun `parses soundScenario override and routine-ended attention events`() {
+        val botNotice = parse(
+            """{"type":"attention","attention":{"kind":"turn-ended","sessionId":"s-bot","title":"Bot","body":"Done","soundScenario":"bot"}}""",
+        )
+        assertEquals(HostAttention.Kind.TURN_ENDED, botNotice?.kind)
+        assertEquals(KettuNotificationSoundScenario.BOT, botNotice?.soundScenario)
+
+        val routineNotice = parse(
+            """{"type":"attention","attention":{"kind":"routine-ended","sessionId":"s-rt","title":"Nightly","body":"Finished","soundScenario":"subtask"}}""",
+        )
+        assertEquals(HostAttention.Kind.ROUTINE_ENDED, routineNotice?.kind)
+        assertEquals(KettuNotificationSoundScenario.SUBTASK, routineNotice?.soundScenario)
+    }
+
+    @Test
+    fun `a finished turn says how many background tasks go on`() {
+        fun tasks(kind: String, count: String) = parse(
+            """{"type":"attention","attention":{"kind":"$kind","sessionId":"s1","title":"t","body":"b",
+            "backgroundTasks":$count}}""",
+        )!!.backgroundTasks
+        assertEquals(2, tasks("turn-ended", "2"))
+        assertEquals(0, tasks("turn-ended", "-1"))
+        assertEquals(0, tasks("turn-ended", "null"))
+        assertEquals(0, tasks("error", "2"))
     }
 }

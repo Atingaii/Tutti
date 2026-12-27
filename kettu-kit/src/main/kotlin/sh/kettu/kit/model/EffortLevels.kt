@@ -112,6 +112,7 @@ private val EFFORT_ORDER: List<String> = listOf(
     "xhigh",
     "max",
     "ultra",
+    "persistent",
 )
 
 /**

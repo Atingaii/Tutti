@@ -228,11 +228,11 @@ class DecisionAndSessionProtocolTest {
     }
 
     // ========================================================================
-    // 3. Swarm Receipt & ThreadState.swarmReceipt
+    // 3. Swarm Snapshot & ThreadState.swarm
     // ========================================================================
 
     @Test
-    fun `decodes swarm_receipt entry, anchors in thread, and updates ThreadState swarmReceipt on patch`() {
+    fun `decodes session swarm snapshot, ignores legacy swarm_receipt entry safely, and updates on patch`() {
         val sessionObj = parseObj(
             """
             {
@@ -269,14 +269,15 @@ class DecisionAndSessionProtocolTest {
         val state = ThreadState.fromSnapshot(
             SessionSnapshot(session = sessionObj, entries = listOf(userEntry), seq = 1),
         )
-        val receipt = state.swarmReceipt
-        assertNotNull(receipt)
-        assertEquals("Android Hi-Fi", receipt!!.title)
-        assertEquals(ThreadSwarmStatus.ACTIVE, receipt.status)
-        assertEquals(2, receipt.workerMembers.size)
-        assertEquals(1, receipt.postCount)
-        assertEquals(50, receipt.progressPercent)
-        assertEquals("u-1", SwarmReceiptAnchor.find(state.entries))
+        val swarm = state.swarm
+        assertNotNull(swarm)
+        assertEquals("Android Hi-Fi", swarm!!.title)
+        assertEquals(SwarmStatus.ACTIVE, swarm.status)
+        assertEquals(2, swarm.workerCount)
+        assertEquals(1, swarm.posts.size)
+        assertEquals("coordinator", swarm.posts[0].from)
+        assertEquals("10:00", swarm.posts[0].time)
+        assertEquals(50, swarm.overview?.progressPercent)
 
         state.applyPatch(
             Patch.SessionUpdate(
@@ -291,7 +292,9 @@ class DecisionAndSessionProtocolTest {
                           { "name": "w1", "role": "worker", "state": "waiting" },
                           { "name": "w2", "role": "worker", "state": "waiting" }
                         ],
-                        "postCount": 4,
+                        "posts": [
+                          { "seq": 1, "agent": "w1", "text": "[done] Done", "time": "10:05" }
+                        ],
                         "overview": { "doneCount": 2, "totalCount": 2 }
                       }
                     }
@@ -299,9 +302,8 @@ class DecisionAndSessionProtocolTest {
                 ),
             ),
         )
-        assertEquals(ThreadSwarmStatus.DONE, state.swarmReceipt?.status)
-        assertEquals(100, state.swarmReceipt?.progressPercent)
-        assertEquals(4, state.swarmReceipt?.postCount)
+        assertEquals(SwarmStatus.DONE, state.swarm?.status)
+        assertEquals(100, state.swarm?.overview?.progressPercent)
 
         val explicit = ThreadEntry.fromJson(
             parseObj(
@@ -311,16 +313,13 @@ class DecisionAndSessionProtocolTest {
                   "id": "sr-1",
                   "swarmId": "sw-1",
                   "title": "Shipped",
-                  "status": "done",
-                  "postCount": 3,
-                  "doneCount": 2,
-                  "totalCount": 2
+                  "status": "done"
                 }
                 """.trimIndent(),
             ),
         )
         assertTrue(explicit is ThreadEntry.SwarmReceipt)
-        assertEquals("Shipped", (explicit as ThreadEntry.SwarmReceipt).entry.receipt.title)
+        assertEquals("sr-1", explicit.id)
     }
 
     // ========================================================================
@@ -494,5 +493,182 @@ class DecisionAndSessionProtocolTest {
 
         assertEquals(false, explicitOffOverDefaultOn.booleanValue)
         assertFalse(explicitOffOverDefaultOn.isBooleanOn)
+    }
+
+    @Test
+    fun `decodes ConfigOption pending state, tracks ThreadState patches, and reconciles showing overlay`() {
+        val turnPending = KettuJson.decodeFromString<ConfigOption>(
+            """
+            {
+              "id": "mode",
+              "name": "Permission mode",
+              "category": "mode",
+              "type": "select",
+              "value": "default",
+              "choices": [
+                {"value": "default", "name": "Ask"},
+                {"value": "dangerously-skip-permissions", "name": "Full access"}
+              ],
+              "pending": {"value": "dangerously-skip-permissions", "wait": "turn"}
+            }
+            """.trimIndent(),
+        )
+        val bgPending = KettuJson.decodeFromString<ConfigOption>(
+            """
+            {
+              "id": "mode",
+              "name": "Permission mode",
+              "category": "mode",
+              "type": "select",
+              "value": "default",
+              "pending": {"value": "dangerously-skip-permissions", "wait": "background"}
+            }
+            """.trimIndent(),
+        )
+        val restartingPending = KettuJson.decodeFromString<ConfigOption>(
+            """
+            {
+              "id": "mode",
+              "name": "Permission mode",
+              "category": "mode",
+              "type": "select",
+              "value": "default",
+              "pending": {"value": "dangerously-skip-permissions", "wait": "restarting"}
+            }
+            """.trimIndent(),
+        )
+        val unknownWaitPending = KettuJson.decodeFromString<ConfigOption>(
+            """
+            {
+              "id": "mode",
+              "name": "Permission mode",
+              "category": "mode",
+              "type": "select",
+              "value": "default",
+              "pending": {"value": "dangerously-skip-permissions", "wait": "future_wait"}
+            }
+            """.trimIndent(),
+        )
+        val noPending = KettuJson.decodeFromString<ConfigOption>(
+            """{"id":"mode","name":"Permission mode","category":"mode","type":"select","value":"default"}""",
+        )
+
+        assertEquals(
+            ConfigOption.Pending(value = "dangerously-skip-permissions", wait = ConfigOption.PendingWait.TURN),
+            turnPending.pending,
+        )
+        assertEquals("Full access", turnPending.pendingValueName)
+        assertTrue(turnPending.matchesPending(ConfigValue.Text("dangerously-skip-permissions")))
+        assertFalse(turnPending.matchesPending(ConfigValue.Text("default")))
+        assertEquals(ConfigOption.PendingWait.BACKGROUND, bgPending.pending?.wait)
+        assertEquals(ConfigOption.PendingWait.RESTARTING, restartingPending.pending?.wait)
+        assertEquals(ConfigOption.PendingWait.TURN, unknownWaitPending.pending?.wait)
+        assertNull(noPending.pending)
+        assertNull(noPending.pendingValueName)
+
+        // showing() preserves host pending metadata when an in-flight pick matches pending.value,
+        // and clears pending optimistically when cancelling back to the active value.
+        val matchingOverlay = listOf(turnPending).showing(
+            picks = mapOf("mode" to ConfigValue.Text("dangerously-skip-permissions")),
+        ).single()
+        assertEquals(ConfigValue.Text("default"), matchingOverlay.value)
+        assertEquals(turnPending.pending, matchingOverlay.pending)
+
+        val cancelOverlay = listOf(turnPending).showing(
+            picks = mapOf("mode" to ConfigValue.Text("default")),
+        ).single()
+        assertEquals(ConfigValue.Text("default"), cancelOverlay.value)
+        assertNull(cancelOverlay.pending)
+
+        // ThreadState preserves pending from snapshot and transitions across session.update patches.
+        val snap = KettuJson.decodeFromString<SessionSnapshot>(
+            """
+            {
+              "session": {
+                "id": "s-agy-1",
+                "agentId": "antigravity",
+                "projectPath": "/work/demo",
+                "status": "running",
+                "config": [
+                  {
+                    "id": "mode",
+                    "name": "Permission mode",
+                    "category": "mode",
+                    "type": "select",
+                    "value": "default",
+                    "choices": [
+                      {"value": "default", "name": "Ask"},
+                      {"value": "dangerously-skip-permissions", "name": "Full access"}
+                    ],
+                    "pending": {"value": "dangerously-skip-permissions", "wait": "turn"}
+                  }
+                ]
+              },
+              "entries": [],
+              "seq": 4
+            }
+            """.trimIndent(),
+        )
+        val thread = ThreadState.fromSnapshot(snap)
+        assertEquals(
+            ConfigOption.Pending("dangerously-skip-permissions", ConfigOption.PendingWait.TURN),
+            thread.session.config.single().pending,
+        )
+
+        thread.applyPatch(
+            Patch.SessionUpdate(
+                parseObj(
+                    """
+                    {
+                      "config": [
+                        {
+                          "id": "mode",
+                          "name": "Permission mode",
+                          "category": "mode",
+                          "type": "select",
+                          "value": "default",
+                          "choices": [
+                            {"value": "default", "name": "Ask"},
+                            {"value": "dangerously-skip-permissions", "name": "Full access"}
+                          ],
+                          "pending": {"value": "dangerously-skip-permissions", "wait": "restarting"}
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            ),
+        )
+        assertEquals(
+            ConfigOption.Pending("dangerously-skip-permissions", ConfigOption.PendingWait.RESTARTING),
+            thread.session.config.single().pending,
+        )
+
+        thread.applyPatch(
+            Patch.SessionUpdate(
+                parseObj(
+                    """
+                    {
+                      "config": [
+                        {
+                          "id": "mode",
+                          "name": "Permission mode",
+                          "category": "mode",
+                          "type": "select",
+                          "value": "dangerously-skip-permissions",
+                          "choices": [
+                            {"value": "default", "name": "Ask"},
+                            {"value": "dangerously-skip-permissions", "name": "Full access"}
+                          ]
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            ),
+        )
+        val settled = thread.session.config.single()
+        assertEquals(ConfigValue.Text("dangerously-skip-permissions"), settled.value)
+        assertNull(settled.pending)
     }
 }

@@ -509,6 +509,7 @@ class RelayRegionService(
     private var foreground: Boolean = false
     private var tickerJob: Job? = null
     private var readingJob: Job? = null
+    private var seedRetry: Job? = null
     private var featuresJob: Job? = null
     private var relayTokenJob: CompletableDeferred<RelayToken?>? = null
     private var relayTokenJobGen: Long = -1L
@@ -618,6 +619,8 @@ class RelayRegionService(
             activeGeneration += 1L
             if (!active) {
                 relay = null
+                seedRetry?.cancel()
+                seedRetry = null
                 workspaceLatencies.value=emptyMap()
                 nodes.value=emptyList()
                 relayTokenJob = null
@@ -1130,9 +1133,31 @@ class RelayRegionService(
     /** Triggers a 30s-debounced refresh of the signed region list after an unreachable/draining node. */
     suspend fun failed() {
         val shouldTrigger = mutex.withLock {
-            if (!active || readingJob?.isActive == true) return@withLock false
+            if (!active || workspace) return@withLock false
+            val reading = readingJob?.takeIf { it.isActive }
             val last = lastReadMs
-            last == null || (nowMs() - last) >= timing.retryGapMs
+            if (reading == null && (last == null || nowMs() - last >= timing.retryGapMs)) {
+                seedRetry?.cancel()
+                seedRetry = null
+                return@withLock true
+            }
+            // Do not lose a new seed that arrived during a failed read or its debounce window.
+            if (pendingSeededOrigins.isNotEmpty() && seedRetry?.isActive != true) {
+                val generation = activeGeneration
+                seedRetry = scope.launch {
+                    reading?.join()
+                    val wait = mutex.withLock {
+                        val elapsed = lastReadMs?.let { (nowMs() - it).coerceAtLeast(0) }
+                        if (elapsed == null) 0L else (timing.retryGapMs - elapsed).coerceAtLeast(0)
+                    }
+                    if (wait > 0) delay(wait)
+                    val pending = mutex.withLock {
+                        active && generation == activeGeneration && pendingSeededOrigins.isNotEmpty()
+                    }
+                    if (pending) tick(reporting = false)
+                }
+            }
+            false
         }
         if (shouldTrigger) {
             scope.launch { tick(reporting = false) }
@@ -1713,6 +1738,79 @@ class RelayRegionService(
         )
     }
 
+    /**
+     * Lightweight, non-network check for whether cloud relays may be permitted for a Data Lane
+     * under [policy] once a relay token is fetched or refreshed.
+     */
+    suspend fun mayHaveCloudDataLaneRelays(
+        hostId: String,
+        hostRelay: HostRelay,
+        includeOfficial: Boolean,
+        policy: DataLaneRelayPolicy,
+    ): Boolean {
+        if (!includeOfficial || policy == DataLaneRelayPolicy.NO_OFFICIAL) return false
+        val isOfficial: (String) -> Boolean = { isOfficialOrigin(it) }
+        val live = hostOwnSnapshot[hostId]
+        val activeGroups = live?.groups ?: hostRelay.groups
+        val hasCloudConfigured = if (activeGroups != null) {
+            activeGroups.isNotEmpty()
+        } else {
+            !hostRelay.isOwn(main, isOfficial)
+        }
+        if (!hasCloudConfigured) return false
+        if (policy == DataLaneRelayPolicy.NO_COMMUNITY &&
+            activeGroups != null &&
+            RelayGroup.OFFICIAL !in activeGroups
+        ) {
+            return false
+        }
+        val (hasFreshToken, tokenGroups) = mutex.withLock {
+            val current = relay
+            val fresh = current != null && (current.expiresAtMs - nowMs()) > timing.renewMs
+            fresh to current?.relayGroups
+        }
+        if (hasFreshToken &&
+            policy == DataLaneRelayPolicy.NO_COMMUNITY &&
+            tokenGroups != null &&
+            RelayGroup.OFFICIAL !in tokenGroups
+        ) {
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Lightweight, non-network check for whether [hostId] has any self-hosted or potentially
+     * permitted cloud relays under [policy]. Used before Stage 1 direct dialing so direct probe
+     * timeout capping does not block on a cloud token exchange.
+     */
+    suspend fun hasPotentialDataLaneRelays(
+        hostId: String,
+        hostRelay: HostRelay,
+        includeOfficial: Boolean,
+        policy: DataLaneRelayPolicy,
+        routePreference: HostRelayPreference = HostRelayPreference.FOLLOW,
+    ): Boolean {
+        val isOfficial: (String) -> Boolean = { isOfficialOrigin(it) }
+        if (resolvedOwnEndpointsSync(hostId, hostRelay, isOfficial).isNotEmpty()) {
+            return true
+        }
+        if (!mayHaveCloudDataLaneRelays(hostId, hostRelay, includeOfficial, policy)) {
+            return false
+        }
+        val hasValidToken = mutex.withLock { hasRelayTokenLocked() }
+        if (!hasValidToken) {
+            return true
+        }
+        return rankedDataLaneEndpoints(
+            hostId = hostId,
+            hostRelay = hostRelay,
+            includeOfficial = includeOfficial,
+            policy = policy,
+            routePreference = routePreference,
+        ).endpoints.isNotEmpty()
+    }
+
     private suspend fun orderEndpointsLocked(
         hostId: String,
         candidates: List<RelayEndpoint>,
@@ -1843,7 +1941,9 @@ class RelayRegionService(
 
     /**
      * Resolves the preferred relay origin scoped to a specific host, returning null whenever
-     * the global or per-host preference does not match a healthy available route on that host.
+     * the global or per-host preference does not match a healthy available route on that host,
+     * or when following a host's explicit priority policy (which uses tiered priority failover
+     * and 60s failback instead of hard-locking a single global URL).
      */
     suspend fun preferredOrigin(
         hostId: String,
@@ -1852,6 +1952,13 @@ class RelayRegionService(
         routePreference: HostRelayPreference = HostRelayPreference.FOLLOW,
     ): String? {
         if (hostRelay == null) return null
+        val effective = resolveEffectivePolicy(hostId, hostRelay, routePreference)
+        if (routePreference == HostRelayPreference.FOLLOW &&
+            effective.hasHostPolicy &&
+            effective.mode == RelayRoutingMode.PRIORITY
+        ) {
+            return null
+        }
         val isOfficial: (String) -> Boolean = { isOfficialOrigin(it) }
         val ownOrigins = resolvedOwnEndpointsSync(hostId, hostRelay, isOfficial).map { Relay.origin(it.url) ?: it.url }
         val primaryOwn = ownOrigins.firstOrNull()
@@ -1983,6 +2090,8 @@ class RelayRegionService(
         if (!hasRelayTokenLocked()) return null
         val currentList = list ?: return null
         val signed = saved.signed ?: return null
+        // Wait for the refreshed list when a peer already advanced the serial floor past our cached copy.
+        if (currentList.serial < saved.serial) return null
         val normalizedMain = RelayRegions.normalizeOrigin(main) ?: main
         val regionalOnly = currentList.copy(
             regions = currentList.regions.filter { r ->
@@ -2319,7 +2428,12 @@ class RelayRegionService(
         } catch (_: Throwable) {
             return false
         }
-        if (saveEtag && resp.statusCode == 304) return true
+        if (saveEtag && resp.statusCode == 304) {
+            return mutex.withLock {
+                val cur = list
+                cur != null && cur.serial >= saved.serial
+            }
+        }
         if (resp.statusCode != 200) return false
         val json = try {
             strictJson.parseToJsonElement(resp.body.toString(Charsets.UTF_8))

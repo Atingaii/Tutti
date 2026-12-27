@@ -1,4 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="kettu_bg_app">#141416</color>
+    <color name="widget_surface">#1C1C1F</color>
+    <color name="widget_subtle">#2A2A2E</color>
+    <color name="widget_row_bg">#252529</color>
+    <color name="widget_waiting_bg">#2E211B</color>
+    <color name="widget_warn_bg">#2D281C</color>
+    <color name="widget_ink">#E9E9EA</color>
+    <color name="widget_ink2">#ABABAD</color>
+    <color name="widget_ink3">#98989B</color>
+    <color name="widget_faint">#77777A</color>
+    <color name="widget_primary_blue_bg">#334D8DFF</color>
+    <color name="widget_primary_blue_ink">#8AB8FF</color>
+    <color name="widget_control_blue">#4D8DFF</color>
+    <color name="widget_waiting_accent">#FB8A55</color>
+    <color name="widget_limit_ok">#4D8DFF</color>
+    <color name="widget_limit_warn">#E5A000</color>
+    <color name="widget_track">#24FFFFFF</color>
 </resources>

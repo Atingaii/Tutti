@@ -10,10 +10,13 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import sh.kettu.kit.account.DelegatedDaemon
 import sh.kettu.kit.core.HostRpcException
+import sh.kettu.kit.core.arr
 import sh.kettu.kit.core.bool
 import sh.kettu.kit.core.bytes
 import sh.kettu.kit.core.int
 import sh.kettu.kit.core.str
+import sh.kettu.kit.core.strVal
+import sh.kettu.kit.remote.RelayRoutingMode
 import sh.kettu.kit.model.AgentStatus
 import sh.kettu.kit.model.AutoCompactSettings
 import sh.kettu.kit.model.ClaudeSettingChange
@@ -35,12 +38,15 @@ import sh.kettu.kit.model.HostSettings
 import sh.kettu.kit.model.HostSettingsPatch
 import sh.kettu.kit.model.HostUpdateStatus
 import sh.kettu.kit.model.LightAgent
+import sh.kettu.kit.model.MemoryBackendStatusResponse
 import sh.kettu.kit.model.MemoryDraft
 import sh.kettu.kit.model.MemoryEntry
 import sh.kettu.kit.model.MemoryImportResult
 import sh.kettu.kit.model.MemoryImportScan
 import sh.kettu.kit.model.MemoryImportSource
+import sh.kettu.kit.model.MemoryListResult
 import sh.kettu.kit.model.MemoryOverview
+import sh.kettu.kit.model.MemoryProvidersConfig
 import sh.kettu.kit.model.MemoryScope
 import sh.kettu.kit.model.ModelJson
 import sh.kettu.kit.model.OwnRelayCheck
@@ -122,15 +128,15 @@ suspend fun HostClient.setAgentColor(agentId: String, color: String) {
 
 suspend fun HostClient.remoteStatus(): RemoteAccessStatus = call("remote.status")
 
-/** Host-only RPC: paired devices receive `forbidden` on current hosts. */
+/** Host-only (or desktop/web-admin daemon) RPC: Android paired devices receive `forbidden`. */
 suspend fun HostClient.openPairing(): Int? = callNullable("remote.pair")
 
-/** Host-only RPC: paired devices receive `forbidden` on current hosts. */
+/** Host-only (or desktop/web-admin daemon) RPC: Android paired devices receive `forbidden`. */
 suspend fun HostClient.closePairing(codeId: Int) {
     send("remote.closePairing", buildJsonObject { put("codeId", codeId) })
 }
 
-/** Host-only RPC: paired devices receive `forbidden` on current hosts. */
+/** Host-only (or desktop/web-admin daemon) RPC: Android paired devices receive `forbidden`. */
 suspend fun HostClient.answerPairing(codeId: Int, add: Boolean, name: String) {
     send("remote.answerPairing", buildJsonObject {
         put("codeId", codeId)
@@ -245,21 +251,84 @@ suspend fun HostClient.measureRelays() {
     send("remote.measureRelays")
 }
 
-/** Host-only RPC: paired devices receive `forbidden` on current hosts. */
+private fun parseOwnRelayCheck(result: JsonObject?, fallbackUrl: String): OwnRelayCheck {
+    if (result?.bool("ok") == true) {
+        val features = result.arr("features")?.mapNotNull { it.strVal() }
+        return OwnRelayCheck.Ok(
+            url = result.str("url") ?: fallbackUrl,
+            pin = result.str("pin"),
+            version = result.str("version"),
+            id = result.str("id"),
+            features = features,
+        )
+    }
+    return OwnRelayCheck.Failed(OwnRelayProblem.fromRaw(result?.str("problem")))
+}
+
+/** Host-only (or web-admin daemon) RPC: Android paired devices receive `forbidden`. */
 suspend fun HostClient.useOwnRelay(url: String, key: String?, pin: String?): OwnRelayCheck {
     val result = channel.request("remote.useOwnRelay", buildJsonObject {
         put("url", url)
         put("key", key?.let { JsonPrimitive(it) } ?: JsonNull)
         put("pin", pin?.let { JsonPrimitive(it) } ?: JsonNull)
     }) as? JsonObject
-    if (result?.bool("ok") == true) {
-        return OwnRelayCheck.Ok(
-            url = result.str("url") ?: url,
-            pin = result.str("pin"),
-            version = result.str("version"),
-        )
-    }
-    return OwnRelayCheck.Failed(OwnRelayProblem.fromRaw(result?.str("problem")))
+    return parseOwnRelayCheck(result, url)
+}
+
+/** Host-only (or web-admin daemon) RPC: adds a self-hosted relay (`remote.addOwnRelay`; `forbidden` for Android). */
+suspend fun HostClient.addOwnRelay(
+    url: String,
+    key: String?,
+    pin: String?,
+    name: String? = null,
+): OwnRelayCheck {
+    val result = channel.request("remote.addOwnRelay", buildJsonObject {
+        put("url", url)
+        put("key", key?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("pin", pin?.let { JsonPrimitive(it) } ?: JsonNull)
+        if (name != null) put("name", JsonPrimitive(name))
+    }) as? JsonObject
+    return parseOwnRelayCheck(result, url)
+}
+
+/** Host-only (or web-admin daemon) RPC: updates a self-hosted relay (`remote.updateOwnRelay`; `forbidden` for Android). */
+suspend fun HostClient.updateOwnRelay(
+    id: String,
+    name: String? = null,
+    includeName: Boolean = name != null,
+    url: String? = null,
+    key: String? = null,
+    includeKey: Boolean = key != null,
+    pin: String? = null,
+    includePin: Boolean = pin != null,
+    enabled: Boolean? = null,
+): OwnRelayCheck {
+    val result = channel.request("remote.updateOwnRelay", buildJsonObject {
+        put("id", id)
+        if (includeName) put("name", name?.let { JsonPrimitive(it) } ?: JsonNull)
+        if (url != null) put("url", url)
+        if (includeKey) put("key", key?.let { JsonPrimitive(it) } ?: JsonNull)
+        if (includePin) put("pin", pin?.let { JsonPrimitive(it) } ?: JsonNull)
+        if (enabled != null) put("enabled", enabled)
+    }) as? JsonObject
+    return parseOwnRelayCheck(result, url ?: "")
+}
+
+/** Host-only (or web-admin daemon) RPC: removes a self-hosted relay (`remote.removeOwnRelay`; `forbidden` for Android). */
+suspend fun HostClient.removeOwnRelay(id: String) {
+    send("remote.removeOwnRelay", buildJsonObject { put("id", id) })
+}
+
+/** Host-only (or web-admin daemon) RPC: reorders relay slots (`remote.reorderRelays`; `forbidden` for Android). */
+suspend fun HostClient.reorderRelays(order: List<String>) {
+    send("remote.reorderRelays", buildJsonObject {
+        put("order", JsonArray(order.map { JsonPrimitive(it) }))
+    })
+}
+
+/** Host-only (or web-admin daemon) RPC: sets relay routing mode (`remote.setRelayMode`; `forbidden` for Android). */
+suspend fun HostClient.setRelayMode(mode: RelayRoutingMode) {
+    send("remote.setRelayMode", buildJsonObject { put("mode", mode.rawValue) })
 }
 
 // ----------------------------------------------------------------------------
@@ -348,7 +417,7 @@ suspend fun HostClient.clearVerboseRecords() {
 
 /** Restarts the desktop app normally (leaving debug mode); never enables debug mode. */
 suspend fun HostClient.restartNormally() {
-    send("diagnostics.restartNormally")
+    channel.requestNull("diagnostics.restartNormally")
 }
 
 suspend fun HostClient.buildReport(
@@ -495,6 +564,29 @@ suspend fun HostClient.uninstallHarness(agentId: String, removeProgram: Boolean)
         put("removeProgram", removeProgram)
     })
 
+/**
+ * Uninstalls a harness on the host in the same 3-step sequence as desktop and iOS:
+ * 1. `agents.uninstall` to remove Kettu-managed files (and optionally run the CLI uninstaller).
+ * 2. `settings.removeAgent(..., trash = false)` for every registered agent on this harness.
+ * 3. `settings.update` with `agents.<harnessId> = { uninstalled: true, enabled: false }`.
+ */
+suspend fun HostClient.uninstallHarnessAndUpdateSettings(
+    harnessId: String,
+    agents: List<AgentStatus>,
+    removeProgram: Boolean,
+): HarnessUninstall {
+    val result = uninstallHarness(harnessId, removeProgram = removeProgram)
+    val registeredIds = agents
+        .filter { it.harnessKey == harnessId && it.registered != false }
+        .map { it.id }
+        .distinct()
+    for (id in registeredIds) {
+        removeAgent(id, trash = false)
+    }
+    updateHostSettings(HostSettingsPatch().uninstalled(harnessId))
+    return result
+}
+
 suspend fun HostClient.retryAgent(agentId: String) {
     send("agents.retry", buildJsonObject { put("agentId", agentId) })
 }
@@ -564,6 +656,68 @@ suspend fun HostClient.memoryOverview(): MemoryOverview = call("memory.overview"
 suspend fun HostClient.memoryEntries(scope: MemoryScope): List<MemoryEntry> =
     call("memory.list", buildJsonObject { put("scope", scope.toJson()) })
 
+/**
+ * Paged / semantic memory listing with `hasMore`, `total`, and `mode` metadata (`memory.query`).
+ * Degrades cleanly to `memory.list` on older hosts that do not implement `memory.query`.
+ */
+suspend fun HostClient.queryMemory(
+    scope: MemoryScope,
+    query: String? = null,
+    offset: Int? = null,
+    limit: Int? = null,
+): MemoryListResult = try {
+    call(
+        "memory.query",
+        buildJsonObject {
+            put("scope", scope.toJson())
+            if (query != null) put("query", query)
+            if (offset != null) put("offset", offset)
+            if (limit != null) put("limit", limit)
+        },
+    )
+} catch (e: HostRpcException) {
+    if (!e.isMethodUnavailable) throw e
+    val fallback = memoryEntries(scope)
+    val q = query?.trim().orEmpty()
+    val filtered = if (q.isEmpty()) {
+        fallback
+    } else {
+        fallback.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.description.contains(q, ignoreCase = true) ||
+                it.body.contains(q, ignoreCase = true)
+        }
+    }
+    val start = (offset ?: 0).coerceAtLeast(0).coerceAtMost(filtered.size)
+    val slice = if (limit != null && limit > 0) {
+        filtered.subList(start, (start + limit).coerceAtMost(filtered.size))
+    } else {
+        filtered.subList(start, filtered.size)
+    }
+    MemoryListResult(
+        items = slice,
+        hasMore = start + slice.size < filtered.size,
+        total = filtered.size,
+        mode = "keyword",
+    )
+}
+
+/**
+ * Reads a single memory entry by scope and ID (`memory.get`); returns null when absent
+ * or when connected to an older host that does not implement `memory.get`.
+ */
+suspend fun HostClient.memoryEntry(scope: MemoryScope, id: String): MemoryEntry? = try {
+    callNullable(
+        "memory.get",
+        buildJsonObject {
+            put("scope", scope.toJson())
+            put("id", id)
+        },
+    )
+} catch (e: HostRpcException) {
+    if (e.isMethodUnavailable) null else throw e
+}
+
 suspend fun HostClient.saveMemory(scope: MemoryScope, id: String?, draft: MemoryDraft): MemoryEntry =
     call("memory.save", buildJsonObject {
         put("scope", scope.toJson())
@@ -587,6 +741,14 @@ suspend fun HostClient.moveMemoryToGlobal(project: String, id: String): MemoryEn
 suspend fun HostClient.setMemoryEnabled(enabled: Boolean) {
     send("memory.setEnabled", buildJsonObject { put("enabled", enabled) })
 }
+
+/** Updates default and per-layer memory provider routing (`memory.setProviders`). */
+suspend fun HostClient.setMemoryProviders(providers: MemoryProvidersConfig): MemoryProvidersConfig =
+    call("memory.setProviders", providers.toJson())
+
+/** Probes live health, summary, counts, and quota for a memory backend (`memory.backendStatus`). */
+suspend fun HostClient.memoryBackendStatus(backendId: String): MemoryBackendStatusResponse =
+    call("memory.backendStatus", buildJsonObject { put("backendId", backendId) })
 
 suspend fun HostClient.memoryImportScan(): MemoryImportScan = call("memory.importScan")
 

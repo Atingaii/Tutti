@@ -34,6 +34,7 @@ import sh.kettu.kit.model.MarketPublishEntry
 import sh.kettu.kit.model.MarketServer
 import sh.kettu.kit.model.MarketSkill
 import sh.kettu.kit.model.McpSpec
+import sh.kettu.kit.model.MediaRead
 import sh.kettu.kit.model.MemoryDraft
 import sh.kettu.kit.model.MemoryScope
 import sh.kettu.kit.model.MobileDeviceInput
@@ -49,6 +50,7 @@ import sh.kettu.kit.model.ReportRange
 import sh.kettu.kit.model.RoutineChange
 import sh.kettu.kit.model.RoutineDraft
 import sh.kettu.kit.model.ShareAccess
+import sh.kettu.kit.model.ShareAccessCode
 import sh.kettu.kit.model.SharingFailureException
 import sh.kettu.kit.model.StepPick
 import sh.kettu.kit.model.TaskFrom
@@ -56,6 +58,7 @@ import sh.kettu.kit.model.TaskStart
 import sh.kettu.kit.model.UsageScope
 import sh.kettu.kit.model.UserContent
 import sh.kettu.kit.model.WorkflowSuggestion
+import sh.kettu.kit.remote.Base64Url
 import java.util.Base64
 
 class HostClientProtocolTest {
@@ -649,6 +652,14 @@ class HostClientProtocolTest {
         assertEquals(JsonNull, channel.lastRequest?.params?.get("icon"))
         assertNull(reset.icon)
 
+        val imageIcon = ProjectIcon.Image(
+            value = "0123456789abcdef.png",
+            dataUrl = "data:image/png;base64,iVBORw0KGgo=",
+        )
+        val setImage = client.updateProjectIcon("/work/app", imageIcon)
+        assertEquals(imageIcon.toWireJson(), channel.lastRequest?.params?.get("icon"))
+        assertEquals(imageIcon, setImage.icon)
+
         client.updateProject(path = "/work/app", name = FieldPatch.Set("Renamed"))
         assertFalse(channel.lastRequest?.params?.containsKey("icon") == true)
         assertEquals("Renamed", channel.lastRequest?.params?.str("name"))
@@ -685,6 +696,164 @@ class HostClientProtocolTest {
         val afterPutBackState = sh.kettu.kit.model.ThreadState.fromSnapshot(afterPutBackSnap)
         assertEquals(2, afterPutBackState.entries.size)
         assertNull(afterPutBackState.session.rewound)
+    }
+
+    @Test
+    fun `MediaRead fromJson decodes RemoteChannel $bytes Base64Url stream objects, Base64 strings, and Buffer payloads`() = runTest {
+        // Bytes chosen so Base64Url.encode produces both '-' and '_' without '=' padding.
+        val expected = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E,
+            0xFB.toByte(), 0xEF.toByte(), 0xFF.toByte(),
+            0x47, 0x01,
+        )
+        val encodedUrl = Base64Url.encode(expected)
+        assertTrue('-' in encodedUrl && '_' in encodedUrl, "Expected URL-safe Base64 characters in $encodedUrl")
+
+        val streamChannel = FixtureChannel().respondJson(
+            "media.read",
+            """
+            {
+              "kind": "granted",
+              "media": { "name": "preview.png", "kind": "image", "mimeType": "image/png", "size": ${expected.size}, "width": 2, "height": 2 },
+              "offset": 0,
+              "length": ${expected.size},
+              "bytes": { "${'$'}bytes": "$encodedUrl", "size": ${expected.size} }
+            }
+            """.trimIndent(),
+        )
+        val fromStream = HostClient(streamChannel).readMedia("/work/app", "preview.png")
+        assertTrue(fromStream is MediaRead.Granted)
+        val grantedStream = fromStream as MediaRead.Granted
+        assertEquals("preview.png", grantedStream.media.name)
+        assertEquals(0, grantedStream.offset)
+        assertEquals(expected.size, grantedStream.length)
+        assertArrayEquals(expected, grantedStream.bytes)
+
+        val bufferJson = KettuJson.parseToJsonElement(
+            """
+            {
+              "kind": "granted",
+              "media": { "name": "buf.png", "kind": "image", "mimeType": "image/png", "size": 3 },
+              "offset": 0,
+              "length": 3,
+              "bytes": { "type": "Buffer", "data": [137, 80, 78] }
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val fromBuffer = MediaRead.fromJson(bufferJson) as MediaRead.Granted
+        assertArrayEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4E), fromBuffer.bytes)
+
+        val plainB64Json = KettuJson.parseToJsonElement(
+            """
+            {
+              "kind": "granted",
+              "media": { "name": "plain.png", "kind": "image", "mimeType": "image/png", "size": ${expected.size} },
+              "offset": 0,
+              "length": ${expected.size},
+              "bytes": "${Base64.getEncoder().encodeToString(expected)}"
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val fromPlain = MediaRead.fromJson(plainB64Json) as MediaRead.Granted
+        assertArrayEquals(expected, fromPlain.bytes)
+
+        val emptyStreamJson = KettuJson.parseToJsonElement(
+            """
+            {
+              "kind": "granted",
+              "media": { "name": "empty.png", "kind": "image", "mimeType": "image/png", "size": 0 },
+              "offset": 0,
+              "length": 0,
+              "bytes": { "${'$'}bytes": "", "size": 0 }
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val fromEmpty = MediaRead.fromJson(emptyStreamJson) as MediaRead.Granted
+        assertEquals(0, fromEmpty.bytes.size)
+
+        for (badBytes in listOf("""{}""", """{ "${'$'}bytes": "!!!not-base64!!!" }""", """null""", """123""")) {
+            val badJson = KettuJson.parseToJsonElement(
+                """
+                {
+                  "kind": "granted",
+                  "media": { "name": "bad.png", "kind": "image", "mimeType": "image/png", "size": 3 },
+                  "offset": 0,
+                  "length": 3,
+                  "bytes": $badBytes
+                }
+                """.trimIndent(),
+            ).jsonObject
+            val err = assertThrows(HostRpcException::class.java) { MediaRead.fromJson(badJson) }
+            assertEquals("internal", err.code)
+        }
+    }
+
+    @Test
+    fun `ShareAccessCode validates normalizes generates and HostClient sends custom codes`() = runTest {
+        assertEquals("demo2026", ShareAccessCode.normalize("  Demo2026  "))
+        assertEquals("i0l1", ShareAccessCode.parse("i0l1"))
+        assertEquals("demo2026", ShareAccessCode.parse("  Demo2026  "))
+        assertEquals("projectalpha2026", ShareAccessCode.parse("ProjectAlpha2026"))
+
+        for (bad in listOf("", "   ", "abc", "a".repeat(17), "demo-2026", "ab cd", "demo!", "测试测试")) {
+            assertNull(ShareAccessCode.parse(bad), "Expected null for $bad")
+        }
+
+        val allowed = "23456789abcdefghjkmnpqrstuvwxyz".toSet()
+        repeat(20) {
+            val code = ShareAccessCode.random()
+            assertEquals(4, code.length)
+            assertTrue(code.all { it in allowed })
+            assertEquals(code, ShareAccessCode.parse(code))
+        }
+
+        val statusJson = """
+            {
+              "status": {
+                "kettu": { "account": { "email": "a@example.com" }, "storage": { "used": 120, "limit": 1000 } },
+                "cloudflare": null,
+                "published": [
+                  {
+                    "id": "art_1",
+                    "url": "https://k7f2q9xm3a.kettu.page/",
+                    "version": 2,
+                    "publishedAt": 1,
+                    "target": "kettu",
+                    "otherAccount": false,
+                    "accountEmail": null,
+                    "access": "code",
+                    "code": "projectalpha2026",
+                    "codeLocked": false
+                  }
+                ],
+                "auto": { "enabled": false, "blocked": [] }
+              }
+            }
+        """.trimIndent()
+        val channel = FixtureChannel()
+            .respondJson("sharing.publish", statusJson)
+            .respondJson("sharing.setAccess", statusJson)
+            .respondJson("sharing.setCode", statusJson)
+        val client = HostClient(channel)
+
+        val published = client.publish("art_1", 2, ShareAccess.CODE, code = "demo2026")
+        assertEquals("projectalpha2026", published.page("art_1")?.code)
+        assertEquals("sharing.publish", channel.lastRequest?.method)
+        assertEquals("demo2026", channel.lastRequest?.params?.str("code"))
+        assertEquals("code", channel.lastRequest?.params?.str("access"))
+
+        client.publish("art_1", 2, ShareAccess.PUBLIC, code = "ignored")
+        assertNull(channel.lastRequest?.params?.get("code"))
+        assertEquals("public", channel.lastRequest?.params?.str("access"))
+
+        client.setShareAccess("art_1", ShareAccess.CODE, code = "launch01")
+        assertEquals("sharing.setAccess", channel.lastRequest?.method)
+        assertEquals("launch01", channel.lastRequest?.params?.str("code"))
+
+        client.setShareCode("art_1", "projectalpha2026")
+        assertEquals("sharing.setCode", channel.lastRequest?.method)
+        assertEquals("art_1", channel.lastRequest?.params?.str("id"))
+        assertEquals("projectalpha2026", channel.lastRequest?.params?.str("code"))
     }
 
     private val UserContent.kindName: String

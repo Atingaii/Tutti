@@ -24,6 +24,7 @@ import sh.kettu.kit.core.double
 import sh.kettu.kit.core.int
 import sh.kettu.kit.core.jsonObjNullable
 import sh.kettu.kit.core.str
+import java.util.Locale
 
 // ============================================================================
 // Workflow 流程图、任务、轮次、建议卡片与交付物（1:1 对照 WorkflowTypes.swift / WorkflowSuggestion.swift）
@@ -568,6 +569,7 @@ enum class StuckReason(val rawValue: String) {
     SESSION_GONE("session_gone"),
     START_FAILED("start_failed"),
     MERGE_FAILED("merge_failed"),
+    PATHS_OUTSIDE("paths_outside"),
     UNKNOWN("unknown");
 
     companion object {
@@ -611,6 +613,9 @@ data class RoundView(
     val pickedBy: PickedBy = PickedBy.Unknown,
     val reason: String? = null,
     val sessionId: String? = null,
+    val hostId: String? = null,
+    val hostName: String? = null,
+    val projectPath: String? = null,
     val branch: String? = null,
     val queuedAt: Double = 0.0,
     val startedAt: Double? = null,
@@ -621,6 +626,9 @@ data class RoundView(
     val sentBack: SentBack? = null,
     val stuck: Stuck? = null,
     val asking: Boolean = false,
+    val awaitingUser: Boolean = false,
+    val question: String? = null,
+    val pausedByCircuitBreaker: Boolean = false,
     val merge: Merge? = null,
 ) {
     @Serializable
@@ -698,16 +706,80 @@ data class WaitingView(
     val pick: HeldPick? = null,
 )
 
+@Serializable(with = CircuitBreakerKindSerializer::class)
+enum class CircuitBreakerKind(val rawValue: String) {
+    MAX_ROUNDS("max_rounds"),
+    MAX_DURATION("max_duration"),
+    UNKNOWN("unknown");
+
+    companion object {
+        fun fromRaw(raw: String?): CircuitBreakerKind =
+            entries.firstOrNull { it.rawValue == raw } ?: UNKNOWN
+    }
+}
+
+private object CircuitBreakerKindSerializer : KSerializer<CircuitBreakerKind> {
+    override val descriptor = PrimitiveSerialDescriptor("CircuitBreakerKind", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: CircuitBreakerKind) = encoder.encodeString(value.rawValue)
+    override fun deserialize(decoder: Decoder): CircuitBreakerKind = CircuitBreakerKind.fromRaw(decoder.decodeString())
+}
+
+@Serializable
+data class CircuitBreakerTripped(
+    val kind: CircuitBreakerKind = CircuitBreakerKind.UNKNOWN,
+    val at: Double = 0.0,
+    val rounds: Int = 0,
+    val elapsedMs: Double = 0.0,
+    val limit: Int = 0,
+)
+
+@Serializable
+data class TaskCircuitBreaker(
+    val maxRounds: Int? = null,
+    val maxDurationMinutes: Int? = null,
+    val tripped: CircuitBreakerTripped? = null,
+    val pausedMs: Double = 0.0,
+)
+
 /** 等待用户处理的任务事项。 */
 @Serializable(with = TaskNeedSerializer::class)
 sealed class TaskNeed {
     data class Person(val stepId: String, val roundId: String) : TaskNeed()
     data class Review(val stepId: String, val roundId: String) : TaskNeed()
-    data class Asking(val stepId: String, val roundId: String, val sessionId: String) : TaskNeed()
+    data class Asking(
+        val stepId: String,
+        val roundId: String,
+        val sessionId: String,
+        val hostId: String? = null,
+        val hostName: String? = null,
+        val projectPath: String? = null,
+        /** What the step waits for an answer to (from host 0.1.103+); null for ordinary session requests. */
+        val question: String? = null,
+    ) : TaskNeed()
     data class Blocked(val stepId: String, val reason: BlockedReason) : TaskNeed()
     data class Stuck(val stepId: String, val roundId: String, val reason: StuckReason, val detail: String? = null) : TaskNeed()
     data class EndMerge(val stepId: String, val conflicts: List<String> = emptyList(), val error: String? = null) : TaskNeed()
+    data class CircuitBreaker(
+        val stepId: String,
+        val reason: CircuitBreakerKind,
+        val rounds: Int,
+        val elapsedMs: Double,
+        val limit: Int,
+        val maxRounds: Int? = null,
+        val maxDurationMinutes: Int? = null,
+    ) : TaskNeed()
     data object Unknown : TaskNeed()
+
+    /**
+     * True when this need belongs to the task itself rather than an in-session permission/request
+     * (includes `Asking` only when the step carries its own `question`).
+     */
+    val isOwnTaskNeed: Boolean
+        get() = when (this) {
+            is Asking -> !question.isNullOrBlank()
+            Unknown -> false
+            else -> true
+        }
 
     val stepIdOrNull: String?
         get() = when (this) {
@@ -717,6 +789,7 @@ sealed class TaskNeed {
             is Blocked -> stepId
             is Stuck -> stepId
             is EndMerge -> stepId
+            is CircuitBreaker -> stepId.takeIf { it.isNotBlank() }
             Unknown -> null
         }
 }
@@ -733,7 +806,15 @@ private object TaskNeedSerializer : KSerializer<TaskNeed> {
         return when (obj.str("kind")) {
             "person" -> TaskNeed.Person(obj.str("stepId") ?: "", obj.str("roundId") ?: "")
             "review" -> TaskNeed.Review(obj.str("stepId") ?: "", obj.str("roundId") ?: "")
-            "asking" -> TaskNeed.Asking(obj.str("stepId") ?: "", obj.str("roundId") ?: "", obj.str("sessionId") ?: "")
+            "asking" -> TaskNeed.Asking(
+                stepId = obj.str("stepId") ?: "",
+                roundId = obj.str("roundId") ?: "",
+                sessionId = obj.str("sessionId") ?: "",
+                hostId = obj.str("hostId"),
+                hostName = obj.str("hostName"),
+                projectPath = obj.str("projectPath"),
+                question = obj.str("question")?.takeIf { it.isNotBlank() },
+            )
             "blocked" -> TaskNeed.Blocked(
                 stepId = obj.str("stepId") ?: "",
                 reason = ModelJson.decodeFromJsonElement<BlockedReason>(obj["reason"] ?: JsonNull),
@@ -749,6 +830,15 @@ private object TaskNeedSerializer : KSerializer<TaskNeed> {
                 conflicts = (obj["conflicts"] as? JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                     ?: emptyList(),
                 error = obj.str("error"),
+            )
+            "circuit_breaker" -> TaskNeed.CircuitBreaker(
+                stepId = obj.str("stepId") ?: "",
+                reason = CircuitBreakerKind.fromRaw(obj.str("reason")),
+                rounds = obj.int("rounds") ?: 0,
+                elapsedMs = obj.double("elapsedMs") ?: 0.0,
+                limit = obj.int("limit") ?: 0,
+                maxRounds = obj.int("maxRounds"),
+                maxDurationMinutes = obj.int("maxDurationMinutes"),
             )
             else -> TaskNeed.Unknown
         }
@@ -771,14 +861,33 @@ data class TaskNote(
     val text: String,
 )
 
+/** A distinct historical round session for a workflow step, preserved across retries and reviews. */
+@Serializable
+data class StepRoundSessionRef(
+    val roundId: String,
+    val n: Int,
+    val sessionId: String,
+    val agentId: String? = null,
+    val hostId: String? = null,
+    val hostName: String? = null,
+    val projectPath: String? = null,
+    val generatedTitle: String? = null,
+    val titleLocked: Boolean? = null,
+)
+
 @Serializable
 data class TaskStepSummary(
     val id: String,
     val name: String,
     val state: StepState = StepState.NOT_REACHED,
+    val question: String? = null,
     val rounds: Int = 0,
     val agentId: String? = null,
     val sessionId: String? = null,
+    val roundSessions: List<StepRoundSessionRef>? = null,
+    val hostId: String? = null,
+    val hostName: String? = null,
+    val projectPath: String? = null,
     val startedAt: Double? = null,
     val endedAt: Double? = null,
 )
@@ -802,19 +911,75 @@ data class TaskSummary(
     val steps: List<TaskStepSummary> = emptyList(),
     val at: Int? = null,
     val needsYou: Boolean = false,
+    val needKinds: List<String>? = null,
     val error: Boolean = false,
     val running: Boolean = false,
     val branch: String? = null,
     val worktreePath: String? = null,
     val agents: List<String> = emptyList(),
     val pinnedAt: Double? = null,
+    @Serializable(with = PinScopeNullableSerializer::class)
+    val pinScope: PinScope? = null,
     val archivedAt: Double? = null,
     val unread: Boolean = false,
     val createdAt: Double = 0.0,
     val updatedAt: Double = 0.0,
     val endedAt: Double? = null,
     val from: TaskFrom? = null,
-)
+) {
+    /** True while this workflow task is actively running and has not been closed or archived. */
+    val isActiveWorkflowTask: Boolean
+        get() = archivedAt == null && status == TaskStatus.RUNNING && end == null
+
+    /** True when pinned at any place. */
+    val isPinned: Boolean get() = pinnedAt != null
+
+    /** Effective pin place when pinned (absent or unknown reads as on its computer). */
+    val effectivePinScope: PinScope? get() = if (pinnedAt != null) (pinScope ?: PinScope.GLOBAL) else null
+
+    /** True when pinned globally in the top Pinned section. */
+    val isPinnedGlobally: Boolean get() = pinnedAt != null && pinScope == PinScope.SIDEBAR
+
+    /** True when pinned on its computer (absent or `"global"`). */
+    val isPinnedOnComputer: Boolean get() = pinnedAt != null && (pinScope == null || pinScope == PinScope.GLOBAL)
+
+    /** True when pinned at the top of its project. */
+    val isPinnedInProject: Boolean get() = pinnedAt != null && pinScope == PinScope.PROJECT
+
+    /** First step carrying a direct user question while this task is running (host 0.1.103+). */
+    val askingQuestionStep: TaskStepSummary?
+        get() = if (status == TaskStatus.RUNNING) {
+            steps.firstOrNull { !it.question.isNullOrBlank() }
+        } else {
+            null
+        }
+
+    /**
+     * True when this workflow task must appear in Needs you on its own (such as a step question,
+     * review, person step, blocked/stuck state, unknown kind, or an asking step whose session is
+     * not loaded on this device), rather than being represented solely by a waiting step session.
+     */
+    fun hasOwnBlockingTaskNeed(
+        stepSessionWaits: Boolean,
+        hasUnloadedNeedsYouStep: Boolean = !stepSessionWaits,
+    ): Boolean {
+        if (archivedAt != null || status != TaskStatus.RUNNING || !needsYou) return false
+        val kinds = needKinds?.map { it.trim().lowercase(Locale.ROOT) }?.filter { it.isNotEmpty() }
+        if (!kinds.isNullOrEmpty()) {
+            if (kinds.any { it != "asking" }) return true
+            if (stepSessionWaits) return false
+            return hasUnloadedNeedsYouStep
+        }
+        return !stepSessionWaits
+    }
+}
+
+/** Collapses a multi-line workflow step question into a clean single-line list preview. */
+fun formatWorkflowQuestionPreview(question: String): String =
+    question.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString(" ")
 
 /** 任务完整详情视图（JSON 与 [TaskSummary] 扁平共存，1:1 对照 TaskView.swift）。 */
 @Serializable(with = TaskViewSerializer::class)
@@ -832,7 +997,10 @@ data class TaskView(
     val arrows: List<ArrowView> = emptyList(),
     val needs: List<TaskNeed> = emptyList(),
     val from: TaskFrom? = null,
+    val circuitBreaker: TaskCircuitBreaker? = null,
     val deliverables: List<TaskDeliveryEntry.Deliverable>? = null,
+    /** Worktrees of its parallel branches that stayed on disk when it ended; null from an older host. */
+    val keptWorktrees: List<TaskKeptWorktree>? = null,
 ) {
     val id: String get() = summary.id
     val title: String get() = summary.title
@@ -894,7 +1062,12 @@ private object TaskViewSerializer : KSerializer<TaskView> {
                 ?.let { ModelJson.decodeFromJsonElement<List<TaskNeed>>(it) } ?: emptyList(),
             from = obj["from"]?.takeIf { it !is JsonNull }
                 ?.let { ModelJson.decodeFromJsonElement<TaskFrom>(it) },
+            circuitBreaker = obj["circuitBreaker"]?.takeIf { it !is JsonNull }
+                ?.let { runCatching { ModelJson.decodeFromJsonElement<TaskCircuitBreaker>(it) }.getOrNull() },
             deliverables = deliverables,
+            keptWorktrees = (obj["keptWorktrees"] as? JsonArray)?.mapNotNull {
+                runCatching { ModelJson.decodeFromJsonElement<TaskKeptWorktree>(it) }.getOrNull()
+            },
         )
     }
 }
@@ -1088,6 +1261,8 @@ data class WorkflowSuggestion(
         data object Declined : Answer()
         data class Saved(val workflowId: String) : Answer()
         data object NotSaved : Answer()
+        data class Superseded(val replacedBy: String, val at: Double = 0.0) : Answer()
+        data class Revoked(val by: String, val reason: String? = null, val at: Double = 0.0) : Answer()
         data object Unknown : Answer()
     }
 
@@ -1208,6 +1383,15 @@ private object SuggestionAnswerSerializer : KSerializer<WorkflowSuggestion.Answe
             "declined" -> WorkflowSuggestion.Answer.Declined
             "saved" -> WorkflowSuggestion.Answer.Saved(obj.str("workflowId") ?: "")
             "not_saved" -> WorkflowSuggestion.Answer.NotSaved
+            "superseded" -> WorkflowSuggestion.Answer.Superseded(
+                replacedBy = obj.str("replacedBy") ?: "",
+                at = obj.double("at") ?: 0.0,
+            )
+            "revoked" -> WorkflowSuggestion.Answer.Revoked(
+                by = obj.str("by") ?: "",
+                reason = obj.str("reason")?.takeIf { it.isNotBlank() },
+                at = obj.double("at") ?: 0.0,
+            )
             else -> WorkflowSuggestion.Answer.Unknown
         }
     }

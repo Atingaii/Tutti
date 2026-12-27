@@ -737,7 +737,7 @@ private fun YouListingRow(
             add(if (hasPending) KettuStrings.tf("%@ live", v) else v)
         }
         if (listing.visibility == ListingVisibility.ONLY_ME) {
-            add(KettuStrings.t("only you"))
+            add(KettuStrings.t("only you (listing)"))
         } else {
             add(KettuStrings.tf("%@ installs", formatCompactInstalls(listing.installs.total)))
         }
@@ -1064,6 +1064,7 @@ fun MarketPublisherScreen(
                                             scope.launch {
                                                 runCatching {
                                                     host.client.addSkill(SkillSource.Kettu(entry.itemId))
+                                                    host.marketplaceState.markInstalledDirty()
                                                     app.showToast(KettuStrings.tf("%@ installed", entry.title))
                                                     reload()
                                                 }.onFailure { error = it.message }
@@ -1075,6 +1076,7 @@ fun MarketPublisherScreen(
                                             scope.launch {
                                                 runCatching {
                                                     host.client.addCommunityWorkflow(entry.itemId, approve = true)
+                                                    host.marketplaceState.markInstalledDirty()
                                                     app.showToast(KettuStrings.tf("%@ installed", entry.title))
                                                     reload()
                                                 }.onFailure { error = it.message }

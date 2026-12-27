@@ -70,6 +70,7 @@ sealed class ProviderSelectionDecision {
 object AgentProviderRouting {
     private const val PROVIDER_CHOICE_PREFIX = "kettu-provider:"
 
+    /** The protocols each harness speaks on its own, the ones it prefers first. */
     private val supportedProtocolsByHarness: Map<String, List<ProviderProtocol>> = mapOf(
         "claude-code" to listOf(ProviderProtocol.ANTHROPIC),
         "codex" to listOf(ProviderProtocol.RESPONSES),
@@ -77,40 +78,90 @@ object AgentProviderRouting {
         "pi" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.CHAT, ProviderProtocol.RESPONSES),
         "deepseek" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC),
         "gemini" to listOf(ProviderProtocol.GEMINI),
+        "goose" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "fast-agent" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC),
+        "codewhale" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC),
+        "deepagents" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.RESPONSES),
+        "poolside" to listOf(ProviderProtocol.CHAT),
+        "dirac" to listOf(ProviderProtocol.CHAT),
+        "sigit" to listOf(ProviderProtocol.CHAT),
+        "glm" to listOf(ProviderProtocol.CHAT),
+        "kilo" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.CHAT, ProviderProtocol.RESPONSES),
+        "junie" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "mistral-vibe" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC),
+        "codebuddy" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES),
+        "minion" to listOf(ProviderProtocol.CHAT),
+        "omp" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.GEMINI),
+        "vtcode" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "qoder" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "qoder-cn" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "crow-cli" to listOf(ProviderProtocol.CHAT),
+        "dimcode" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "kimchi" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "muse" to listOf(ProviderProtocol.RESPONSES),
+        "trae" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "zcode" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC),
+        "cline" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "antigravity" to listOf(ProviderProtocol.GEMINI, ProviderProtocol.CHAT),
+        "copilot" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC),
+        "qwen" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC, ProviderProtocol.GEMINI),
+        "stakpak" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.CHAT),
+        "grok" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.ANTHROPIC),
+        "minimax" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.GEMINI),
+        "kimi" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.CHAT, ProviderProtocol.RESPONSES, ProviderProtocol.GEMINI),
+        "droid" to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.RESPONSES, ProviderProtocol.CHAT),
+        "hermes" to listOf(ProviderProtocol.CHAT, ProviderProtocol.RESPONSES),
     )
 
-    private data class ConversionPreference(
-        val agentProtocol: ProviderProtocol,
-        val upstreams: List<ProviderProtocol>,
+    /** Which of a provider's protocols is converted when it lacks the one the agent speaks. */
+    private val conversionOrder: Map<ProviderProtocol, List<ProviderProtocol>> = mapOf(
+        ProviderProtocol.ANTHROPIC to listOf(ProviderProtocol.GEMINI, ProviderProtocol.CHAT, ProviderProtocol.RESPONSES),
+        ProviderProtocol.RESPONSES to listOf(ProviderProtocol.GEMINI, ProviderProtocol.CHAT, ProviderProtocol.ANTHROPIC),
+        ProviderProtocol.GEMINI to listOf(ProviderProtocol.CHAT, ProviderProtocol.ANTHROPIC, ProviderProtocol.RESPONSES),
+        ProviderProtocol.CHAT to listOf(ProviderProtocol.ANTHROPIC, ProviderProtocol.RESPONSES, ProviderProtocol.GEMINI),
     )
 
-    private val conversionPreferenceByHarness: Map<String, ConversionPreference> = mapOf(
-        "claude-code" to ConversionPreference(
-            ProviderProtocol.ANTHROPIC,
-            listOf(ProviderProtocol.GEMINI, ProviderProtocol.CHAT, ProviderProtocol.RESPONSES),
-        ),
-        "codex" to ConversionPreference(
-            ProviderProtocol.RESPONSES,
-            listOf(ProviderProtocol.GEMINI, ProviderProtocol.CHAT, ProviderProtocol.ANTHROPIC),
-        ),
-        "gemini" to ConversionPreference(
-            ProviderProtocol.GEMINI,
-            listOf(ProviderProtocol.CHAT, ProviderProtocol.ANTHROPIC, ProviderProtocol.RESPONSES),
-        ),
-    )
+    /** Harnesses that never convert: a provider must offer one of their own protocols. */
+    private val directOnlyHarnesses = setOf("opencode", "pi", "deepseek")
 
-    private val codexEffortLevels = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+    /** Harnesses that reach every provider through the converter. */
+    private val bridgedHarnesses = setOf("glm")
+
+    private val claudeVersion =
+        Regex("""(?:^|[^a-z0-9])(fable|opus|sonnet|haiku)[\s_-]+(\d{1,2})(?:[.-](\d{1,2})(?![0-9]))?(?![0-9])""")
+
+    private val codexEffortLevels =
+        listOf("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+
+    /** Modes of Codex itself: it sends the model another level for them, so no provider lists them. */
+    private val codexModes = listOf("ultra", "persistent")
     private val codexDefaultEffortLevels = listOf("low", "medium", "high", "xhigh")
     private val claudeEffortLevels = listOf("low", "medium", "high", "xhigh", "max")
     private val claudeDefaultEffortLevels = listOf("low", "medium", "high", "max")
-    private val piEffortLevels = listOf("off", "minimal", "low", "medium", "high", "xhigh")
-    private val piDefaultEffortLevels = listOf("off", "low", "medium", "high", "xhigh")
-    private val effortOrder = listOf("off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+    private val piEffortLevels = listOf("off", "minimal", "low", "medium", "high", "xhigh", "max")
+    private val piDefaultEffortLevels = listOf("off", "minimal", "low", "medium", "high")
+    private val effortOrder =
+        listOf("off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+    private val nonTunableEffortValues = setOf("", "none", "off", "default")
 
     fun harnessId(agentId: String): String = agentId.substringBefore('~')
 
     fun supportedProtocols(agentOrHarnessId: String): List<ProviderProtocol> =
         supportedProtocolsByHarness[harnessId(agentOrHarnessId)].orEmpty()
+
+    /** The protocols the agent takes this model on. Stakpak picks one by the model's name. */
+    private fun supportedProtocols(harness: String, modelId: String?): List<ProviderProtocol> {
+        if (harness != "stakpak" || modelId == null) return supportedProtocols(harness)
+        return when {
+            modelId.startsWith("anthropic/") || "claude" in modelId -> listOf(ProviderProtocol.ANTHROPIC)
+            modelId.startsWith("openai/") || "gpt" in modelId -> listOf(ProviderProtocol.CHAT)
+            else -> emptyList()
+        }
+    }
+
+    /** Whether the agent can run a model of this name at all. */
+    fun takesModel(modelId: String, agentId: String): Boolean =
+        supportedProtocols(harnessId(agentId), modelId).isNotEmpty()
 
     fun supportsModelProviders(agentOrHarnessId: String): Boolean =
         supportedProtocols(agentOrHarnessId).isNotEmpty()
@@ -135,30 +186,36 @@ object AgentProviderRouting {
         model: ProviderModel? = null,
     ): ProviderRoute {
         val harness = harnessId(agentId)
-        val supported = supportedProtocols(harness)
-        if (supported.isEmpty()) {
+        if (!supportsModelProviders(harness)) {
             return ProviderRoute.Unavailable(ProviderRoute.UnavailableReason.UNSUPPORTED_AGENT)
         }
+        val supported = supportedProtocols(harness, model?.id)
         val available = modelProtocols(provider, model)
-        for (proto in supported) {
-            if (proto in available) {
-                return ProviderRoute.Direct(proto)
-            }
+        if (supported.isEmpty()) {
+            return ProviderRoute.Unavailable(ProviderRoute.UnavailableReason.NO_COMPATIBLE_PROTOCOL)
         }
         if (available.isEmpty()) {
             return ProviderRoute.Unavailable(ProviderRoute.UnavailableReason.NO_ENDPOINTS)
         }
-        val pref = conversionPreferenceByHarness[harness]
-        if (pref != null) {
-            for (upstream in pref.upstreams) {
-                if (upstream !in available) continue
-                if (!isConversionEnabled(binding)) {
-                    return ProviderRoute.Unavailable(ProviderRoute.UnavailableReason.CONVERSION_DISABLED)
-                }
-                return ProviderRoute.Convert(pref.agentProtocol, upstream)
-            }
+        val shared = supported.firstOrNull { it in available }
+        if (shared != null) {
+            return if (harness in bridgedHarnesses) ProviderRoute.Convert(shared, shared) else ProviderRoute.Direct(shared)
         }
-        return ProviderRoute.Unavailable(ProviderRoute.UnavailableReason.NO_COMPATIBLE_PROTOCOL)
+        val own = supported.first()
+        val upstream = conversionOrder[own]?.firstOrNull { it in available }
+        if (harness in directOnlyHarnesses || upstream == null) {
+            return ProviderRoute.Unavailable(ProviderRoute.UnavailableReason.NO_COMPATIBLE_PROTOCOL)
+        }
+        if (!isConversionEnabled(binding)) {
+            return ProviderRoute.Unavailable(ProviderRoute.UnavailableReason.CONVERSION_DISABLED)
+        }
+        return ProviderRoute.Convert(own, upstream)
+    }
+
+    /** Whether the provider is on for the agent and can be reached. */
+    fun isOn(provider: HostModelProvider, agentId: String, config: AgentProvidersConfig?): Boolean {
+        val binding = config?.bindings?.firstOrNull { it.providerId == provider.id } ?: return false
+        return resolveRoute(agentId, provider, binding).upstreamProtocolOrNull != null
     }
 
     fun resolveProtocol(
@@ -275,6 +332,23 @@ object AgentProviderRouting {
         else -> null
     }
 
+    /**
+     * The levels of a relay's model that lists none, by its name. Extra high is there for Fable, for Opus
+     * and Sonnet from 4.7 and for Haiku from 5.5, as the computer reads it.
+     */
+    private fun claudeLevelsByName(modelId: String?): List<String> {
+        val match = modelId?.lowercase()?.let(claudeVersion::find) ?: return claudeDefaultEffortLevels
+        val (family, majorText, minorText) = match.destructured
+        val major = majorText.toInt()
+        val minor = minorText.toIntOrNull() ?: 0
+        val all = when (family) {
+            "fable" -> true
+            "haiku" -> major >= 6 || (major == 5 && minor >= 5)
+            else -> major >= 5 || (major == 4 && minor >= 7)
+        }
+        return if (all) claudeEffortLevels else claudeDefaultEffortLevels
+    }
+
     fun effortLevels(agentOrHarnessId: String, model: ProviderModel?): List<String> {
         if (model?.reasoning == false) return emptyList()
         val harness = harnessId(agentOrHarnessId)
@@ -298,23 +372,31 @@ object AgentProviderRouting {
             "claude-code" -> {
                 val raw = model?.reasoningLevels
                 if (!raw.isNullOrEmpty()) {
-                    normalize(raw, claudeEffortLevels).ifEmpty { claudeDefaultEffortLevels }
+                    normalize(raw, claudeEffortLevels).ifEmpty { claudeLevelsByName(model.id) }
                 } else {
-                    claudeDefaultEffortLevels
+                    claudeLevelsByName(model?.id)
                 }
             }
             "pi" -> {
                 val raw = model?.reasoningLevels
                 if (!raw.isNullOrEmpty()) {
-                    normalize(raw, piEffortLevels, mapOf("none" to "off", "max" to "xhigh"))
-                } else if (model?.reasoning == true) {
-                    piDefaultEffortLevels
+                    normalize(raw, piEffortLevels, mapOf("none" to "off")).ifEmpty { piDefaultEffortLevels }
                 } else {
-                    emptyList()
+                    piDefaultEffortLevels
                 }
             }
             else -> emptyList()
         }
+    }
+
+    /**
+     * The levels a provider lists for its model, with the modes Codex offers for it ([own]) above
+     * `max`. Levels the user set stay as they are.
+     */
+    private fun withCodexModes(levels: List<String>, model: ProviderModel?, own: ConfigOption?): List<String> {
+        if (model == null || model.reasoningLevels.isNullOrEmpty() || model.levelsEdited || "max" !in levels) return levels
+        val offered = own?.choices.orEmpty().map { it.value }
+        return levels + codexModes.filter { it in offered && it !in levels }
     }
 
     fun carriedEffort(levels: List<String>, current: String?): String? {
@@ -344,6 +426,17 @@ object AgentProviderRouting {
         return bestLower ?: bestHigher
     }
 
+    /**
+     * Whether a cached or reported `thought_level` option exposes at least one tunable effort
+     * choice beyond placeholder/disabled values (`""`, `"none"`, `"off"`, `"default"`).
+     */
+    fun hasUsableEffortChoices(option: ConfigOption?): Boolean {
+        if (option == null || !option.isSelect) return false
+        return option.choices.orEmpty().any {
+            it.value.trim().lowercase(Locale.ROOT) !in nonTunableEffortValues
+        }
+    }
+
     fun resolveEffortOption(
         agentId: String,
         providerView: SessionProviderView?,
@@ -356,12 +449,12 @@ object AgentProviderRouting {
         val modelMeta = providerRecord?.models?.firstOrNull { it.id == providerView.model }
         if (modelMeta?.reasoning == false) return null
 
-        val currentVal = pickedValue ?: fallbackOption?.stringValue
+        val fallbackValue = if (hasUsableEffortChoices(fallbackOption)) fallbackOption?.stringValue else null
+        val currentVal = pickedValue ?: fallbackValue
         if (modelMeta?.reasoningLevels.isNullOrEmpty()) {
             val known = knownLevels?.get(providerView.model)
-            val knownChoices = known?.choices
-            if (known != null && !knownChoices.isNullOrEmpty()) {
-                val values = knownChoices.map { it.value }
+            if (known != null && hasUsableEffortChoices(known)) {
+                val values = known.choices.orEmpty().map { it.value }
                 val carried = carriedEffort(values, currentVal) ?: known.stringValue ?: values.first()
                 return known.copy(value = ConfigValue.Text(carried))
             }
@@ -369,7 +462,12 @@ object AgentProviderRouting {
 
         val harness = harnessId(agentId)
         val optionId = effortOptionId(harness) ?: return fallbackOption
-        val levels = effortLevels(harness, modelMeta)
+        val listed = effortLevels(harness, modelMeta)
+        val levels = if (harness == "codex") {
+            withCodexModes(listed, modelMeta, knownLevels?.get(providerView.model))
+        } else {
+            listed
+        }
         if (levels.isEmpty()) return null
         val carried = carriedEffort(levels, currentVal)
         val chosen = carried ?: if ("medium" in levels) "medium" else levels.first()
@@ -399,5 +497,73 @@ object AgentProviderRouting {
     fun displayModelName(modelId: String, modelName: String?): String {
         val trimmed = modelName?.trim()
         return if (!trimmed.isNullOrEmpty()) trimmed else modelId
+    }
+}
+
+/**
+ * The options as they show while a model provider serves the model: the level is the one the provider's
+ * model offers, at the value picked, else the nearest to the one the options hold. Without a provider
+ * they stay as they are, and so do the ones a session reported while running on it
+ * ([reportedOn]): a session takes no other level than its own.
+ */
+fun List<ConfigOption>.served(
+    by: SessionProviderView?,
+    agentId: String,
+    record: HostModelProvider?,
+    levels: Map<String, ConfigOption>?,
+    picks: Map<String, ConfigValue>,
+    reportedOn: SessionProviderView? = null,
+): List<ConfigOption> {
+    if (by == null) return this
+    val reported = reportedOn != null && reportedOn.providerId == by.providerId && reportedOn.model == by.model
+    if (reported && any { it.category == ConfigOption.Category.MODEL || it.category == ConfigOption.Category.THOUGHT_LEVEL }) {
+        return this
+    }
+    val at = indexOfFirst { it.category == ConfigOption.Category.THOUGHT_LEVEL && !it.isBoolean }
+    val picked = AgentProviderRouting.effortOptionId(agentId)?.let { (picks[it] as? ConfigValue.Text)?.value }
+    val level = AgentProviderRouting.resolveEffortOption(
+        agentId = agentId,
+        providerView = by,
+        providerRecord = record,
+        knownLevels = levels,
+        fallbackOption = getOrNull(at),
+        pickedValue = picked,
+    )
+    return when {
+        level != null && at >= 0 -> mapIndexed { i, option -> if (i == at) level else option }
+        level != null -> {
+            val model = indexOfFirst { it.category == ConfigOption.Category.MODEL }
+            toMutableList().apply { add(if (model >= 0) model + 1 else size, level) }
+        }
+        record?.models?.firstOrNull { it.id == by.model }?.reasoning == false ->
+            filterNot { it.category == ConfigOption.Category.THOUGHT_LEVEL && !it.isBoolean }
+        else -> this
+    }
+}
+
+/**
+ * The models the agent offers on its own account. On a model provider the session's options name the
+ * provider's model in place of the agent's, so there they come from [agent], what the host lists for
+ * the agent without one, and from these options only when it lists none.
+ */
+fun List<ConfigOption>.officialModels(agent: AgentOptions?, onProvider: Boolean): List<ConfigOption.Choice> {
+    fun List<ConfigOption>.models(): List<ConfigOption.Choice> =
+        firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }?.choices.orEmpty()
+    val own = if (onProvider) agent?.config.orEmpty().models() else emptyList()
+    return own.ifEmpty { models() }
+}
+
+/**
+ * The options of a prepared session that is back on the agent's own account. The host leaves the models
+ * of the provider it was on in them until it starts, under the agent's own values, so when a name
+ * differs from what [agent] lists, the models are the listed ones.
+ */
+fun List<ConfigOption>.onOwnAccount(agent: AgentOptions?): List<ConfigOption> {
+    val own = agent?.config.orEmpty().officialModels(agent = null, onProvider = false)
+    val names = own.associate { it.value to it.name }
+    return map { option ->
+        val stale = option.category == ConfigOption.Category.MODEL && !option.isBoolean &&
+            option.choices.orEmpty().any { choice -> names[choice.value]?.let { it != choice.name } == true }
+        if (stale) option.copy(choices = own) else option
     }
 }

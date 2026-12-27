@@ -6,12 +6,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,7 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -56,12 +61,19 @@ import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.AnnounceItemByItself
+import cn.sparkon.tutti.ui.common.AnswerPause
+import cn.sparkon.tutti.ui.common.AnswerPauseScope
+import cn.sparkon.tutti.ui.common.AnswerableItem
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.DropdownMenu
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuMarkdown
+import cn.sparkon.tutti.ui.common.dropsPausedTaps
 import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.common.view
 import sh.kettu.kit.client.artifactComments
 import sh.kettu.kit.client.comment
 import sh.kettu.kit.client.markSent
@@ -71,6 +83,7 @@ import sh.kettu.kit.model.AgentStatus
 import sh.kettu.kit.model.ArtifactComments
 import sh.kettu.kit.model.ArtifactTypeName
 import sh.kettu.kit.model.BlockedReason
+import sh.kettu.kit.model.CircuitBreakerKind
 import sh.kettu.kit.model.CommentAnchor
 import sh.kettu.kit.model.CommentThread
 import sh.kettu.kit.model.DiffLine
@@ -84,6 +97,7 @@ import sh.kettu.kit.model.TaskNeed
 import sh.kettu.kit.model.TaskStatus
 import sh.kettu.kit.model.TaskView
 import sh.kettu.kit.model.UserContent
+import sh.kettu.kit.model.WorkflowHostCapabilities
 import sh.kettu.kit.model.WorkflowOutcome
 import sh.kettu.kit.model.WorkflowStep
 import java.text.DateFormat
@@ -120,8 +134,19 @@ internal fun taskNeedKey(need: TaskNeed): String = when (need) {
     is TaskNeed.Blocked -> "blocked/${need.stepId}"
     is TaskNeed.Stuck -> "stuck/${need.stepId}/${need.roundId}"
     is TaskNeed.EndMerge -> "merge/${need.stepId}"
+    is TaskNeed.CircuitBreaker -> "circuit_breaker/${need.stepId}/${need.reason.rawValue}"
     TaskNeed.Unknown -> "unknown"
 }
+
+/**
+ * The need the dock shows: the one with [shownKey] while it still waits, otherwise the first one.
+ */
+internal fun shownTaskNeed(needs: List<TaskNeed>, shownKey: String?): TaskNeed? =
+    needs.firstOrNull { taskNeedKey(it) == shownKey } ?: needs.firstOrNull()
+
+/** True when the round under review handed in a document that can be opened. */
+internal fun taskReviewHasDocument(need: TaskNeed.Review, rounds: List<RoundView>): Boolean =
+    rounds.any { it.id == need.roundId && it.document != null }
 
 internal fun taskAgentName(
     round: RoundView?,
@@ -146,12 +171,17 @@ internal fun taskNeedTitle(
         view.workflow.stepName(need.stepId, localeKey),
     )
     is TaskNeed.Asking -> {
-        val round = view.rounds.firstOrNull { it.id == need.roundId }
-        KettuStrings.tf(
-            "%@ in %@ is asking you",
-            taskAgentName(round, agents),
-            view.workflow.stepName(need.stepId, localeKey),
-        )
+        val stepName = view.workflow.stepName(need.stepId, localeKey)
+        if (!need.question.isNullOrBlank()) {
+            KettuStrings.tf("Waiting for you · %@ (step)", stepName)
+        } else {
+            val round = view.rounds.firstOrNull { it.id == need.roundId }
+            KettuStrings.tf(
+                "%@ in %@ is asking you",
+                taskAgentName(round, agents),
+                stepName,
+            )
+        }
     }
     is TaskNeed.Blocked -> KettuStrings.tf(
         "%@ can't start",
@@ -162,6 +192,11 @@ internal fun taskNeedTitle(
         view.workflow.stepName(need.stepId, localeKey),
     )
     is TaskNeed.EndMerge -> KettuStrings.t("The task's branch didn't merge at the end")
+    is TaskNeed.CircuitBreaker -> when (need.reason) {
+        CircuitBreakerKind.MAX_ROUNDS -> KettuStrings.t("Paused by global round limit")
+        CircuitBreakerKind.MAX_DURATION -> KettuStrings.t("Paused by global duration limit")
+        CircuitBreakerKind.UNKNOWN -> KettuStrings.t("Task paused by circuit breaker")
+    }
     TaskNeed.Unknown -> ""
 }
 
@@ -173,6 +208,7 @@ internal fun taskNeedTitle(
 internal fun TaskWaitPill(
     title: String,
     onOpen: () -> Unit,
+    dotColor: Color? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
@@ -191,7 +227,7 @@ internal fun TaskWaitPill(
             modifier = Modifier
                 .size(7.dp)
                 .clip(CircleShape)
-                .background(colors.att),
+                .background(dotColor ?: colors.att),
         )
         Text(
             text = title,
@@ -218,22 +254,38 @@ internal fun TaskReviewDock(
     agents: List<AgentStatus>,
     localeKey: String,
     busy: Boolean,
+    shownKey: String?,
+    onShownKeyChange: (String) -> Unit,
+    pause: AnswerPause = remember(view.id) { AnswerPause() },
     onFold: (() -> Unit)? = null,
     onOpenDocument: (roundId: String) -> Unit,
     onOpenSession: (sessionId: String) -> Unit,
+    onOpenRemoteSession: ((hostId: String?, sessionId: String) -> Unit)? = null,
     onPickStep: (stepId: String) -> Unit,
     onReviewRound: (roundId: String, approve: Boolean, note: String) -> Unit,
     onAnswerStep: (roundId: String, outcome: String, note: String) -> Unit,
     onRetryStep: (stepId: String, note: String) -> Unit,
+    canExtendCircuitBreaker: Boolean = false,
+    onExtendCircuitBreaker: ((addRounds: Int?, addDurationMinutes: Int?, unlimited: Boolean, note: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val needs = remember(view.status, view.needs) { activeTaskNeeds(view) }
-    if (needs.isEmpty()) return
-
-    var index by remember(view.id) { mutableIntStateOf(0) }
-    val safeIndex = index.coerceIn(0, needs.lastIndex)
-    val need = needs[safeIndex]
+    val need = shownTaskNeed(needs, shownKey) ?: return
+    val shownIndex = needs.indexOf(need)
     val needKey = remember(need) { taskNeedKey(need) }
+    val density = LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    pause.show(
+        item = AnswerableItem(id = needKey, group = view.id, mayFollowAnswer = false),
+        waiting = needs.map(::taskNeedKey),
+        keyboardUp = imeBottomPx > 0,
+    )
+    pause.settle(moving = pause.whileWriting && imeBottomPx > 0, place = imeBottomPx)
+    val pauseView = pause.view()
+    AnnounceItemByItself(pauseView, taskNeedTitle(need, view, agents, localeKey))
+
+    // Keep the step on screen by its key, so a list that changes elsewhere never swaps it.
+    LaunchedEffect(needKey) { onShownKeyChange(needKey) }
 
     var note by remember(needKey) { mutableStateOf("") }
     var chosenOutcome by remember(needKey) { mutableStateOf<String?>(null) }
@@ -266,198 +318,479 @@ internal fun TaskReviewDock(
     }
 
     val shape = RoundedCornerShape(24.dp)
-    Surface(
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val imeBottomDp = with(density) { imeBottomPx.toDp().value }
+    val visibleBudgetDp = (screenHeightDp - imeBottomDp - 140f).coerceAtLeast(220f)
+    val preferredMaxHeight = minOf(
+        cn.sparkon.tutti.ui.requests.resolveRequestDockMaxHeightDp(screenHeightDp),
+        visibleBudgetDp,
+    ).dp
+    val bodyScrollState = rememberScrollState()
+    LaunchedEffect(needKey) {
+        bodyScrollState.scrollTo(0)
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp),
-        shape = shape,
-        color = colors.card,
-        border = BorderStroke(1.dp, colors.attRing),
-        shadowElevation = 4.dp,
     ) {
-        Column(
+        val resolvedMaxHeight = if (constraints.hasBoundedHeight && maxHeight > 0.dp) {
+            minOf(maxHeight, preferredMaxHeight)
+        } else {
+            preferredMaxHeight
+        }
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .heightIn(max = resolvedMaxHeight),
+            shape = shape,
+            color = colors.card,
+            border = BorderStroke(1.dp, colors.attRing),
+            shadowElevation = 4.dp,
         ) {
-            // Header row (tapping folds on Flowchart)
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(
-                        if (onFold != null) {
-                            Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onFold)
-                        } else {
-                            Modifier
-                        },
-                    ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                when (need) {
-                    is TaskNeed.Review -> Box(
-                        modifier = Modifier
-                            .padding(horizontal = 3.dp)
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(colors.att),
-                    )
-                    is TaskNeed.Person -> KettuIconView(icon = KettuIcon.User, size = 17.dp, tint = colors.att)
-                    is TaskNeed.Asking -> KettuIconView(icon = KettuIcon.Help, size = 17.dp, tint = colors.att)
-                    is TaskNeed.Blocked -> KettuIconView(icon = KettuIcon.Clock, size = 17.dp, tint = colors.att)
-                    is TaskNeed.Stuck -> KettuIconView(icon = KettuIcon.AlertCircle, size = 17.dp, tint = colors.dangerStrong)
-                    is TaskNeed.EndMerge -> KettuIconView(icon = KettuIcon.Merge, size = 17.dp, tint = colors.dangerStrong)
-                    TaskNeed.Unknown -> Unit
-                }
-
-                Text(
-                    text = taskNeedTitle(need, view, agents, localeKey),
-                    style = KettuType.rowTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
-                    color = colors.ink,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-
-                if (needs.size > 1) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .clickable { index = (safeIndex - 1 + needs.size) % needs.size },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            KettuIconView(icon = KettuIcon.ChevronLeft, size = 13.dp, tint = colors.ink2)
-                        }
-                        Text(
-                            text = "${safeIndex + 1}/${needs.size}",
-                            style = KettuType.tag.tabular,
-                            color = colors.ink3,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(CircleShape)
-                                .clickable { index = (safeIndex + 1) % needs.size },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            KettuIconView(icon = KettuIcon.ChevronRight, size = 13.dp, tint = colors.ink2)
-                        }
-                    }
-                } else if (onFold != null) {
-                    KettuIconView(icon = KettuIcon.ChevronDown, size = 15.dp, tint = colors.ink3)
-                }
-            }
-
-            // Content body
-            when (need) {
-                is TaskNeed.Review -> {
-                    val r = round
-                    if (r != null) {
-                        val agentName = if (r.by != null) taskAgentName(r, agents) else KettuStrings.t("You")
-                        val outcomeName = r.outcome?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Done")
-                        val said = r.note?.trim()?.takeIf { it.isNotEmpty() }
-                        Text(
-                            text = buildAnnotatedString {
-                                append(agentName)
-                                append(" ")
-                                append(KettuStrings.t("reported"))
-                                append(" ")
-                                withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = colors.ink)) {
-                                    append(outcomeName)
-                                }
-                                if (said != null) {
-                                    append(": ")
-                                    append(said)
-                                } else {
-                                    append(".")
-                                }
+                // Header row (tapping folds on Flowchart)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (onFold != null) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onFold)
+                            } else {
+                                Modifier
                             },
-                            style = KettuType.facts.copy(fontSize = 14.sp),
-                            color = colors.ink2,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (need) {
+                        is TaskNeed.Review -> Box(
+                            modifier = Modifier
+                                .padding(horizontal = 3.dp)
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(colors.att),
                         )
+                        is TaskNeed.Person -> KettuIconView(icon = KettuIcon.User, size = 17.dp, tint = colors.att)
+                        is TaskNeed.Asking -> KettuIconView(icon = KettuIcon.Help, size = 17.dp, tint = colors.att)
+                        is TaskNeed.Blocked -> KettuIconView(icon = KettuIcon.Clock, size = 17.dp, tint = colors.att)
+                        is TaskNeed.Stuck -> KettuIconView(icon = KettuIcon.AlertCircle, size = 17.dp, tint = colors.dangerStrong)
+                        is TaskNeed.EndMerge -> KettuIconView(icon = KettuIcon.Merge, size = 17.dp, tint = colors.dangerStrong)
+                        is TaskNeed.CircuitBreaker -> KettuIconView(icon = KettuIcon.AlertCircle, size = 17.dp, tint = colors.warning)
+                        TaskNeed.Unknown -> Unit
+                    }
 
-                        // Two-line review dock document row (`g7-flow/_dock-review.html` & `TaskDock.swift:287-315`)
-                        val doc = r.document
-                        if (doc != null) {
-                            ReviewDockDocumentRow(
-                                document = doc,
-                                onClick = { onOpenDocument(r.id) },
-                            )
-                        }
+                    Text(
+                        text = taskNeedTitle(need, view, agents, localeKey),
+                        style = KettuType.rowTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                        color = colors.ink,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
 
-                        val commentCount = openCommentCount ?: 0
-                        if (commentCount > 0) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(horizontal = 2.dp),
-                            ) {
-                                KettuIconView(icon = KettuIcon.Message, size = 14.dp, tint = colors.ink3)
-                                Text(
-                                    text = if (commentCount == 1) {
-                                        KettuStrings.t("Your 1 comment on the document goes back with a send back")
-                                    } else {
-                                        KettuStrings.tf(
-                                            "Your %lld comments on the document go back with a send back",
-                                            commentCount,
-                                        )
+                    if (needs.size > 1) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onShownKeyChange(taskNeedKey(needs[(shownIndex - 1 + needs.size) % needs.size]))
                                     },
-                                    style = KettuType.tag,
-                                    color = colors.ink3,
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                KettuIconView(icon = KettuIcon.ChevronLeft, size = 13.dp, tint = colors.ink2)
+                            }
+                            Text(
+                                text = "${shownIndex + 1}/${needs.size}",
+                                style = KettuType.tag.tabular,
+                                color = colors.ink3,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onShownKeyChange(taskNeedKey(needs[(shownIndex + 1) % needs.size]))
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                KettuIconView(icon = KettuIcon.ChevronRight, size = 13.dp, tint = colors.ink2)
+                            }
+                        }
+                    } else if (onFold != null) {
+                        KettuIconView(icon = KettuIcon.ChevronDown, size = 15.dp, tint = colors.ink3)
+                    }
+                }
+
+                // Scrollable content body: keeps header and bottom actions pinned even on long prompts,
+                // many outcomes, or when the soft keyboard is open.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(bodyScrollState),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    when (need) {
+                        is TaskNeed.Review -> {
+                            val r = round
+                            if (r != null) {
+                                val agentName = if (r.by != null) taskAgentName(r, agents) else KettuStrings.t("You")
+                                val outcomeName = r.outcome?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Done")
+                                val said = r.note?.trim()?.takeIf { it.isNotEmpty() }
+                                Text(
+                                    text = buildAnnotatedString {
+                                        append(agentName)
+                                        append(" ")
+                                        append(KettuStrings.t("reported"))
+                                        append(" ")
+                                        withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = colors.ink)) {
+                                            append(outcomeName)
+                                        }
+                                        if (said != null) {
+                                            append(": ")
+                                            append(said)
+                                        } else {
+                                            append(".")
+                                        }
+                                    },
+                                    style = KettuType.facts.copy(fontSize = 14.sp),
+                                    color = colors.ink2,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+
+                                // Two-line review dock document row (`g7-flow/_dock-review.html` & `TaskDock.swift:287-315`)
+                                val doc = r.document
+                                if (doc != null) {
+                                    ReviewDockDocumentRow(
+                                        document = doc,
+                                        onClick = { onOpenDocument(r.id) },
+                                    )
+                                }
+
+                                val commentCount = openCommentCount ?: 0
+                                if (commentCount > 0) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                    ) {
+                                        KettuIconView(icon = KettuIcon.Message, size = 14.dp, tint = colors.ink3)
+                                        Text(
+                                            text = if (commentCount == 1) {
+                                                KettuStrings.t("Your 1 comment on the document goes back with a send back")
+                                            } else {
+                                                KettuStrings.tf(
+                                                    "Your %lld comments on the document go back with a send back",
+                                                    commentCount,
+                                                )
+                                            },
+                                            style = KettuType.tag,
+                                            color = colors.ink3,
+                                        )
+                                    }
+                                }
+
+                                TaskDockNoteInput(
+                                    value = note,
+                                    onValueChange = { note = it },
+                                    placeholder = KettuStrings.tf(
+                                        "What %@ should change, if you send it back",
+                                        agentName,
+                                    ),
                                 )
                             }
                         }
 
-                        TaskDockNoteInput(
-                            value = note,
-                            onValueChange = { note = it },
-                            placeholder = KettuStrings.tf(
-                                "What %@ should change, if you send it back",
-                                agentName,
-                            ),
-                        )
-
-                        // Primary Approve on top, Secondary Send back below
-                        val nextName = remember(view, r, localeKey) { taskNextStepAfter(view, r, localeKey) }
-                        val approveLabel = if (nextName != null) {
-                            KettuStrings.tf("Approve, go to %@", nextName)
-                        } else {
-                            KettuStrings.t("Approve")
+                        is TaskNeed.Person -> {
+                            if (step != null) {
+                                val firstLine = step.prompt.trim().lineSequence().firstOrNull()
+                                    ?.trimStart('#', ' ')?.trim()
+                                    ?.takeIf { it.isNotEmpty() && it != view.workflow.stepName(step.id, localeKey) }
+                                if (firstLine != null) {
+                                    Text(
+                                        text = firstLine,
+                                        style = KettuType.facts.copy(fontSize = 14.sp),
+                                        color = colors.ink2,
+                                    )
+                                }
+                                val outcomes = step.outcomes.ifEmpty {
+                                    listOf(WorkflowOutcome(name = KettuStrings.t("Done")))
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    outcomes.forEach { outcome ->
+                                        val selected = chosenOutcome == outcome.name
+                                        val leadsText = outcomeLeadsText(outcome, view, localeKey)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(if (selected) colors.primaryBg else colors.subtle)
+                                                .border(
+                                                    width = if (selected) 1.dp else 0.5.dp,
+                                                    color = if (selected) colors.control else colors.line,
+                                                    shape = RoundedCornerShape(12.dp),
+                                                )
+                                                .clickable(enabled = !busy) { chosenOutcome = outcome.name }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (selected) colors.control else colors.card)
+                                                    .border(
+                                                        width = if (selected) 0.dp else 1.dp,
+                                                        color = colors.lineStrong,
+                                                        shape = CircleShape,
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (selected) {
+                                                    KettuIconView(icon = KettuIcon.Check, size = 11.dp, tint = colors.onFill)
+                                                }
+                                            }
+                                            Text(
+                                                text = outcome.name,
+                                                style = KettuType.body.copy(fontSize = 15.sp),
+                                                color = colors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (leadsText.isNotEmpty()) {
+                                                Text(
+                                                    text = leadsText,
+                                                    style = KettuType.tag,
+                                                    color = colors.ink3,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                TaskDockNoteInput(
+                                    value = note,
+                                    onValueChange = { note = it },
+                                    placeholder = KettuStrings.t("A note with your answer (optional)"),
+                                )
+                            }
                         }
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            KettuButton(
-                                text = approveLabel,
-                                icon = KettuIcon.Check,
-                                style = KettuButtonStyle.Primary,
-                                enabled = !busy,
-                                maxLines = 2,
-                                onClick = { onReviewRound(r.id, true, "") },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 44.dp),
+
+                        is TaskNeed.Asking -> {
+                            val question = need.question?.takeIf { it.isNotBlank() }
+                            if (question != null) {
+                                KettuMarkdown(
+                                    markdown = question,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                Text(
+                                    text = KettuStrings.t("Its session waits for a permission or an answer."),
+                                    style = KettuType.facts.copy(fontSize = 14.sp),
+                                    color = colors.ink2,
+                                )
+                            }
+                        }
+
+                        is TaskNeed.Blocked -> {
+                            val detail = when (val r = need.reason) {
+                                is BlockedReason.Limit -> {
+                                    val name = agents.firstOrNull { it.id == r.agentId }?.name ?: r.agentId
+                                    KettuStrings.tf("%@ has reached its plan limit.", name)
+                                }
+                                is BlockedReason.Unusable -> {
+                                    val name = agents.firstOrNull { it.id == r.agentId }?.name ?: r.agentId
+                                    KettuStrings.tf("%@ can't run: %@", name, r.why)
+                                }
+                                BlockedReason.NoAgent -> KettuStrings.t("No available agent for this step.")
+                                BlockedReason.NoPicker -> KettuStrings.t("No agent is allowed to pick who runs next.")
+                                is BlockedReason.Picking -> KettuStrings.t("Waiting for the previous step to pick an agent.")
+                                BlockedReason.Unknown -> KettuStrings.t("This step can't start yet.")
+                            }
+                            Text(
+                                text = detail,
+                                style = KettuType.facts.copy(fontSize = 14.sp),
+                                color = colors.ink2,
                             )
+                            val retries = need.reason is BlockedReason.Unusable || need.reason is BlockedReason.NoAgent
+                            if (retries) {
+                                TaskDockNoteInput(
+                                    value = note,
+                                    onValueChange = { note = it },
+                                    placeholder = KettuStrings.t("A note for the step's agent (optional)"),
+                                )
+                            }
+                        }
+
+                        is TaskNeed.Stuck -> {
+                            val reasonText = when (need.reason) {
+                                StuckReason.SEND_BACK_LIMIT -> KettuStrings.t("Reached send-back limit.")
+                                StuckReason.NO_REPORT -> KettuStrings.t("Step finished without calling report_step.")
+                                StuckReason.NO_PICK -> KettuStrings.t("Step did not pick an agent for the next step.")
+                                StuckReason.PICKS_REFUSED -> KettuStrings.t("Picked agents were refused.")
+                                StuckReason.SESSION_GONE -> KettuStrings.t("The step's session is gone.")
+                                StuckReason.START_FAILED -> KettuStrings.t("Failed to start the step session.")
+                                StuckReason.MERGE_FAILED -> KettuStrings.t("Failed to merge branch changes.")
+                                StuckReason.PATHS_OUTSIDE -> KettuStrings.t("The step changed files outside its allowed paths.")
+                                StuckReason.UNKNOWN -> KettuStrings.t("Step is stuck.")
+                            }
+                            Text(
+                                text = reasonText,
+                                style = KettuType.facts.copy(fontSize = 14.sp),
+                                color = colors.ink2,
+                            )
+                            if (!need.detail.isNullOrBlank()) {
+                                SelectionContainer {
+                                    Text(
+                                        text = need.detail!!,
+                                        style = KettuType.code.copy(fontSize = 12.sp),
+                                        color = colors.dangerStrong,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            TaskDockNoteInput(
+                                value = note,
+                                onValueChange = { note = it },
+                                placeholder = KettuStrings.t("A note for the step's agent (optional)"),
+                            )
+                        }
+
+                        is TaskNeed.EndMerge -> {
+                            val msg = need.error?.takeIf { it.isNotBlank() } ?: KettuStrings.tf(
+                                "%lld files conflict. Resolve them in the task's worktree, then retry.",
+                                need.conflicts.size,
+                            )
+                            Text(
+                                text = msg,
+                                style = KettuType.facts.copy(fontSize = 14.sp),
+                                color = colors.ink2,
+                            )
+                            if (need.conflicts.isNotEmpty()) {
+                                SelectionContainer {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        need.conflicts.take(6).forEach { line ->
+                                            Text(
+                                                text = line,
+                                                style = KettuType.code.copy(fontSize = 12.sp),
+                                                color = colors.ink2,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            TaskDockNoteInput(
+                                value = note,
+                                onValueChange = { note = it },
+                                placeholder = KettuStrings.t("A note for the step's agent (optional)"),
+                            )
+                        }
+
+                        is TaskNeed.CircuitBreaker -> {
+                            val stepName = need.stepId.takeIf { it.isNotBlank() }?.let {
+                                view.workflow.stepName(it, localeKey)
+                            }
+                            if (stepName != null) {
+                                Text(
+                                    text = KettuStrings.tf("Stopped at %@", stepName),
+                                    style = KettuType.facts.copy(fontSize = 14.sp),
+                                    color = colors.ink2,
+                                )
+                            }
+                            if (canExtendCircuitBreaker && onExtendCircuitBreaker != null) {
+                                TaskDockNoteInput(
+                                    value = note,
+                                    onValueChange = { note = it },
+                                    placeholder = KettuStrings.t("A note for the step's agent (optional)"),
+                                )
+                            }
+                        }
+
+                        TaskNeed.Unknown -> Unit
+                    }
+                }
+
+                // Pinned bottom action bar so Approve / Send back / Retry stay visible and tappable.
+                AnswerPauseScope(pauseView) {
+                Box(modifier = Modifier.fillMaxWidth().dropsPausedTaps(pause)) {
+                when (need) {
+                    is TaskNeed.Review -> {
+                        val r = round
+                        if (r != null) {
+                            val nextName = remember(view, r, localeKey) { taskNextStepAfter(view, r, localeKey) }
+                            val approveLabel = if (nextName != null) {
+                                KettuStrings.tf("Approve, go to %@", nextName)
+                            } else {
+                                KettuStrings.t("Approve")
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KettuButton(
+                                    text = approveLabel,
+                                    icon = KettuIcon.Check,
+                                    style = KettuButtonStyle.Primary,
+                                    enabled = !busy,
+                                    maxLines = 2,
+                                    onClick = { onReviewRound(r.id, true, "") },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp),
+                                )
+                                KettuButton(
+                                    text = KettuStrings.t("Send back"),
+                                    icon = KettuIcon.Reply,
+                                    style = KettuButtonStyle.Subtle,
+                                    enabled = !busy,
+                                    onClick = {
+                                        val sending = note
+                                        note = ""
+                                        onReviewRound(r.id, false, sending)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    is TaskNeed.Person -> {
+                        if (step != null) {
+                            val picked = chosenOutcome
                             KettuButton(
-                                text = KettuStrings.t("Send back"),
-                                icon = KettuIcon.Reply,
-                                style = KettuButtonStyle.Subtle,
-                                enabled = !busy,
+                                text = picked ?: KettuStrings.t("Choose an outcome"),
+                                icon = if (picked != null) KettuIcon.Check else null,
+                                style = KettuButtonStyle.Primary,
+                                enabled = !busy && picked != null,
                                 onClick = {
+                                    val sel = chosenOutcome ?: return@KettuButton
                                     val sending = note
                                     note = ""
-                                    onReviewRound(r.id, false, sending)
+                                    chosenOutcome = null
+                                    onAnswerStep(need.roundId, sel, sending)
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -465,155 +798,81 @@ internal fun TaskReviewDock(
                             )
                         }
                     }
-                }
 
-                is TaskNeed.Person -> {
-                    if (step != null) {
-                        val firstLine = step.prompt.trim().lineSequence().firstOrNull()
-                            ?.trimStart('#', ' ')?.trim()
-                            ?.takeIf { it.isNotEmpty() && it != view.workflow.stepName(step.id, localeKey) }
-                        if (firstLine != null) {
-                            Text(
-                                text = firstLine,
-                                style = KettuType.facts.copy(fontSize = 14.sp),
-                                color = colors.ink2,
-                            )
-                        }
-                        val outcomes = step.outcomes.ifEmpty {
-                            listOf(WorkflowOutcome(name = KettuStrings.t("Done")))
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            outcomes.forEach { outcome ->
-                                val selected = chosenOutcome == outcome.name
-                                val leadsText = outcomeLeadsText(outcome, view, localeKey)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (selected) colors.primaryBg else colors.subtle)
-                                        .border(
-                                            width = if (selected) 1.dp else 0.5.dp,
-                                            color = if (selected) colors.control else colors.line,
-                                            shape = RoundedCornerShape(12.dp),
-                                        )
-                                        .clickable(enabled = !busy) { chosenOutcome = outcome.name }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clip(CircleShape)
-                                            .background(if (selected) colors.control else colors.card)
-                                            .border(
-                                                width = if (selected) 0.dp else 1.dp,
-                                                color = colors.lineStrong,
-                                                shape = CircleShape,
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (selected) {
-                                            KettuIconView(icon = KettuIcon.Check, size = 11.dp, tint = colors.onFill)
-                                        }
-                                    }
-                                    Text(
-                                        text = outcome.name,
-                                        style = KettuType.body.copy(fontSize = 15.sp),
-                                        color = colors.ink,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (leadsText.isNotEmpty()) {
-                                        Text(
-                                            text = leadsText,
-                                            style = KettuType.tag,
-                                            color = colors.ink3,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        TaskDockNoteInput(
-                            value = note,
-                            onValueChange = { note = it },
-                            placeholder = KettuStrings.t("A note with your answer (optional)"),
-                        )
-                        val picked = chosenOutcome
+                    is TaskNeed.Asking -> {
+                        val hasQuestion = !need.question.isNullOrBlank()
                         KettuButton(
-                            text = picked ?: KettuStrings.t("Choose an outcome"),
-                            icon = if (picked != null) KettuIcon.Check else null,
+                            text = if (hasQuestion) {
+                                KettuStrings.t("Open session to reply")
+                            } else {
+                                KettuStrings.t("Open session")
+                            },
+                            icon = if (hasQuestion) KettuIcon.Chat else KettuIcon.External,
                             style = KettuButtonStyle.Primary,
-                            enabled = !busy && picked != null,
+                            enabled = !busy,
+                            maxLines = Int.MAX_VALUE,
                             onClick = {
-                                val sel = chosenOutcome ?: return@KettuButton
-                                val sending = note
-                                note = ""
-                                chosenOutcome = null
-                                onAnswerStep(need.roundId, sel, sending)
+                                if (onOpenRemoteSession != null) {
+                                    onOpenRemoteSession(need.hostId, need.sessionId)
+                                } else {
+                                    onOpenSession(need.sessionId)
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 44.dp),
                         )
                     }
-                }
 
-                is TaskNeed.Asking -> {
-                    Text(
-                        text = KettuStrings.t("Its session waits for a permission or an answer."),
-                        style = KettuType.facts.copy(fontSize = 14.sp),
-                        color = colors.ink2,
-                    )
-                    KettuButton(
-                        text = KettuStrings.t("Open session"),
-                        icon = KettuIcon.External,
-                        style = KettuButtonStyle.Primary,
-                        enabled = !busy,
-                        onClick = { onOpenSession(need.sessionId) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp),
-                    )
-                }
+                    is TaskNeed.Blocked -> {
+                        val retries = need.reason is BlockedReason.Unusable || need.reason is BlockedReason.NoAgent
+                        val pinnable = step?.by == StepBy.AGENT && need.reason !is BlockedReason.Picking
+                        if (retries || pinnable) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (retries) {
+                                    KettuButton(
+                                        text = KettuStrings.t("Retry"),
+                                        icon = KettuIcon.Refresh,
+                                        style = KettuButtonStyle.Primary,
+                                        enabled = !busy,
+                                        onClick = {
+                                            val sending = note
+                                            note = ""
+                                            onRetryStep(need.stepId, sending)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp),
+                                    )
+                                }
+                                if (pinnable) {
+                                    KettuButton(
+                                        text = if (need.reason is BlockedReason.Limit) {
+                                            KettuStrings.t("Pin someone else…")
+                                        } else {
+                                            KettuStrings.t("Choose who does it")
+                                        },
+                                        icon = KettuIcon.Pin,
+                                        style = if (retries) KettuButtonStyle.Subtle else KettuButtonStyle.Primary,
+                                        enabled = !busy,
+                                        onClick = { onPickStep(need.stepId) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
 
-                is TaskNeed.Blocked -> {
-                    val detail = when (val r = need.reason) {
-                        is BlockedReason.Limit -> {
-                            val name = agents.firstOrNull { it.id == r.agentId }?.name ?: r.agentId
-                            KettuStrings.tf("%@ has reached its plan limit.", name)
-                        }
-                        is BlockedReason.Unusable -> {
-                            val name = agents.firstOrNull { it.id == r.agentId }?.name ?: r.agentId
-                            KettuStrings.tf("%@ can't run: %@", name, r.why)
-                        }
-                        BlockedReason.NoAgent -> KettuStrings.t("No available agent for this step.")
-                        BlockedReason.NoPicker -> KettuStrings.t("No agent is allowed to pick who runs next.")
-                        is BlockedReason.Picking -> KettuStrings.t("Waiting for the previous step to pick an agent.")
-                        BlockedReason.Unknown -> KettuStrings.t("This step can't start yet.")
-                    }
-                    Text(
-                        text = detail,
-                        style = KettuType.facts.copy(fontSize = 14.sp),
-                        color = colors.ink2,
-                    )
-                    val retries = need.reason is BlockedReason.Unusable || need.reason is BlockedReason.NoAgent
-                    val pinnable = step?.by == StepBy.AGENT && need.reason !is BlockedReason.Picking
-                    if (retries) {
-                        TaskDockNoteInput(
-                            value = note,
-                            onValueChange = { note = it },
-                            placeholder = KettuStrings.t("A note for the step's agent (optional)"),
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (retries) {
+                    is TaskNeed.Stuck -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             KettuButton(
                                 text = KettuStrings.t("Retry"),
                                 icon = KettuIcon.Refresh,
@@ -628,62 +887,23 @@ internal fun TaskReviewDock(
                                     .fillMaxWidth()
                                     .heightIn(min = 44.dp),
                             )
-                        }
-                        if (pinnable) {
-                            KettuButton(
-                                text = if (need.reason is BlockedReason.Limit) {
-                                    KettuStrings.t("Pin someone else…")
-                                } else {
-                                    KettuStrings.t("Choose who does it")
-                                },
-                                icon = KettuIcon.Pin,
-                                style = if (retries) KettuButtonStyle.Subtle else KettuButtonStyle.Primary,
-                                enabled = !busy,
-                                onClick = { onPickStep(need.stepId) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 44.dp),
-                            )
+                            val sessionId = round?.sessionId
+                            if (!sessionId.isNullOrBlank()) {
+                                KettuButton(
+                                    text = KettuStrings.t("Open session"),
+                                    icon = KettuIcon.External,
+                                    style = KettuButtonStyle.Subtle,
+                                    enabled = !busy,
+                                    onClick = { onOpenSession(sessionId) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp),
+                                )
+                            }
                         }
                     }
-                }
 
-                is TaskNeed.Stuck -> {
-                    val reasonText = when (need.reason) {
-                        StuckReason.SEND_BACK_LIMIT -> KettuStrings.t("Reached send-back limit.")
-                        StuckReason.NO_REPORT -> KettuStrings.t("Step finished without calling report_step.")
-                        StuckReason.NO_PICK -> KettuStrings.t("Step did not pick an agent for the next step.")
-                        StuckReason.PICKS_REFUSED -> KettuStrings.t("Picked agents were refused.")
-                        StuckReason.SESSION_GONE -> KettuStrings.t("The step's session is gone.")
-                        StuckReason.START_FAILED -> KettuStrings.t("Failed to start the step session.")
-                        StuckReason.MERGE_FAILED -> KettuStrings.t("Failed to merge branch changes.")
-                        StuckReason.UNKNOWN -> KettuStrings.t("Step is stuck.")
-                    }
-                    Text(
-                        text = reasonText,
-                        style = KettuType.facts.copy(fontSize = 14.sp),
-                        color = colors.ink2,
-                    )
-                    if (!need.detail.isNullOrBlank()) {
-                        SelectionContainer {
-                            Text(
-                                text = need.detail!!,
-                                style = KettuType.code.copy(fontSize = 12.sp),
-                                color = colors.dangerStrong,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    TaskDockNoteInput(
-                        value = note,
-                        onValueChange = { note = it },
-                        placeholder = KettuStrings.t("A note for the step's agent (optional)"),
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    is TaskNeed.EndMerge -> {
                         KettuButton(
                             text = KettuStrings.t("Retry"),
                             icon = KettuIcon.Refresh,
@@ -698,73 +918,76 @@ internal fun TaskReviewDock(
                                 .fillMaxWidth()
                                 .heightIn(min = 44.dp),
                         )
-                        val sessionId = round?.sessionId
-                        if (!sessionId.isNullOrBlank()) {
-                            KettuButton(
-                                text = KettuStrings.t("Open session"),
-                                icon = KettuIcon.External,
-                                style = KettuButtonStyle.Subtle,
-                                enabled = !busy,
-                                onClick = { onOpenSession(sessionId) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 44.dp),
-                            )
-                        }
                     }
-                }
 
-                is TaskNeed.EndMerge -> {
-                    val msg = need.error?.takeIf { it.isNotBlank() } ?: if (need.conflicts.size == 1) {
-                        KettuStrings.t("1 file conflicts. Resolve it in the task's worktree, then retry.")
-                    } else {
-                        KettuStrings.tf(
-                            "%lld files conflict. Resolve them in the task's worktree, then retry.",
-                            need.conflicts.size,
-                        )
-                    }
-                    Text(
-                        text = msg,
-                        style = KettuType.facts.copy(fontSize = 14.sp),
-                        color = colors.ink2,
-                    )
-                    if (need.conflicts.isNotEmpty()) {
-                        SelectionContainer {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                need.conflicts.take(6).forEach { line ->
-                                    Text(
-                                        text = line,
-                                        style = KettuType.code.copy(fontSize = 12.sp),
-                                        color = colors.ink2,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                    is TaskNeed.CircuitBreaker -> {
+                        if (canExtendCircuitBreaker && onExtendCircuitBreaker != null) {
+                            val extendLabel = if (need.reason == CircuitBreakerKind.MAX_DURATION) {
+                                KettuStrings.tf(
+                                    "Add %lld minutes and continue",
+                                    WorkflowHostCapabilities.DEFAULT_EXTEND_DURATION_MINUTES,
+                                )
+                            } else {
+                                KettuStrings.tf(
+                                    "Add %lld rounds and continue",
+                                    WorkflowHostCapabilities.DEFAULT_EXTEND_ROUNDS,
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KettuButton(
+                                    text = extendLabel,
+                                    icon = KettuIcon.Refresh,
+                                    style = KettuButtonStyle.Primary,
+                                    enabled = !busy,
+                                    maxLines = Int.MAX_VALUE,
+                                    onClick = {
+                                        val sending = note
+                                        note = ""
+                                        if (need.reason == CircuitBreakerKind.MAX_DURATION) {
+                                            onExtendCircuitBreaker(
+                                                null,
+                                                WorkflowHostCapabilities.DEFAULT_EXTEND_DURATION_MINUTES,
+                                                false,
+                                                sending,
+                                            )
+                                        } else {
+                                            onExtendCircuitBreaker(
+                                                WorkflowHostCapabilities.DEFAULT_EXTEND_ROUNDS,
+                                                null,
+                                                false,
+                                                sending,
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp),
+                                )
+                                KettuButton(
+                                    text = KettuStrings.t("Remove limit"),
+                                    style = KettuButtonStyle.Subtle,
+                                    enabled = !busy,
+                                    maxLines = Int.MAX_VALUE,
+                                    onClick = {
+                                        val sending = note
+                                        note = ""
+                                        onExtendCircuitBreaker(null, null, true, sending)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp),
+                                )
                             }
                         }
                     }
-                    TaskDockNoteInput(
-                        value = note,
-                        onValueChange = { note = it },
-                        placeholder = KettuStrings.t("A note for the step's agent (optional)"),
-                    )
-                    KettuButton(
-                        text = KettuStrings.t("Retry"),
-                        icon = KettuIcon.Refresh,
-                        style = KettuButtonStyle.Primary,
-                        enabled = !busy,
-                        onClick = {
-                            val sending = note
-                            note = ""
-                            onRetryStep(need.stepId, sending)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp),
-                    )
-                }
 
-                TaskNeed.Unknown -> Unit
+                    TaskNeed.Unknown -> Unit
+                }
+                }
+                }
             }
         }
     }
@@ -1304,11 +1527,7 @@ internal fun TaskCommentsModalSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = if (pendingThreads.size == 1) {
-                        KettuStrings.t("Send 1 open comment to")
-                    } else {
-                        KettuStrings.tf("Send %lld open comments to", pendingThreads.size)
-                    },
+                    text = KettuStrings.tf("Send %lld open comments to", pendingThreads.size),
                     style = KettuType.tag,
                     color = colors.ink3,
                 )
@@ -1386,16 +1605,34 @@ internal fun TaskCommentsModalSheet(
                                         version = document.version,
                                         threads = pendingThreads,
                                     )
-                                    host.client.queue(targetSession.id, listOf(UserContent.Text(prompt)))
-                                    host.client.markSent(
-                                        document.artifactId,
-                                        pendingThreads.map { it.id },
-                                        targetSession.id,
-                                    )
-                                    refreshComments()
+                                    val sentThreadIds = pendingThreads.map { it.id }
+                                    suspend fun arrived() {
+                                        host.client.markSent(document.artifactId, sentThreadIds, targetSession.id)
+                                        refreshComments()
+                                    }
+                                    host.sendOnce.send(
+                                        place = "comments",
+                                        to = targetSession.id,
+                                        sent = listOf(
+                                            ArtifactComments.sent(
+                                                document.artifactId,
+                                                document.title,
+                                                document.version,
+                                                pendingThreads,
+                                            ),
+                                        ),
+                                        arrived = { runCatching { arrived() } },
+                                    ) { requestId ->
+                                        host.client.queue(
+                                            targetSession.id,
+                                            listOf(UserContent.Text(prompt)),
+                                            requestId = requestId,
+                                        )
+                                    }
+                                    arrived()
                                     onToast(KettuStrings.t("Sent to the agent"))
                                 }.onFailure { err ->
-                                    onToast(err.message ?: KettuStrings.t("Something went wrong"))
+                                    onToast(host.sendFailureWords(err) ?: KettuStrings.t("Something went wrong"))
                                 }
                                 busy = false
                             }

@@ -326,6 +326,7 @@ object BotV2Labels {
 
     fun deliveryHeadline(delivery: BotDelivery): String = when {
         delivery.empty == true -> KettuStrings.t("No code changes")
+        delivery.isPassed -> KettuStrings.t("Continued in chat")
         delivery.isUnfinished -> KettuStrings.t("Stopped with changes")
         delivery.awaitsChoice -> KettuStrings.t("Ready to deliver")
         delivery.held == true -> KettuStrings.t("Held")

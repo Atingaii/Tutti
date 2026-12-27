@@ -18,6 +18,13 @@ import sh.kettu.kit.model.TerminalInfo
 // 主机终端服务强类型 RPC 客户端（1:1 对照 TerminalClient.swift 与 SessionActions.swift）
 // ============================================================================
 
+/** The host's answer to `terminals.attach`: the output so far, and the answer's place among the events. */
+class TerminalReplay(
+    val text: String,
+    /** As in `PlacedAnswer.place`. */
+    val place: Long?,
+)
+
 /**
  * 面向主机终端子进程的强类型 RPC 客户端。
  */
@@ -62,10 +69,13 @@ class TerminalClient(
         return ModelJson.decodeFromJsonElement(raw)
     }
 
-    /** 附着到终端流，返回截至当前的历史回放输出，后续输出通过 `terminal.data` 事件推送。 */
-    suspend fun attach(id: String): String {
-        val result = channel.request("terminals.attach", buildJsonObject { put("id", id) }) as? JsonObject
-        return result?.str("replay") ?: ""
+    /**
+     * Attaches to a terminal: the output so far, to show first. The `terminal.data` events after
+     * [TerminalReplay.place] go on from where it ends; `TerminalStreamCoordinator` joins the two.
+     */
+    suspend fun attach(id: String): TerminalReplay {
+        val answer = channel.requestPlaced("terminals.attach", buildJsonObject { put("id", id) })
+        return TerminalReplay((answer.result as? JsonObject)?.str("replay") ?: "", answer.place)
     }
 
     /** 向终端写入键盘输入数据。 */

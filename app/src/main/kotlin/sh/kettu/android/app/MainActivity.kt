@@ -15,9 +15,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.platform.LocalFocusManager
@@ -28,13 +32,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.system.AppIconSwitcher
 import cn.sparkon.tutti.system.AppLockController
 import cn.sparkon.tutti.system.AppShortcutsController
+import cn.sparkon.tutti.system.AppUpdateDownloadService
+import cn.sparkon.tutti.system.BiometricHelper
+import cn.sparkon.tutti.system.InternalIntentAuth
 import cn.sparkon.tutti.system.KettuLockCoverScreen
 import cn.sparkon.tutti.system.KettuNotificationManager
 import cn.sparkon.tutti.system.LiveUpdatesController
 import cn.sparkon.tutti.system.RecentsPrivacyBlurOverlay
+import cn.sparkon.tutti.system.SplashThemeSync
 import cn.sparkon.tutti.system.Traces
+import cn.sparkon.tutti.system.openDeviceSecuritySettings
 import cn.sparkon.tutti.theme.KettuTheme
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.SystemBarsFollowTheme
@@ -72,6 +82,7 @@ class MainActivity : AppCompatActivity() {
             super.onCreate(savedInstanceState)
             // 手机默认锁定竖屏，仅在查看器内动态放开横屏；平板自由旋转（对齐 iOS OrientationLock）
             AppOrientationLock.apply(this)
+            AppIconSwitcher.onStart(applicationContext, launchedFrom = intent.component)
             enableEdgeToEdge()
             secureScreen.sync()
             loadDemoHost(intent)
@@ -89,6 +100,7 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val ui by appModel.state.collectAsState()
+            LaunchedEffect(ui.appIcon) { SplashThemeSync.sync(this@MainActivity, ui.appIcon) }
 
             KettuTheme(
                 appearance = ui.appearance,
@@ -168,6 +180,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         if ((BuildConfig.DEBUG || BuildConfig.BENCH) && intent.getBooleanExtra("kettu_bench_stream", false)) {
             appModel.playBenchTurn()
         }
@@ -176,6 +189,8 @@ class MainActivity : AppCompatActivity() {
             appModel.handleIncomingUri(uri)
             return
         }
+        // Only honor extra-driven actions when signed by Kettu's own notifications or widgets.
+        if (!InternalIntentAuth.verify(this, intent)) return
         val shortcutId = intent.getStringExtra(AppShortcutsController.EXTRA_SHORTCUT_ID)
         if (!shortcutId.isNullOrBlank() && appModel.handleShortcutUri(shortcutId)) {
             return
@@ -214,6 +229,11 @@ class MainActivity : AppCompatActivity() {
             appModel.navigateTo(AppRoute.Overview)
             return
         }
+        if (intent.getBooleanExtra(AppUpdateDownloadService.EXTRA_OPEN_APP_UPDATE, false)) {
+            val autoInstall = intent.getBooleanExtra(AppUpdateDownloadService.EXTRA_AUTO_INSTALL_UPDATE, false)
+            appModel.openAppUpdateFromNotification(autoLaunchInstaller = autoInstall)
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_NEW_SESSION, false)) {
             val preferredHost = intent.getStringExtra(KettuNotificationManager.EXTRA_HOST_ID)?.takeIf { it.isNotBlank() }
             appModel.navigateTo(AppRoute.NewSession(NewSessionTarget(hostId = preferredHost)))
@@ -237,8 +257,13 @@ class MainActivity : AppCompatActivity() {
         }
         val sessionId = intent.getStringExtra(KettuNotificationManager.EXTRA_SESSION_ID)
         if (!hostId.isNullOrBlank() && !sessionId.isNullOrBlank()) {
+            val typed = intent.getStringExtra(KettuNotificationManager.EXTRA_TYPED_ANSWER)
             val requestId = intent.getStringExtra(KettuNotificationManager.EXTRA_REQUEST_ID)
-            appModel.openExternalSession(hostId, sessionId, requestIdHint = requestId)
+            if (typed != null && requestId != null) {
+                appModel.openTypedAnswer(hostId, sessionId, requestId, typed)
+                return
+            }
+            appModel.openExternalSession(hostId, sessionId)
         }
     }
 }
@@ -256,7 +281,26 @@ internal fun AppLockGate(
 ) {
     val locked by lock.locked.collectAsState()
     val obscured by lock.obscured.collectAsState()
+    val lockFailure by lock.lockFailure.collectAsState()
     val focusManager = LocalFocusManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // When returning from Android security settings after setting up a screen lock, clear the
+    // unavailability notice and immediately prompt to unlock.
+    DisposableEffect(lifecycleOwner, activity, lock) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME &&
+                lock.locked.value &&
+                lock.lockFailure.value?.needsDeviceSetup == true &&
+                BiometricHelper.isAvailable(activity)
+            ) {
+                lock.clearLockFailure()
+                lock.unlock(activity, KettuStrings.t("Unlock Kettu"))
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
@@ -284,6 +328,8 @@ internal fun AppLockGate(
         ) {
             KettuLockCoverScreen(
                 onUnlock = { lock.unlock(activity, KettuStrings.t("Unlock Kettu")) },
+                failure = lockFailure,
+                onOpenSecuritySettings = { openDeviceSecuritySettings(activity) },
             )
         }
 

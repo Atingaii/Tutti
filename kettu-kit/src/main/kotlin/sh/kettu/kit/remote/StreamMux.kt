@@ -105,6 +105,7 @@ class MuxStream internal constructor(
     private var recvInFlight: Int = 0
     private var unackedConsumed: Int = 0
     private var _localEnded: Boolean = false
+    private var _localEndSent: Boolean = false
     private var _remoteEnded: Boolean = false
     private var _closed: Boolean = false
     private var closeError: HostRpcException? = null
@@ -152,6 +153,9 @@ class MuxStream internal constructor(
 
                 try {
                     mux.transport.sendBytes(id, slice)
+                } catch (e: CancellationException) {
+                    finalize(HostRpcException("unavailable", "Failed writing to stream $id"))
+                    throw e
                 } catch (_: Throwable) {
                     val err = HostRpcException("unavailable", "Failed writing to stream $id")
                     finalize(err)
@@ -164,16 +168,29 @@ class MuxStream internal constructor(
     /** Sends `stream.end` (half-close local send direction). */
     suspend fun end() {
         writeMutex.withLock {
-            val (shouldSend, shouldFinalize) = synchronized(lock) {
+            val shouldSend = synchronized(lock) {
                 if (_closed || _localEnded) {
-                    false to false
+                    false
                 } else {
                     _localEnded = true
-                    true to _remoteEnded
+                    true
                 }
             }
             if (!shouldSend) return
-            mux.transport.sendJson(DataLaneControlMessage.End(id))
+            try {
+                mux.transport.sendJson(DataLaneControlMessage.End(id))
+            } catch (e: CancellationException) {
+                finalize(HostRpcException("unavailable", "Failed ending stream $id"))
+                throw e
+            } catch (_: Throwable) {
+                val err = HostRpcException("unavailable", "Failed ending stream $id")
+                finalize(err)
+                throw err
+            }
+            val shouldFinalize = synchronized(lock) {
+                _localEndSent = true
+                !_closed && _remoteEnded
+            }
             if (shouldFinalize) {
                 finalize(null)
             }
@@ -273,7 +290,7 @@ class MuxStream internal constructor(
                 false to false
             } else {
                 _remoteEnded = true
-                true to _localEnded
+                true to _localEndSent
             }
         }
         if (!shouldEmit) return
@@ -396,6 +413,8 @@ class StreamMux(
     private val pendingOpens = HashMap<UInt, PendingOpen>()
     private var closed: Boolean = false
     private var closeError: HostRpcException? = null
+    private var notifiedActiveCount: Int = -1
+    private var notifyingActiveCount: Boolean = false
 
     /** Total active + opening streams on this multiplexer. */
     val activeCount: Int
@@ -411,6 +430,7 @@ class StreamMux(
         meta: JsonObject? = null,
         timeoutMs: Long = DataLaneConstants.DEFAULT_OPEN_TIMEOUT_MS,
     ): MuxStream {
+        currentCoroutineContext().ensureActive()
         val window = initWindow ?: defaultWindow
         if (!DataLaneValidation.isValidWindow(window)) {
             throw HostRpcException("invalid_params", "Invalid initWindow: $window")
@@ -420,7 +440,7 @@ class StreamMux(
         }
 
         val deferred = CompletableDeferred<MuxStream>()
-        val allocated: Pair<UInt, Int> = synchronized(lock) {
+        val streamId: UInt = synchronized(lock) {
             if (closed) {
                 throw closeError ?: HostRpcException("unavailable", "Data lane is closed")
             }
@@ -449,24 +469,39 @@ class StreamMux(
                 deferred = deferred,
                 timer = timer,
             )
-            id to (streams.size + pendingOpens.size)
+            id
         }
 
-        val (streamId, count) = allocated
-        onActiveCountChange?.invoke(count)
-
         try {
-            transport.sendJson(DataLaneControlMessage.Open(streamId, target, window, meta))
-        } catch (_: Throwable) {
-            failPendingOpen(
-                id = streamId,
-                error = HostRpcException("unavailable", "Failed sending lane.open"),
-                sendCancel = false,
-            )
+            notifyActiveCount()
+        } catch (t: Throwable) {
+            val removed = removePendingOpen(streamId)
+            removed?.timer?.cancel()
+            removed?.deferred?.cancel()
+            throw t
         }
 
         return try {
-            deferred.await()
+            try {
+                transport.sendJson(DataLaneControlMessage.Open(streamId, target, window, meta))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                val err = HostRpcException("unavailable", "Failed sending lane.open")
+                if (!failPendingOpen(id = streamId, error = err, sendCancel = false)) {
+                    val opened = synchronized(lock) { streams[streamId] }
+                    if (opened != null) {
+                        opened.cancel(err)
+                        throw err
+                    }
+                }
+            }
+
+            val stream = deferred.await()
+            // `CompletableDeferred.await()` returns via its fast path without checking caller
+            // cancellation when `handleAckOk()` completed `deferred` before suspension.
+            currentCoroutineContext().ensureActive()
+            stream
         } catch (e: CancellationException) {
             cancelPendingOpen(streamId)
             throw e
@@ -503,7 +538,9 @@ class StreamMux(
                 synchronized(lock) { streams[message.stream] }?.deliverRemoteEnd()
             }
             is DataLaneControlMessage.Cancel -> {
-                val pending = removePendingOpen(message.stream)
+                val (pending, stream) = synchronized(lock) {
+                    pendingOpens.remove(message.stream) to streams[message.stream]
+                }
                 if (pending != null) {
                     pending.timer.cancel()
                     notifyActiveCount()
@@ -512,7 +549,7 @@ class StreamMux(
                     )
                     return
                 }
-                synchronized(lock) { streams[message.stream] }?.finalize(message.error)
+                stream?.finalize(message.error)
             }
         }
     }
@@ -544,15 +581,15 @@ class StreamMux(
         for (stream in activeStreams) {
             stream.finalize(error)
         }
-        onActiveCountChange?.invoke(0)
+        notifyActiveCount()
     }
 
     internal fun removeStream(id: UInt) {
-        val newCount = synchronized(lock) {
-            if (streams.remove(id) == null) null else (streams.size + pendingOpens.size)
+        val removed = synchronized(lock) {
+            streams.remove(id) != null
         }
-        if (newCount != null) {
-            onActiveCountChange?.invoke(newCount)
+        if (removed) {
+            notifyActiveCount()
         }
     }
 
@@ -611,18 +648,26 @@ class StreamMux(
                     creditThreshold = effectiveThreshold,
                     mux = this,
                 )
-                val count = synchronized(lock) {
-                    if (closed) null else {
+                val accepted = synchronized(lock) {
+                    if (closed) false else {
                         streams[msg.stream] = stream
-                        streams.size + pendingOpens.size
+                        true
                     }
                 }
-                if (count == null) {
+                if (!accepted) {
                     stream.finalize(HostRpcException("unavailable", "Data lane closed"))
                     stream
                 } else {
-                    runCatching { transport.sendJson(DataLaneControlMessage.AckOk(msg.stream, recvWindow)) }
-                    onActiveCountChange?.invoke(count)
+                    val sent = runCatching {
+                        transport.sendJson(DataLaneControlMessage.AckOk(msg.stream, recvWindow))
+                    }.isSuccess
+                    if (sent) {
+                        notifyActiveCount()
+                    } else {
+                        stream.finalize(
+                            HostRpcException("unavailable", "Failed sending lane.ack for stream ${msg.stream}"),
+                        )
+                    }
                     stream
                 }
             },
@@ -634,9 +679,16 @@ class StreamMux(
     }
 
     private fun handleAckOk(streamId: UInt, peerWindow: Int) {
+        var sendStaleCancel = false
         val resolved = synchronized(lock) {
             if (closed) return@synchronized null
-            val pending = pendingOpens.remove(streamId) ?: return@synchronized null
+            val pending = pendingOpens.remove(streamId)
+            if (pending == null) {
+                if (role.isLocalStreamId(streamId) && streamId !in streams) {
+                    sendStaleCancel = true
+                }
+                return@synchronized null
+            }
             val stream = MuxStream(
                 id = streamId,
                 target = pending.target,
@@ -647,11 +699,17 @@ class StreamMux(
                 mux = this,
             )
             streams[streamId] = stream
-            Triple(pending, stream, streams.size + pendingOpens.size)
-        } ?: return
-        val (pending, stream, count) = resolved
+            pending to stream
+        }
+        if (resolved == null) {
+            if (sendStaleCancel) {
+                runCatching { transport.sendJson(DataLaneControlMessage.Cancel(streamId, null)) }
+            }
+            return
+        }
+        val (pending, stream) = resolved
         pending.timer.cancel()
-        onActiveCountChange?.invoke(count)
+        notifyActiveCount()
         pending.deferred.complete(stream)
     }
 
@@ -665,27 +723,69 @@ class StreamMux(
     }
 
     private fun cancelPendingOpen(id: UInt) {
-        val pending = removePendingOpen(id) ?: return
-        pending.timer.cancel()
-        notifyActiveCount()
-        runCatching { transport.sendJson(DataLaneControlMessage.Cancel(id, null)) }
-        pending.deferred.cancel()
+        val (pending, openedStream) = synchronized(lock) {
+            pendingOpens.remove(id) to streams[id]
+        }
+        if (pending != null) {
+            pending.timer.cancel()
+            notifyActiveCount()
+            runCatching { transport.sendJson(DataLaneControlMessage.Cancel(id, null)) }
+            pending.deferred.cancel()
+        } else {
+            openedStream?.cancel()
+        }
     }
 
-    private fun failPendingOpen(id: UInt, error: HostRpcException, sendCancel: Boolean) {
-        val pending = removePendingOpen(id) ?: return
+    private fun failPendingOpen(id: UInt, error: HostRpcException, sendCancel: Boolean): Boolean {
+        val pending = removePendingOpen(id) ?: return false
         pending.timer.cancel()
         notifyActiveCount()
         if (sendCancel) {
             runCatching { transport.sendJson(DataLaneControlMessage.Cancel(id, error)) }
         }
         pending.deferred.completeExceptionally(error)
+        return true
     }
 
     private fun removePendingOpen(id: UInt): PendingOpen? = synchronized(lock) { pendingOpens.remove(id) }
 
+    /**
+     * Serializes `onActiveCountChange` outside [lock] while reading the live count, so an earlier
+     * stale `count > 0` callback (for example from a racing `handleAckOk` or `openStream`) can
+     * never overwrite a newer `0` transition and cancel [ClientDataLane]'s idle timer.
+     */
     private fun notifyActiveCount() {
-        onActiveCountChange?.invoke(activeCount)
+        val listener = onActiveCountChange ?: return
+        var nextCount = synchronized(lock) {
+            val current = streams.size + pendingOpens.size
+            if (notifyingActiveCount || current == notifiedActiveCount) {
+                return
+            }
+            notifyingActiveCount = true
+            notifiedActiveCount = current
+            current
+        }
+        while (true) {
+            try {
+                listener(nextCount)
+            } catch (t: Throwable) {
+                synchronized(lock) {
+                    notifiedActiveCount = -1
+                    notifyingActiveCount = false
+                }
+                throw t
+            }
+            nextCount = synchronized(lock) {
+                val current = streams.size + pendingOpens.size
+                if (current != notifiedActiveCount) {
+                    notifiedActiveCount = current
+                    current
+                } else {
+                    notifyingActiveCount = false
+                    return
+                }
+            }
+        }
     }
 }
 

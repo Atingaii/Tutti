@@ -1,8 +1,13 @@
 package cn.sparkon.tutti.ui.requests
+import cn.sparkon.tutti.ui.common.AnswerRow
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import android.annotation.SuppressLint
+import android.util.Base64
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,7 +84,11 @@ import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
+import cn.sparkon.tutti.theme.LocalFontPreference
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.ThemeFontPreference
+import cn.sparkon.tutti.theme.toCssFontFamily
+import cn.sparkon.tutti.ui.artifacts.artifactKindPalette
 import cn.sparkon.tutti.ui.common.AttentionDot
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.DropdownMenu
@@ -89,6 +98,11 @@ import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.applyKettuSandboxDefaults
+import cn.sparkon.tutti.ui.common.injectSandboxedHtmlHead
+import cn.sparkon.tutti.ui.common.isSafeInlinePreviewScheme
+import cn.sparkon.tutti.ui.common.sandboxForbiddenResponse
+import cn.sparkon.tutti.ui.common.sandboxHtmlResponse
 import cn.sparkon.tutti.ui.hosts.HostBanner
 import cn.sparkon.tutti.ui.session.imageBlobCacheKey
 import cn.sparkon.tutti.ui.session.sessionBlobCache
@@ -104,6 +118,8 @@ import sh.kettu.kit.model.DecisionOption
 import sh.kettu.kit.model.DecisionOptionPreview
 import sh.kettu.kit.model.DecisionStatus
 import sh.kettu.kit.model.ThreadRequest
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 // ============================================================================
@@ -125,21 +141,26 @@ internal fun DecisionPreviewView(
     val hostState = host?.state?.collectAsState()?.value
     val connected = hostState?.linkVisual == HostLinkVisual.Online
 
-    val blobId = when (val p = option.preview) {
-        is DecisionOptionPreview.Image -> p.blobId
-        else -> fallbackImage?.blobId
-    }
+    val blobId = option.preview?.effectivePngBlob ?: fallbackImage?.effectiveBlobId
+    val inlineImageData = if (blobId.isNullOrBlank()) fallbackImage?.effectiveInlineData else null
     val artifactId = (option.preview as? DecisionOptionPreview.Artifact)?.artifactId
-    val inlineHtml = (option.preview as? DecisionOptionPreview.Html)?.html
+    val htmlPreview = option.preview as? DecisionOptionPreview.Html
+    val inlineHtml = htmlPreview?.html
+    val htmlBlobId = if (blobId.isNullOrBlank() && inlineHtml.isNullOrBlank()) htmlPreview?.htmlBlob else null
 
     val cacheKey = remember(host?.id, sessionId, blobId) {
         if (host != null && !blobId.isNullOrBlank()) imageBlobCacheKey(host.id, sessionId, blobId) else null
     }
-    var imageBytes by remember(cacheKey) { mutableStateOf(cacheKey?.let { sessionBlobCache.get(it) }) }
+    var imageBytes by remember(cacheKey, inlineImageData) {
+        val initial = cacheKey?.let { sessionBlobCache.get(it) }
+            ?: inlineImageData?.let { raw -> runCatching { Base64.decode(raw, Base64.DEFAULT) }.getOrNull() }
+        mutableStateOf(initial)
+    }
+    var fetchedHtml by remember(host?.id, sessionId, htmlBlobId) { mutableStateOf<String?>(null) }
     var artifact by remember(host?.id, artifactId) { mutableStateOf<ArtifactSummary?>(null) }
-    var loading by remember(cacheKey, artifactId) { mutableStateOf(false) }
+    var loading by remember(cacheKey, artifactId, htmlBlobId) { mutableStateOf(false) }
 
-    LaunchedEffect(host?.id, sessionId, blobId, artifactId, connected) {
+    LaunchedEffect(host?.id, sessionId, blobId, htmlBlobId, artifactId, connected) {
         if (host == null || !connected) return@LaunchedEffect
         if (!blobId.isNullOrBlank() && imageBytes == null) {
             loading = true
@@ -151,6 +172,13 @@ internal fun DecisionPreviewView(
             loading = false
             return@LaunchedEffect
         }
+        if (!htmlBlobId.isNullOrBlank() && fetchedHtml == null) {
+            loading = true
+            runCatching { host.client.blob(sessionId, htmlBlobId).bytes.toString(Charsets.UTF_8) }
+                .onSuccess { fetchedHtml = it }
+            loading = false
+            return@LaunchedEffect
+        }
         if (!artifactId.isNullOrBlank() && artifact == null) {
             loading = true
             runCatching { host.client.artifacts(deleted = false).firstOrNull { it.id == artifactId } }
@@ -158,6 +186,7 @@ internal fun DecisionPreviewView(
             loading = false
         }
     }
+    val effectiveHtml = inlineHtml ?: fetchedHtml
 
     Box(
         modifier = modifier
@@ -182,15 +211,16 @@ internal fun DecisionPreviewView(
                 )
             }
             artifact != null -> {
+                val kindPal = artifactKindPalette(artifact!!.kind)
                 Column(
                     modifier = Modifier.padding(if (compact) 4.dp else 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp),
                 ) {
                     KettuIconView(
-                        icon = KettuIcon.Artifacts,
+                        icon = kindPal.symbolIcon,
                         size = if (compact) 13.dp else 20.dp,
-                        tint = colors.control,
+                        tint = kindPal.color,
                     )
                     if (!compact) {
                         Text(
@@ -204,8 +234,8 @@ internal fun DecisionPreviewView(
                     }
                 }
             }
-            !inlineHtml.isNullOrBlank() -> {
-                DecisionHtmlPreview(html = inlineHtml, modifier = Modifier.fillMaxSize())
+            !effectiveHtml.isNullOrBlank() -> {
+                DecisionHtmlPreview(html = effectiveHtml, modifier = Modifier.fillMaxSize())
             }
             loading -> {
                 DotMatrix(
@@ -249,34 +279,126 @@ internal fun DecisionPreviewView(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+internal const val DECISION_PREVIEW_SANDBOX_HOST = "kettu-decision-preview.local"
+internal const val DECISION_PREVIEW_SANDBOX_URL = "https://$DECISION_PREVIEW_SANDBOX_HOST/preview.html"
+
+internal const val DECISION_PREVIEW_CSP =
+    "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; " +
+        "img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; " +
+        "object-src 'none'; form-action 'none'; base-uri 'none'"
+
+/** Interception decision for [DecisionHtmlPreview]. */
+internal enum class DecisionPreviewInterceptDecision {
+    SERVE_DOCUMENT,
+    PASS_THROUGH,
+    BLOCK,
+}
+
+/** Classifies a request from [DecisionHtmlPreview], allowing only the virtual document and inline schemes. */
+internal fun planDecisionPreviewIntercept(
+    scheme: String?,
+    host: String?,
+    port: Int,
+    encodedPath: String?,
+): DecisionPreviewInterceptDecision {
+    val lowerScheme = scheme?.lowercase(Locale.ROOT)
+    if (
+        lowerScheme == "https" &&
+        host.equals(DECISION_PREVIEW_SANDBOX_HOST, ignoreCase = true) &&
+        (port == -1 || port == 443) &&
+        encodedPath == "/preview.html"
+    ) {
+        return DecisionPreviewInterceptDecision.SERVE_DOCUMENT
+    }
+    return if (isSafeInlinePreviewScheme(lowerScheme)) {
+        DecisionPreviewInterceptDecision.PASS_THROUGH
+    } else {
+        DecisionPreviewInterceptDecision.BLOCK
+    }
+}
+
+/** Assembles a script-free, offline-CSP HTML document for a decision option preview. */
+internal fun buildSandboxedDecisionHtmlDocument(
+    rawHtml: String,
+    fontPreference: ThemeFontPreference = ThemeFontPreference.Default,
+): String {
+    val headInjection = """
+        <meta http-equiv="Content-Security-Policy" content="$DECISION_PREVIEW_CSP">
+        <meta http-equiv="x-dns-prefetch-control" content="off">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body{margin:0;padding:8px;background:transparent;font-family:${fontPreference.toCssFontFamily()};overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:100%;box-sizing:border-box;}</style>
+    """.trimIndent()
+    return injectSandboxedHtmlHead(
+        html = rawHtml,
+        headContent = headInjection,
+        fragmentHeadPrefix = """<meta charset="utf-8">""",
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 private fun DecisionHtmlPreview(
     html: String,
     modifier: Modifier = Modifier,
 ) {
-    val doc = remember(html) {
-        """
-        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>html,body{margin:0;padding:8px;background:transparent;font-family:sans-serif;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:100%;box-sizing:border-box;}</style>
-        </head><body>$html</body></html>
-        """.trimIndent()
+    val fontPreference = LocalFontPreference.current
+    val doc = remember(html, fontPreference) {
+        buildSandboxedDecisionHtmlDocument(rawHtml = html, fontPreference = fontPreference)
     }
+    val docBytesRef = remember { AtomicReference(doc.toByteArray(Charsets.UTF_8)) }
+    docBytesRef.set(doc.toByteArray(Charsets.UTF_8))
+    var lastLoadedDoc by remember { mutableStateOf<String?>(null) }
+
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
-                settings.javaScriptEnabled = false
-                settings.allowFileAccess = false
-                settings.allowContentAccess = false
+                settings.applyKettuSandboxDefaults(
+                    javaScriptEnabled = false,
+                    domStorageEnabled = false,
+                    blockNetworkLoads = true,
+                    allowFileAccess = false,
+                    allowFileAccessFromFileURLs = false,
+                )
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
                 setOnTouchListener { _, _ -> true }
-                loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val uri = request?.url ?: return sandboxForbiddenResponse()
+                        return when (
+                            planDecisionPreviewIntercept(
+                                scheme = uri.scheme,
+                                host = uri.host,
+                                port = uri.port,
+                                encodedPath = uri.encodedPath,
+                            )
+                        ) {
+                            DecisionPreviewInterceptDecision.SERVE_DOCUMENT ->
+                                sandboxHtmlResponse(docBytesRef.get(), DECISION_PREVIEW_CSP)
+                            DecisionPreviewInterceptDecision.PASS_THROUGH -> null
+                            DecisionPreviewInterceptDecision.BLOCK -> sandboxForbiddenResponse()
+                        }
+                    }
+                }
+                lastLoadedDoc = doc
+                loadUrl(DECISION_PREVIEW_SANDBOX_URL)
             }
         },
         update = { webView ->
-            webView.loadDataWithBaseURL(null, doc, "text/html", "utf-8", null)
+            if (lastLoadedDoc != doc) {
+                lastLoadedDoc = doc
+                webView.loadUrl(DECISION_PREVIEW_SANDBOX_URL)
+            }
+        },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.destroy()
         },
         modifier = modifier,
     )
@@ -297,6 +419,7 @@ internal fun DecisionThreadCard(
     onSelectOption: (String) -> Unit,
     onOpenCompare: () -> Unit,
     onJumpToDock: (() -> Unit)? = null,
+    onPick: ((String) -> Unit)? = null,
     onToast: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -358,7 +481,7 @@ internal fun DecisionThreadCard(
                 )
             }
 
-            val promptText = entry.prompt
+            val promptText = entry.effectiveContext
             if (!promptText.isNullOrBlank()) {
                 Text(
                     text = promptText,
@@ -377,7 +500,7 @@ internal fun DecisionThreadCard(
                     ordered.forEachIndexed { idx, option ->
                         val selected = option.id == selectedOptionId
                         val letter = entry.optionLetter(option.id)
-                        val fallback = if (option.preview == null) entry.fallbackImages?.getOrNull(idx) else null
+                        val fallback = entry.fallbackImageFor(option.id, idx)
                         val tileShape = RoundedCornerShape(10.dp)
                         Column(
                             modifier = Modifier
@@ -463,6 +586,17 @@ internal fun DecisionThreadCard(
                             .clickable(onClick = onJumpToDock)
                             .padding(horizontal = 6.dp, vertical = 3.dp),
                     )
+                } else if (onPick != null) {
+                    val chosen = ordered.firstOrNull { it.id == selectedOptionId } ?: ordered.firstOrNull()
+                    if (chosen != null) {
+                        KettuButton(
+                            text = KettuStrings.tf("Pick %@ and go", entry.shortLabel(chosen)),
+                            style = KettuButtonStyle.Primary,
+                            icon = KettuIcon.Check,
+                            compact = true,
+                            onClick = { onPick(chosen.id) },
+                        )
+                    }
                 }
             }
         }
@@ -483,7 +617,7 @@ internal fun DecisionDoneLine(
     val connected = hostState.linkVisual == HostLinkVisual.Online
 
     var nowMs by remember(entry.id) { mutableLongStateOf(System.currentTimeMillis()) }
-    val undoUntilMs = entry.answer?.undoUntil
+    val undoUntilMs = entry.answer?.undoUntil?.let(hostState::phoneTime)
     LaunchedEffect(entry.id, undoUntilMs) {
         val until = undoUntilMs ?: return@LaunchedEffect
         while (isActive && System.currentTimeMillis().toDouble() < until) {
@@ -512,6 +646,8 @@ internal fun DecisionDoneLine(
         DecisionStatus.ANSWERED -> when (entry.answer?.kind) {
             DecisionAnswerKind.PICK -> if (pickedOption != null) {
                 KettuStrings.tf("Picked %@", entry.shortLabel(pickedOption))
+            } else if (!entry.answer?.optionLabel.isNullOrBlank()) {
+                KettuStrings.tf("Picked %@", entry.answer!!.optionLabel!!)
             } else {
                 KettuStrings.t("Picked an option")
             }
@@ -531,7 +667,7 @@ internal fun DecisionDoneLine(
         else -> null
     }
     val deviceName = entry.answer?.device?.name?.takeIf { it.isNotBlank() && it != hostState.deviceName }
-    val canUndo = entry.canUndo(nowMs = nowMs.toDouble())
+    val canUndo = entry.canUndo(nowMs = hostState.hostNow(nowMs))
 
     KettuCard(
         modifier = modifier
@@ -664,7 +800,7 @@ internal fun DecisionDockBody(
                     selected = option.id == selectedOption?.id,
                     sessionId = sessionId.orEmpty(),
                     host = host,
-                    fallbackImage = if (option.preview == null) entry.fallbackImages?.getOrNull(idx) else null,
+                    fallbackImage = entry.fallbackImageFor(option.id, idx),
                     onClick = { choose(option.id) },
                 )
             }
@@ -726,10 +862,7 @@ internal fun DecisionDockBody(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        AnswerRow {
             KettuButton(
                 text = KettuStrings.t("None of these"),
                 icon = KettuIcon.Close,
@@ -1090,6 +1223,7 @@ internal fun DecisionCompareSheet(
                                     letter = entry.optionLetter(rightOption.id),
                                     sessionId = sessionId,
                                     host = host,
+                                    fallbackImage = entry.fallbackImageFor(rightOption.id, ordered.indexOf(rightOption)),
                                     modifier = Modifier.fillMaxSize(),
                                 )
 
@@ -1105,6 +1239,7 @@ internal fun DecisionCompareSheet(
                                         letter = entry.optionLetter(leftOption.id),
                                         sessionId = sessionId,
                                         host = host,
+                                        fallbackImage = entry.fallbackImageFor(leftOption.id, ordered.indexOf(leftOption)),
                                         modifier = Modifier.size(fullWidth, fullHeight),
                                     )
                                 }
@@ -1170,6 +1305,7 @@ internal fun DecisionCompareSheet(
                                             letter = entry.optionLetter(opt.id),
                                             sessionId = sessionId,
                                             host = host,
+                                            fallbackImage = entry.fallbackImageFor(opt.id, ordered.indexOf(opt)),
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                         CompareStagePill(
@@ -1198,6 +1334,7 @@ internal fun DecisionCompareSheet(
                                     letter = entry.optionLetter(active.id),
                                     sessionId = sessionId,
                                     host = host,
+                                    fallbackImage = entry.fallbackImageFor(active.id, ordered.indexOf(active)),
                                     modifier = Modifier.fillMaxSize(),
                                 )
                                 Row(
@@ -1232,7 +1369,7 @@ internal fun DecisionCompareSheet(
                         selected = option.id == selectedOption?.id,
                         sessionId = sessionId,
                         host = host,
-                        fallbackImage = if (option.preview == null) entry.fallbackImages?.getOrNull(idx) else null,
+                        fallbackImage = entry.fallbackImageFor(option.id, idx),
                         onClick = {
                             onSelectOption(option.id)
                             if (option.id != leftId) rightId = option.id

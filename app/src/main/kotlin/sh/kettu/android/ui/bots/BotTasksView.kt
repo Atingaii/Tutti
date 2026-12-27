@@ -57,6 +57,8 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.formatModelChoiceLabel
+import cn.sparkon.tutti.app.work
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -70,9 +72,11 @@ import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.SwipeRevealRow
 import cn.sparkon.tutti.ui.common.SwipeRowAction
+import cn.sparkon.tutti.ui.common.swipeRevealSemantics
 import cn.sparkon.tutti.ui.session.SessionBackButton
 import sh.kettu.kit.model.BotChannelReplyWait
 import sh.kettu.kit.model.BotGrantAsk
@@ -168,11 +172,16 @@ fun BotTasksView(
                     } else {
                         KettuStrings.tf("Dismissed %lld tasks", ids.size.toLong())
                     }
-                    app.showToast(
+                    app.showAsyncToast(
                         message = msg,
                         actionLabel = KettuStrings.t("Undo"),
                         onAction = {
-                            scope.launch { host.unarchiveBotRequests(ids) }
+                            host.unarchiveBotRequests(ids)
+                                .onFailure { err ->
+                                    app.showToast(
+                                        err.message?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Undo failed"),
+                                    )
+                                }
                         },
                     )
                 }
@@ -191,11 +200,7 @@ fun BotTasksView(
 
     val bottomDockPadding = if (sections.notDone.isNotEmpty()) 116.dp else 28.dp
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.app),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -259,7 +264,7 @@ fun BotTasksView(
                         tint = colors.att,
                     )
                 }
-                items(grantAsks, key = { "grant_${it.id}" }) { ask ->
+                items(LazyListKeyUtils.deduplicateByKey(grantAsks) { it.id }, key = { "grant_${it.id}" }) { ask ->
                     BotGrantAskRow(
                         ask = ask,
                         onClick = {
@@ -272,13 +277,13 @@ fun BotTasksView(
                         },
                     )
                 }
-                items(channelReplies, key = { "creply_${it.id}" }) { reply ->
+                items(LazyListKeyUtils.deduplicateByKey(channelReplies) { it.id }, key = { "creply_${it.id}" }) { reply ->
                     BotChannelReplyWaitRow(
                         wait = reply,
                         onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, reply.chatId)) },
                     )
                 }
-                items(sections.needsYou, key = { "needs_${it.id}" }) { req ->
+                items(LazyListKeyUtils.deduplicateByKey(sections.needsYou) { it.id }, key = { "needs_${it.id}" }) { req ->
                     BotTaskRequestRow(
                         req = req,
                         highlight = true,
@@ -296,13 +301,13 @@ fun BotTasksView(
                         tint = colors.fox,
                     )
                 }
-                items(sections.running, key = { "run_${it.id}" }) { req ->
+                items(LazyListKeyUtils.deduplicateByKey(sections.running) { it.id }, key = { "run_${it.id}" }) { req ->
                     BotTaskRequestRow(
                         req = req,
                         onClick = { onNavigate(AppRoute.BotTaskDetail(host.id, bot.id, req.id)) },
                     )
                 }
-                items(runningHandoffs, key = { "ho_${it.id}" }) { handoff ->
+                items(LazyListKeyUtils.deduplicateByKey(runningHandoffs) { it.id }, key = { "ho_${it.id}" }) { handoff ->
                     BotRunningHandoffRow(
                         handoff = handoff,
                         targetBotName = hostState.bot(handoff.toBotId)?.name ?: handoff.toBotId,
@@ -320,7 +325,7 @@ fun BotTasksView(
                 item(key = "sec_queued") {
                     BotTaskSectionHeader(title = KettuStrings.t("Queued"), count = sections.queued.size)
                 }
-                items(sections.queued, key = { "q_${it.id}" }) { req ->
+                items(LazyListKeyUtils.deduplicateByKey(sections.queued) { it.id }, key = { "q_${it.id}" }) { req ->
                     BotTaskRequestRow(
                         req = req,
                         onClick = { onNavigate(AppRoute.BotTaskDetail(host.id, bot.id, req.id)) },
@@ -359,7 +364,7 @@ fun BotTasksView(
                         count = sections.waitingHost.size,
                     )
                 }
-                items(sections.waitingHost, key = { "wh_${it.id}" }) { req ->
+                items(LazyListKeyUtils.deduplicateByKey(sections.waitingHost) { it.id }, key = { "wh_${it.id}" }) { req ->
                     BotTaskRequestRow(
                         req = req,
                         onClick = { onNavigate(AppRoute.BotTaskDetail(host.id, bot.id, req.id)) },
@@ -397,7 +402,7 @@ fun BotTasksView(
                 item(key = "sec_done_today") {
                     BotTaskSectionHeader(title = KettuStrings.t("Done today"), count = sections.todayDone.size)
                 }
-                items(sections.todayDone, key = { "done_${it.id}" }) { req ->
+                items(LazyListKeyUtils.deduplicateByKey(sections.todayDone) { it.id }, key = { "done_${it.id}" }) { req ->
                     val cardShape = RoundedCornerShape(14.dp)
                     val actions = if (isOnline && req.canArchive) {
                         listOf(
@@ -416,7 +421,7 @@ fun BotTasksView(
                         onOpenedKeyChange = { openedSwipeKey = it },
                         trailingActions = actions,
                         contentBackground = colors.card,
-                        idleBackground = colors.app,
+                        idleBackground = Color.Transparent,
                         modifier = Modifier.clip(cardShape),
                     ) { isRevealed, close ->
                         BotTaskRequestRow(
@@ -792,6 +797,7 @@ private fun BotTaskRequestRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
+            .swipeRevealSemantics()
             .clickable(onClick = onClick),
     ) {
         Column(
@@ -1031,7 +1037,7 @@ private fun BotNotDoneSheet(
                     .height(340.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(items, key = { it.id }) { req ->
+                items(LazyListKeyUtils.deduplicateByKey(items) { it.id }, key = { "waiting_host_${it.id}" }) { req ->
                     BotTaskRequestRow(
                         req = req,
                         onClick = { onOpenTask(req) },
@@ -1307,7 +1313,7 @@ fun BotDoneIssuesScreen(
                             count = sec.requests.size,
                         )
                     }
-                    items(sec.requests, key = { it.id }) { req ->
+                    items(LazyListKeyUtils.deduplicateByKey(sec.requests) { it.id }, key = { "day_${sec.dayStartMs}_${it.id}" }) { req ->
                         BotTaskRequestRow(
                             req = req,
                             onClick = { onNavigate(AppRoute.BotTaskDetail(host.id, botId, req.id)) },
@@ -1332,7 +1338,7 @@ fun BotDoneIssuesScreen(
                     item(key = "chatgrp_${sec.id}") {
                         BotTaskSectionHeader(title = sec.title, count = sec.requests.size)
                     }
-                    items(sec.requests, key = { it.id }) { req ->
+                    items(LazyListKeyUtils.deduplicateByKey(sec.requests) { it.id }, key = { "chatgrp_${sec.id}_${it.id}" }) { req ->
                         BotTaskRequestRow(
                             req = req,
                             onClick = { onNavigate(AppRoute.BotTaskDetail(host.id, botId, req.id)) },
@@ -1533,9 +1539,7 @@ fun BotTaskDetailScreen(
                         Box(modifier = Modifier.padding(14.dp)) {
                             BotDeliveryDetailBlock(
                                 delivery = delivery,
-                                requestId = req.id,
-                                branch = req.branch,
-                                host = host,
+                                work = req.work(host),
                             )
                         }
                     }
@@ -1564,7 +1568,7 @@ fun BotTaskDetailScreen(
                     HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
                     BotDetailKeyValueRow(
                         KettuStrings.t("Agent"),
-                        listOfNotNull(req.agentId, req.model?.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        listOfNotNull(req.agentId, hostState.formatModelChoiceLabel(req.agentId, req.model)).joinToString(" · "),
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
                     BotDetailKeyValueRow(
@@ -1916,7 +1920,7 @@ fun BotWorkRecordScreen(
                     )
                 }
             } else {
-                items(filtered, key = { it.id }) { req ->
+                items(LazyListKeyUtils.deduplicateByKey(filtered) { it.id }, key = { "rec_${it.id}" }) { req ->
                     val earlierCount = earlierMap[req.id]?.size ?: 0
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         BotTaskRequestRow(

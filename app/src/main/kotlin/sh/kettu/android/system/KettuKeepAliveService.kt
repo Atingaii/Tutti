@@ -21,13 +21,78 @@ import androidx.core.content.ContextCompat
 import cn.sparkon.tutti.R
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.MainActivity
+import sh.kettu.kit.model.BotHandoffStatus
+import sh.kettu.kit.model.BotRequest
+import sh.kettu.kit.model.BotRequestStatus
+import sh.kettu.kit.model.BotStatus
+import sh.kettu.kit.model.BotView
 
 /**
  * 纯逻辑：判断是否需要开启或保持后台长连接保活服务。
  * 仅在“允许应用通知 + 用户开启后台保活 + 具备通知权限 + 应用处于后台 + 存在运行中会话或待处理请求”同时成立时才启动，
  * 回到前台、权限缺失、关闭开关或所有会话空闲后立即停止，避免常驻耗电与系统限制异常。
  */
+/** Active Bot work counts on one host not already covered by local running/waiting sessions. */
+internal data class BotWorkKeepAliveCounts(
+    val runningWork: Int = 0,
+    val waitingWork: Int = 0,
+) {
+    val total: Int get() = runningWork + waitingWork
+}
+
 internal object KeepAlivePolicy {
+    fun countActiveBotWork(
+        bots: List<BotView>,
+        botRequests: List<BotRequest>,
+        localRunningSessionIds: Set<String> = emptySet(),
+        localWaitingSessionIds: Set<String> = emptySet(),
+        localBotSessionOwners: Map<String, String> = emptyMap(),
+    ): BotWorkKeepAliveCounts {
+        var running = 0
+        var waiting = 0
+        val countedRequestsByBot = HashMap<String, Int>()
+        val localCoveredByBot = HashMap<String, Int>()
+        for ((sessionId, botId) in localBotSessionOwners) {
+            if (sessionId in localRunningSessionIds || sessionId in localWaitingSessionIds) {
+                localCoveredByBot[botId] = (localCoveredByBot[botId] ?: 0) + 1
+            }
+        }
+
+        // Count active Bot work items (`received`, `queued`, `running`, `waiting_user`),
+        // excluding offline `waiting_host` items and finished delivered worktrees.
+        for (req in botRequests) {
+            if (req.archivedAt != null || !req.supersededBy.isNullOrBlank()) continue
+            if (!req.status.isWorking) continue
+            countedRequestsByBot[req.botId] = (countedRequestsByBot[req.botId] ?: 0) + 1
+            val coveredLocally = req.targetHostId == null &&
+                req.sessionId != null &&
+                (req.sessionId in localRunningSessionIds || req.sessionId in localWaitingSessionIds)
+            if (coveredLocally) continue
+            if (req.status == BotRequestStatus.WaitingUser) {
+                waiting += 1
+            } else {
+                running += 1
+            }
+        }
+
+        for (bot in bots) {
+            val runningHandoffs = bot.handoffs.orEmpty().count { it.status == BotHandoffStatus.RUNNING }
+            running += runningHandoffs
+            val reportedActive = maxOf(bot.activeCount, if (bot.status == BotStatus.RUNNING) 1 else 0)
+            val alreadyAccounted = maxOf(
+                countedRequestsByBot[bot.id] ?: 0,
+                localCoveredByBot[bot.id] ?: 0,
+            ) + runningHandoffs
+            if (reportedActive > alreadyAccounted) {
+                running += reportedActive - alreadyAccounted
+            }
+        }
+        return BotWorkKeepAliveCounts(runningWork = running, waitingWork = waiting)
+    }
+
+    fun hasActiveBotWork(bots: List<BotView>, botRequests: List<BotRequest>): Boolean =
+        countActiveBotWork(bots = bots, botRequests = botRequests).total > 0
+
     fun shouldRun(
         notificationsEnabled: Boolean = true,
         featureEnabled: Boolean,
@@ -35,12 +100,71 @@ internal object KeepAlivePolicy {
         inBackground: Boolean,
         runningSessions: Int,
         waitingRequests: Int,
+        manuallyStopped: Boolean = false,
+        holdsForBackgroundTasks: Boolean = false,
+        activeBotWork: Int = 0,
     ): Boolean =
         notificationsEnabled &&
             featureEnabled &&
             hasNotificationPermission &&
             inBackground &&
-            (runningSessions > 0 || waitingRequests > 0)
+            !manuallyStopped &&
+            (runningSessions > 0 || waitingRequests > 0 || activeBotWork > 0 || holdsForBackgroundTasks)
+
+    /** Returns true when [host] has a live snapshot and is either online or within [offlineGraceMs]. */
+    fun isHostEligibleForBackgroundKeepAlive(
+        hasLiveListsSnapshot: Boolean,
+        isOnline: Boolean,
+        disconnectedAtMs: Long?,
+        nowMs: Long,
+        offlineGraceMs: Long = LiveUpdateReducer.OFFLINE_GRACE_MS,
+    ): Boolean {
+        if (!hasLiveListsSnapshot) return false
+        if (isOnline) return true
+        val disconnectedAt = disconnectedAtMs ?: return false
+        return (nowMs - disconnectedAt) < offlineGraceMs
+    }
+
+    /**
+     * Returns whether a specific host's [sh.kettu.kit.remote.RemoteChannel] should stay active and
+     * auto-reconnect in the background while sessions are running or waiting for approval.
+     */
+    fun shouldKeepHostConnectedInBackground(
+        featureEnabled: Boolean,
+        hostRunningSessions: Int,
+        hostWaitingRequests: Int,
+        hostEligible: Boolean,
+        manuallyStopped: Boolean = false,
+        holdsForBackgroundTasks: Boolean = false,
+        hostActiveBotWork: Int = 0,
+    ): Boolean =
+        featureEnabled &&
+            !manuallyStopped &&
+            hostEligible &&
+            (hostRunningSessions > 0 || hostWaitingRequests > 0 || hostActiveBotWork > 0 || holdsForBackgroundTasks)
+
+    /**
+     * Returns the earliest remaining delay (ms) until an offline active host exits [offlineGraceMs]
+     * while backgrounded, or null when no re-sync timer is needed.
+     */
+    fun nextOfflineGraceExpiryDelayMs(
+        featureEnabled: Boolean,
+        manuallyStopped: Boolean,
+        inBackground: Boolean,
+        offlineDisconnectedAtMs: List<Long>,
+        nowMs: Long,
+        offlineGraceMs: Long = LiveUpdateReducer.OFFLINE_GRACE_MS,
+    ): Long? {
+        if (!featureEnabled || manuallyStopped || !inBackground) return null
+        var earliestRemaining: Long? = null
+        for (disconnectedAt in offlineDisconnectedAtMs) {
+            val remaining = (disconnectedAt + offlineGraceMs) - nowMs
+            if (remaining > 0L) {
+                earliestRemaining = if (earliestRemaining == null) remaining else minOf(earliestRemaining, remaining)
+            }
+        }
+        return earliestRemaining
+    }
 }
 
 /** 保活服务生命周期状态。 */
@@ -51,11 +175,13 @@ internal sealed interface KeepAliveState {
         val runningCount: Int,
         val waitingCount: Int,
         val cancelPending: Boolean = false,
+        val botWorkCount: Int = 0,
     ) : KeepAliveState
 
     data class Running(
         val runningCount: Int,
         val waitingCount: Int,
+        val botWorkCount: Int = 0,
     ) : KeepAliveState
 }
 
@@ -66,11 +192,13 @@ internal sealed interface KeepAliveSyncAction {
     data class StartService(
         val runningCount: Int,
         val waitingCount: Int,
+        val botWorkCount: Int = 0,
     ) : KeepAliveSyncAction
 
     data class UpdateNotification(
         val runningCount: Int,
         val waitingCount: Int,
+        val botWorkCount: Int = 0,
     ) : KeepAliveSyncAction
 
     data object StopService : KeepAliveSyncAction
@@ -81,10 +209,12 @@ internal sealed interface KeepAliveCommandAction {
     data class PromoteToForeground(
         val runningCount: Int,
         val waitingCount: Int,
+        val botWorkCount: Int = 0,
     ) : KeepAliveCommandAction
 
     data class StopSelf(
         val wasForeground: Boolean,
+        val mustSatisfyForegroundContract: Boolean = false,
     ) : KeepAliveCommandAction
 }
 
@@ -110,6 +240,7 @@ internal class KeepAliveStateMachine {
         allowStart: Boolean,
         runningCount: Int,
         waitingCount: Int,
+        botWorkCount: Int = 0,
     ): KeepAliveSyncAction {
         val current = state
         if (!shouldRun) {
@@ -129,11 +260,19 @@ internal class KeepAliveStateMachine {
 
         return when (current) {
             is KeepAliveState.Running -> {
-                if (current.runningCount != runningCount || current.waitingCount != waitingCount) {
-                    state = KeepAliveState.Running(runningCount = runningCount, waitingCount = waitingCount)
+                if (current.runningCount != runningCount ||
+                    current.waitingCount != waitingCount ||
+                    current.botWorkCount != botWorkCount
+                ) {
+                    state = KeepAliveState.Running(
+                        runningCount = runningCount,
+                        waitingCount = waitingCount,
+                        botWorkCount = botWorkCount,
+                    )
                     KeepAliveSyncAction.UpdateNotification(
                         runningCount = runningCount,
                         waitingCount = waitingCount,
+                        botWorkCount = botWorkCount,
                     )
                 } else {
                     KeepAliveSyncAction.NoOp
@@ -145,6 +284,7 @@ internal class KeepAliveStateMachine {
                     runningCount = runningCount,
                     waitingCount = waitingCount,
                     cancelPending = false,
+                    botWorkCount = botWorkCount,
                 )
                 KeepAliveSyncAction.NoOp
             }
@@ -154,10 +294,12 @@ internal class KeepAliveStateMachine {
                         runningCount = runningCount,
                         waitingCount = waitingCount,
                         cancelPending = false,
+                        botWorkCount = botWorkCount,
                     )
                     KeepAliveSyncAction.StartService(
                         runningCount = runningCount,
                         waitingCount = waitingCount,
+                        botWorkCount = botWorkCount,
                     )
                 } else {
                     // 已进入深后台且当前未运行，不尝试新起服务
@@ -179,31 +321,47 @@ internal class KeepAliveStateMachine {
         isStopAction: Boolean,
         fallbackRunning: Int,
         fallbackWaiting: Int,
+        startedAsForeground: Boolean = false,
+        fallbackBotWork: Int = 0,
     ): KeepAliveCommandAction {
         val current = state
         if (isStopAction) {
             state = KeepAliveState.Idle
-            return KeepAliveCommandAction.StopSelf(wasForeground = current is KeepAliveState.Running)
+            val wasFg = current is KeepAliveState.Running
+            return KeepAliveCommandAction.StopSelf(
+                wasForeground = wasFg,
+                mustSatisfyForegroundContract = startedAsForeground && !wasFg,
+            )
         }
         return when (current) {
-            KeepAliveState.Idle -> KeepAliveCommandAction.StopSelf(wasForeground = false)
+            KeepAliveState.Idle -> KeepAliveCommandAction.StopSelf(
+                wasForeground = false,
+                mustSatisfyForegroundContract = startedAsForeground,
+            )
             is KeepAliveState.Starting -> {
                 if (current.cancelPending) {
                     state = KeepAliveState.Idle
-                    KeepAliveCommandAction.StopSelf(wasForeground = false)
+                    KeepAliveCommandAction.StopSelf(
+                        wasForeground = false,
+                        mustSatisfyForegroundContract = startedAsForeground,
+                    )
                 } else {
-                    val hasStoredCounts = current.runningCount > 0 || current.waitingCount > 0
+                    val hasStoredCounts =
+                        current.runningCount > 0 || current.waitingCount > 0 || current.botWorkCount > 0
                     KeepAliveCommandAction.PromoteToForeground(
                         runningCount = if (hasStoredCounts) current.runningCount else fallbackRunning,
                         waitingCount = if (hasStoredCounts) current.waitingCount else fallbackWaiting,
+                        botWorkCount = if (hasStoredCounts) current.botWorkCount else fallbackBotWork,
                     )
                 }
             }
             is KeepAliveState.Running -> {
-                val hasStoredCounts = current.runningCount > 0 || current.waitingCount > 0
+                val hasStoredCounts =
+                    current.runningCount > 0 || current.waitingCount > 0 || current.botWorkCount > 0
                 KeepAliveCommandAction.PromoteToForeground(
                     runningCount = if (hasStoredCounts) current.runningCount else fallbackRunning,
                     waitingCount = if (hasStoredCounts) current.waitingCount else fallbackWaiting,
+                    botWorkCount = if (hasStoredCounts) current.botWorkCount else fallbackBotWork,
                 )
             }
         }
@@ -224,6 +382,7 @@ internal class KeepAliveStateMachine {
                     state = KeepAliveState.Running(
                         runningCount = current.runningCount,
                         waitingCount = current.waitingCount,
+                        botWorkCount = current.botWorkCount,
                     )
                     KeepAlivePromoteAction.KeepRunning
                 }
@@ -277,6 +436,8 @@ class KettuKeepAliveService : Service() {
         private const val ACTION_STOP = "cn.sparkon.tutti.keepalive.STOP"
         private const val EXTRA_RUNNING_COUNT = "running_count"
         private const val EXTRA_WAITING_COUNT = "waiting_count"
+        private const val EXTRA_BOT_WORK_COUNT = "bot_work_count"
+        private const val EXTRA_STARTED_AS_FOREGROUND = "started_as_foreground"
 
         /**
          * Supplies the active API 36+ Live Update notification so [KettuKeepAliveService] can attach
@@ -320,6 +481,11 @@ class KettuKeepAliveService : Service() {
             allowStart: Boolean,
             runningSessions: Int,
             waitingRequests: Int,
+            manuallyStopped: Boolean = false,
+            /** Whether [BackgroundTaskHold] still stays connected for background tasks, which do not count as running. */
+            holdsForBackgroundTasks: Boolean = false,
+            /** Active Bot work count not already covered by local running/waiting sessions. */
+            activeBotWork: Int = 0,
         ) {
             val shouldRun = KeepAlivePolicy.shouldRun(
                 notificationsEnabled = notificationsEnabled,
@@ -328,6 +494,9 @@ class KettuKeepAliveService : Service() {
                 inBackground = inBackground,
                 runningSessions = runningSessions,
                 waitingRequests = waitingRequests,
+                manuallyStopped = manuallyStopped,
+                holdsForBackgroundTasks = holdsForBackgroundTasks,
+                activeBotWork = activeBotWork,
             )
             val syncAction = synchronized(lock) {
                 val next = stateMachine.sync(
@@ -335,6 +504,7 @@ class KettuKeepAliveService : Service() {
                     allowStart = allowStart,
                     runningCount = runningSessions,
                     waitingCount = waitingRequests,
+                    botWorkCount = activeBotWork,
                 )
                 if (next is KeepAliveSyncAction.StopService) {
                     activeService = null
@@ -366,17 +536,22 @@ class KettuKeepAliveService : Service() {
          * notification. If keep-alive is still running, falls back to [NOTIFICATION_ID] cleanly.
          */
         fun detachIfUsing(notificationId: Int) {
-            val (service, runningCounts) = synchronized(lock) {
+            val (service, runningState) = synchronized(lock) {
                 val svc = activeService
                 if (svc == null || activeForegroundNotificationId != notificationId) {
                     return
                 }
                 val running = stateMachine.state as? KeepAliveState.Running
-                svc to (running?.let { it.runningCount to it.waitingCount })
+                svc to running
             }
-            if (runningCounts != null) {
+            if (runningState != null) {
                 ensureChannel(service)
-                val fallback = buildNotification(service, runningCounts.first, runningCounts.second)
+                val fallback = buildNotification(
+                    context = service,
+                    runningCount = runningState.runningCount,
+                    waitingCount = runningState.waitingCount,
+                    botWorkCount = runningState.botWorkCount,
+                )
                 val reattached = try {
                     ServiceCompat.startForeground(service, NOTIFICATION_ID, fallback, foregroundServiceType())
                     true
@@ -452,10 +627,22 @@ class KettuKeepAliveService : Service() {
                         action = ACTION_SYNC
                         putExtra(EXTRA_RUNNING_COUNT, syncAction.runningCount)
                         putExtra(EXTRA_WAITING_COUNT, syncAction.waitingCount)
+                        putExtra(EXTRA_BOT_WORK_COUNT, syncAction.botWorkCount)
                     }
-                    // 使用普通 startService()，避免 AMS 强制要求 startForeground 契约而引发崩溃
+                    // Prefer plain startService() while top-app to avoid mandatory startForeground() on
+                    // immediate cancel, but fall back to startForegroundService() when onStop()/lock-screen
+                    // background start restrictions reject plain startService().
                     val dispatched = try {
                         context.startService(intent) != null
+                    } catch (ise: IllegalStateException) {
+                        val fgIntent = Intent(intent).putExtra(EXTRA_STARTED_AS_FOREGROUND, true)
+                        try {
+                            ContextCompat.startForegroundService(context, fgIntent)
+                            true
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Failed to start keep-alive foreground service fallback", t)
+                            false
+                        }
                     } catch (t: Throwable) {
                         Log.w(TAG, "Failed to start keep-alive service", t)
                         false
@@ -479,7 +666,12 @@ class KettuKeepAliveService : Service() {
                     if (KeepAliveForegroundCoordinator.shouldStopWithDetach(fgId)) {
                         fgId?.let { detachIfUsing(it) }
                     } else {
-                        postNotificationUpdate(context, syncAction.runningCount, syncAction.waitingCount)
+                        postNotificationUpdate(
+                            context = context,
+                            runningCount = syncAction.runningCount,
+                            waitingCount = syncAction.waitingCount,
+                            botWorkCount = syncAction.botWorkCount,
+                        )
                     }
                 }
                 KeepAliveSyncAction.StopService -> {
@@ -501,10 +693,15 @@ class KettuKeepAliveService : Service() {
         }
 
         @SuppressLint("MissingPermission")
-        private fun postNotificationUpdate(context: Context, runningCount: Int, waitingCount: Int) {
+        private fun postNotificationUpdate(
+            context: Context,
+            runningCount: Int,
+            waitingCount: Int,
+            botWorkCount: Int = 0,
+        ) {
             if (!hasNotificationPermission(context)) return
             ensureChannel(context)
-            val notification = buildNotification(context, runningCount, waitingCount)
+            val notification = buildNotification(context, runningCount, waitingCount, botWorkCount)
             runCatching {
                 NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
             }.onFailure { t ->
@@ -516,16 +713,12 @@ class KettuKeepAliveService : Service() {
             context: Context,
             runningCount: Int,
             waitingCount: Int,
+            botWorkCount: Int = 0,
         ): Notification {
             val openIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
-            val openPi = PendingIntent.getActivity(
-                context,
-                NOTIFICATION_ID,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
+            val openPi = openAppPendingIntent(context, NOTIFICATION_ID, openIntent)
             // 通过广播接收器停止保活，避免在进程已退后台且服务已停时触发 PendingIntent.getService 失败
             val stopIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = ACTION_STOP_BROADCAST
@@ -542,6 +735,9 @@ class KettuKeepAliveService : Service() {
             val parts = buildList {
                 if (runningCount > 0) {
                     add(if (isZh) "$runningCount 个会话运行中" else "$runningCount running")
+                }
+                if (botWorkCount > 0) {
+                    add(KettuStrings.tf("%lld Bot working", botWorkCount))
                 }
                 if (waitingCount > 0) {
                     add(if (isZh) "$waitingCount 个请求待审批" else "$waitingCount waiting")
@@ -575,18 +771,31 @@ class KettuKeepAliveService : Service() {
         val isStopAction = intent?.action == ACTION_STOP
         val fallbackRunning = intent?.getIntExtra(EXTRA_RUNNING_COUNT, 0) ?: 0
         val fallbackWaiting = intent?.getIntExtra(EXTRA_WAITING_COUNT, 0) ?: 0
+        val fallbackBotWork = intent?.getIntExtra(EXTRA_BOT_WORK_COUNT, 0) ?: 0
+        val startedAsForeground = intent?.getBooleanExtra(EXTRA_STARTED_AS_FOREGROUND, false) == true
 
         val commandAction = synchronized(lock) {
             stateMachine.onServiceStartCommand(
                 isStopAction = isStopAction,
                 fallbackRunning = fallbackRunning,
                 fallbackWaiting = fallbackWaiting,
+                startedAsForeground = startedAsForeground,
+                fallbackBotWork = fallbackBotWork,
             )
         }
 
         when (commandAction) {
             is KeepAliveCommandAction.StopSelf -> {
-                stopServiceCleanly(wasForeground = commandAction.wasForeground, startId = startId)
+                var wasForeground = commandAction.wasForeground
+                if (commandAction.mustSatisfyForegroundContract && !wasForeground) {
+                    ensureChannel(this)
+                    val placeholder = buildNotification(this, runningCount = 0, waitingCount = 0)
+                    wasForeground = runCatching {
+                        ServiceCompat.startForeground(this, NOTIFICATION_ID, placeholder, foregroundServiceType())
+                        true
+                    }.getOrDefault(false)
+                }
+                stopServiceCleanly(wasForeground = wasForeground, startId = startId)
                 return START_NOT_STICKY
             }
             is KeepAliveCommandAction.PromoteToForeground -> {
@@ -595,31 +804,55 @@ class KettuKeepAliveService : Service() {
                 } else {
                     null
                 }
-                val targetId: Int
-                val notification: Notification
+                var targetId: Int
+                var promoted: Boolean
                 if (activeLive != null) {
                     targetId = activeLive.notificationId
-                    notification = activeLive.notification
+                    promoted = try {
+                        ServiceCompat.startForeground(this, targetId, activeLive.notification, foregroundServiceType())
+                        true
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Failed to attach keep-alive service to live update notification; falling back to banner", t)
+                        false
+                    }
+                    if (!promoted) {
+                        ensureChannel(this)
+                        targetId = NOTIFICATION_ID
+                        val fallback = buildNotification(
+                            context = this,
+                            runningCount = commandAction.runningCount,
+                            waitingCount = commandAction.waitingCount,
+                            botWorkCount = commandAction.botWorkCount,
+                        )
+                        promoted = try {
+                            ServiceCompat.startForeground(this, targetId, fallback, foregroundServiceType())
+                            true
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Failed to promote keep-alive service to foreground", t)
+                            false
+                        }
+                    }
                 } else {
                     ensureChannel(this)
                     targetId = NOTIFICATION_ID
-                    notification = buildNotification(
+                    val notification = buildNotification(
                         context = this,
                         runningCount = commandAction.runningCount,
                         waitingCount = commandAction.waitingCount,
+                        botWorkCount = commandAction.botWorkCount,
                     )
-                }
-                val promoted = try {
-                    ServiceCompat.startForeground(this, targetId, notification, foregroundServiceType())
-                    true
-                } catch (t: Throwable) {
-                    // 服务由 startService() 拉起，晋升失败时仅记录日志并安全退出，不会触发系统崩溃
-                    Log.w(TAG, "Failed to promote keep-alive service to foreground", t)
-                    false
+                    promoted = try {
+                        ServiceCompat.startForeground(this, targetId, notification, foregroundServiceType())
+                        true
+                    } catch (t: Throwable) {
+                        // 服务由 startService() 拉起，晋升失败时仅记录日志并安全退出，不会触发系统崩溃
+                        Log.w(TAG, "Failed to promote keep-alive service to foreground", t)
+                        false
+                    }
                 }
 
                 val postPromoteAction: KeepAlivePromoteAction
-                var refreshCounts: Pair<Int, Int>? = null
+                var refreshState: KeepAliveState.Running? = null
                 synchronized(lock) {
                     postPromoteAction = stateMachine.onPromoteResult(succeeded = promoted)
                     when (postPromoteAction) {
@@ -630,9 +863,10 @@ class KettuKeepAliveService : Service() {
                             if (targetId == NOTIFICATION_ID &&
                                 running != null &&
                                 (running.runningCount != commandAction.runningCount ||
-                                    running.waitingCount != commandAction.waitingCount)
+                                    running.waitingCount != commandAction.waitingCount ||
+                                    running.botWorkCount != commandAction.botWorkCount)
                             ) {
-                                refreshCounts = running.runningCount to running.waitingCount
+                                refreshState = running
                             }
                         }
                         is KeepAlivePromoteAction.StopSelf -> {
@@ -651,8 +885,8 @@ class KettuKeepAliveService : Service() {
                         if (targetId != NOTIFICATION_ID) {
                             runCatching { NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID) }
                         }
-                        refreshCounts?.let { (runningCount, waitingCount) ->
-                            postNotificationUpdate(this, runningCount, waitingCount)
+                        refreshState?.let { st ->
+                            postNotificationUpdate(this, st.runningCount, st.waitingCount, st.botWorkCount)
                         }
                     }
                     is KeepAlivePromoteAction.StopSelf -> {

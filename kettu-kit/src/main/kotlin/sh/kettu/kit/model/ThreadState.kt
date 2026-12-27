@@ -145,7 +145,12 @@ data class SessionSnapshot(
     val older: Int? = null,
     /** Latest plan entry when it falls before the current page. */
     val plan: JsonObject? = null,
-)
+    /** The computer's clock when it took this; null for a session that is not live. */
+    val hostNow: Double? = null,
+) {
+    /** The session itself, for a reader that keeps no thread. */
+    fun view(): SessionView = ModelJson.decodeFromJsonElement(session)
+}
 
 /** One older page of historical thread entries returned by `sessions.page`. */
 @Serializable
@@ -318,8 +323,6 @@ class ThreadState private constructor(
     private var _cachedEntries: List<ThreadEntry>? = null
     private var _planEntryCached: Boolean = false
     private var _cachedPlanEntry: PlanEntry? = null
-    private var _swarmReceiptCached: Boolean = false
-    private var _cachedSwarmReceipt: ThreadSwarmReceipt? = null
 
     val sessionJson: JsonObject get() = _sessionJson
     val session: SessionView get() = _session
@@ -339,16 +342,8 @@ class ThreadState private constructor(
             return _cachedPlanEntry
         }
 
-    /** Lightweight Swarm receipt decoded from `session.swarm` when this session coordinates a Swarm. */
-    val swarmReceipt: ThreadSwarmReceipt?
-        get() {
-            if (!_swarmReceiptCached) {
-                val rawSwarm = _sessionJson["swarm"] as? JsonObject
-                _cachedSwarmReceipt = rawSwarm?.let { ThreadSwarmReceipt.fromJson(it) }
-                _swarmReceiptCached = true
-            }
-            return _cachedSwarmReceipt
-        }
+    /** Full live Swarm snapshot decoded from `session.swarm` when this session coordinates a Swarm. */
+    val swarm: SwarmSnapshot? get() = _session.swarm
 
     /** 内部零拷贝访问入口，供同模块读路径避免整表复制。 */
     internal val orderView: List<String> get() = _order
@@ -412,8 +407,6 @@ class ThreadState private constructor(
         it._cachedEntries = _cachedEntries
         it._planEntryCached = _planEntryCached
         it._cachedPlanEntry = _cachedPlanEntry
-        it._swarmReceiptCached = _swarmReceiptCached
-        it._cachedSwarmReceipt = _cachedSwarmReceipt
     }
 
     /** 用全新快照整体替换当前状态（例如重连或 seq 断层恢复）。 */
@@ -625,8 +618,6 @@ class ThreadState private constructor(
                         val merged = _sessionJson.mergingChanges(patch.changes)
                         _session = ModelJson.decodeFromJsonElement<SessionView>(merged)
                         _sessionJson = merged
-                        _swarmReceiptCached = false
-                        _cachedSwarmReceipt = null
                         mutated = true
                     }
                     Patch.ThreadReset, is Patch.ThreadTruncate -> Unit
@@ -635,8 +626,6 @@ class ThreadState private constructor(
         } catch (err: Throwable) {
             _sessionJson = savedSessionJson
             _session = savedSession
-            _swarmReceiptCached = false
-            _cachedSwarmReceipt = null
             if (_order.size > savedOrderSize) {
                 _order.subList(savedOrderSize, _order.size).clear()
             }
@@ -726,8 +715,6 @@ class ThreadState private constructor(
                     val merged = _sessionJson.mergingChanges(patch.changes)
                     _session = ModelJson.decodeFromJsonElement<SessionView>(merged)
                     _sessionJson = merged
-                    _swarmReceiptCached = false
-                    _cachedSwarmReceipt = null
                 }
                 Patch.ThreadReset -> {
                     _order.clear()
@@ -772,8 +759,6 @@ class ThreadState private constructor(
         _planJson = other._planJson
         _planEntryCached = false
         _cachedPlanEntry = null
-        _swarmReceiptCached = false
-        _cachedSwarmReceipt = null
         markMutated()
     }
 

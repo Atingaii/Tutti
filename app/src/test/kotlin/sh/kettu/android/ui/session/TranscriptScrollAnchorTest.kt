@@ -122,6 +122,40 @@ class TranscriptScrollAnchorTest {
         )
         assertTrue(update.nextFollowBottom)
         assertTrue(update.scrollToEndNow)
+        assertEquals(TranscriptFollowScrollMode.RAW_DELTA, update.scrollMode)
+        assertEquals(140, update.rawDeltaPx)
+    }
+
+    @Test
+    fun `off-screen tail growth selects tracked jump-to-end scroll mode`() {
+        val update = resolveTranscriptFollowAction(
+            followBottom = true,
+            userScroll = UserScrollDirection.NONE,
+            isScrollInProgress = false,
+            isLoadingOlderAnchorPending = false,
+            distanceToEndPx = Int.MAX_VALUE,
+            followSlopPx = 72f,
+        )
+        assertTrue(update.nextFollowBottom)
+        assertTrue(update.scrollToEndNow)
+        assertEquals(TranscriptFollowScrollMode.JUMP_TO_END, update.scrollMode)
+        assertEquals(0, update.rawDeltaPx)
+    }
+
+    @Test
+    fun `within bottom tolerance emits NONE scroll mode with zero raw delta`() {
+        val update = resolveTranscriptFollowAction(
+            followBottom = true,
+            userScroll = UserScrollDirection.NONE,
+            isScrollInProgress = false,
+            isLoadingOlderAnchorPending = false,
+            distanceToEndPx = 4,
+            followSlopPx = 72f,
+        )
+        assertTrue(update.nextFollowBottom)
+        assertFalse(update.scrollToEndNow)
+        assertEquals(TranscriptFollowScrollMode.NONE, update.scrollMode)
+        assertEquals(0, update.rawDeltaPx)
     }
 
     @Test
@@ -388,5 +422,101 @@ class TranscriptScrollAnchorTest {
         } finally {
             host.stop()
         }
+    }
+
+    @Test
+    fun `resolveSideChatScrollAction lands at latest on open and keeps position after user scrolls up`() {
+        val slopPx = 140f
+
+        // 1. Before initial layout settles (maxValue == Int.MAX_VALUE), do not jump yet.
+        val unmeasured = resolveSideChatScrollAction(
+            followBottom = true,
+            hasEntries = true,
+            userScroll = UserScrollDirection.NONE,
+            isScrollInProgress = false,
+            scrollValuePx = 0,
+            maxValuePx = Int.MAX_VALUE,
+            followSlopPx = slopPx,
+        )
+        assertTrue(unmeasured.nextFollowBottom)
+        assertFalse(unmeasured.scrollToBottom)
+
+        // 2. Once measured with entries taller than viewport, jump straight to latest.
+        val initialOpen = resolveSideChatScrollAction(
+            followBottom = true,
+            hasEntries = true,
+            userScroll = UserScrollDirection.NONE,
+            isScrollInProgress = false,
+            scrollValuePx = 0,
+            maxValuePx = 1_200,
+            followSlopPx = slopPx,
+        )
+        assertTrue(initialOpen.nextFollowBottom)
+        assertTrue(initialOpen.scrollToBottom)
+
+        // 3. While following bottom, incoming messages / streaming growth keep pinned to latest.
+        val streamingFollow = resolveSideChatScrollAction(
+            followBottom = true,
+            hasEntries = true,
+            userScroll = UserScrollDirection.NONE,
+            isScrollInProgress = false,
+            scrollValuePx = 1_200,
+            maxValuePx = 1_540,
+            followSlopPx = slopPx,
+        )
+        assertTrue(streamingFollow.nextFollowBottom)
+        assertTrue(streamingFollow.scrollToBottom)
+
+        // 4. User scrolls up to read earlier messages -> detaches from bottom.
+        val scrolledUp = resolveSideChatScrollAction(
+            followBottom = true,
+            hasEntries = true,
+            userScroll = UserScrollDirection.UP,
+            isScrollInProgress = true,
+            scrollValuePx = 900,
+            maxValuePx = 1_540,
+            followSlopPx = slopPx,
+        )
+        assertFalse(scrolledUp.nextFollowBottom)
+        assertFalse(scrolledUp.scrollToBottom)
+
+        // 5. New message arrives while user scrolled up -> must NOT pull user back down.
+        val newMessageWhileReadingAbove = resolveSideChatScrollAction(
+            followBottom = scrolledUp.nextFollowBottom,
+            hasEntries = true,
+            userScroll = UserScrollDirection.NONE,
+            isScrollInProgress = false,
+            scrollValuePx = 900,
+            maxValuePx = 2_000,
+            followSlopPx = slopPx,
+        )
+        assertFalse(newMessageWhileReadingAbove.nextFollowBottom)
+        assertFalse(newMessageWhileReadingAbove.scrollToBottom)
+
+        // 6. User scrolls back down near bottom -> re-attaches follow mode.
+        val scrolledBackDown = resolveSideChatScrollAction(
+            followBottom = false,
+            hasEntries = true,
+            userScroll = UserScrollDirection.DOWN,
+            isScrollInProgress = true,
+            scrollValuePx = 1_920,
+            maxValuePx = 2_000,
+            followSlopPx = slopPx,
+        )
+        assertTrue(scrolledBackDown.nextFollowBottom)
+        assertFalse(scrolledBackDown.scrollToBottom)
+
+        // 7. Clearing side chat resets followBottom = true for the next question.
+        val cleared = resolveSideChatScrollAction(
+            followBottom = false,
+            hasEntries = false,
+            userScroll = UserScrollDirection.NONE,
+            isScrollInProgress = false,
+            scrollValuePx = 0,
+            maxValuePx = 0,
+            followSlopPx = slopPx,
+        )
+        assertTrue(cleared.nextFollowBottom)
+        assertFalse(cleared.scrollToBottom)
     }
 }

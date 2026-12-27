@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostManagePage
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionRef
@@ -57,6 +58,7 @@ import cn.sparkon.tutti.theme.KettuMonoFont
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.AnswerRow
 import cn.sparkon.tutti.ui.common.AttentionDot
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.HostLinkVisual
@@ -64,7 +66,11 @@ import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuGlassIconButton
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.hosts.MemoryDegradedLayerCard
+import cn.sparkon.tutti.ui.hosts.MemorySourcePill
 import sh.kettu.kit.client.memoryEntries
+import sh.kettu.kit.client.memoryOverview
+import sh.kettu.kit.client.queryMemory
 import sh.kettu.kit.model.BotChat
 import sh.kettu.kit.model.BotChatKind
 import sh.kettu.kit.model.BotHandoffStatus
@@ -74,8 +80,12 @@ import sh.kettu.kit.model.BotTaskSections
 import sh.kettu.kit.model.BotView
 import sh.kettu.kit.model.BotWorkspaceEntry
 import sh.kettu.kit.model.MemoryEntry
+import sh.kettu.kit.model.MemoryLayer
+import sh.kettu.kit.model.MemoryLayerBackendStatus
+import sh.kettu.kit.model.MemoryOverview
 import sh.kettu.kit.model.MemoryScope
 import sh.kettu.kit.model.SessionSummary
+import sh.kettu.kit.model.parsePluginMemoryBackendId
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -249,19 +259,22 @@ fun BotAVSegmentedBar(
     waitingTasksCount: Int,
     memoryProposalsCount: Int,
     modifier: Modifier = Modifier,
+    /** Opens the terminals of the chat on a page of their own; null where there are none to open. */
+    onOpenTerminal: (() -> Unit)? = null,
 ) {
     val colors = Palette.colors
     val containerShape = RoundedCornerShape(12.dp)
     val itemShape = RoundedCornerShape(9.5.dp)
 
-    Row(
+    // Each name keeps the room it needs, on a second row where large text leaves none.
+    AnswerRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(containerShape)
             .background(colors.subtle)
             .border(0.5.dp, colors.lineSubtle, containerShape)
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        spacing = 3.dp,
     ) {
         BotPanelSection.entries.forEach { section ->
             val isSelected = selected == section
@@ -273,6 +286,7 @@ fun BotAVSegmentedBar(
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .then(if (section == BotPanelSection.Tasks) Modifier.mainAnswer() else Modifier)
                     .clip(itemShape)
                     .background(if (isSelected) colors.card else Color.Transparent)
                     .then(
@@ -318,6 +332,25 @@ fun BotAVSegmentedBar(
                 }
             }
         }
+        if (onOpenTerminal != null) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(itemShape)
+                    .clickable(onClick = onOpenTerminal)
+                    .padding(horizontal = 6.dp, vertical = 7.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = KettuStrings.t("Terminal"),
+                    style = KettuType.buttonSmall.copy(fontWeight = FontWeight.Medium),
+                    color = colors.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -334,8 +367,10 @@ fun BotAVSegmentPreview(
     taskSections: BotTaskSections,
     memoryEntries: List<MemoryEntry>,
     memoryProposals: List<BotMemoryProposal>,
+    memoryOverview: MemoryOverview? = null,
     spaceList: BotSpaceList?,
     isOnline: Boolean,
+    onNavigate: ((AppRoute) -> Unit)? = null,
     onOpenFull: (BotPanelSection) -> Unit,
     onOpenTask: (String) -> Unit,
     onOpenChat: (String) -> Unit,
@@ -573,6 +608,42 @@ fun BotAVSegmentPreview(
             }
 
             BotPanelSection.Memory -> {
+                val botMemoryStatus = memoryOverview?.layerStatus(MemoryLayer.BOT) ?: MemoryLayerBackendStatus.BUILTIN
+                val canRememberProposal = isOnline && botMemoryStatus.canWrite
+
+                if (!botMemoryStatus.isBuiltin) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = KettuStrings.t("Memory provider"),
+                            style = KettuType.tag,
+                            color = colors.ink3,
+                        )
+                        MemorySourcePill(
+                            status = botMemoryStatus,
+                            backends = memoryOverview?.availableBackends,
+                            onClick = {
+                                val nav = onNavigate
+                                if (nav != null) {
+                                    val parsed = parsePluginMemoryBackendId(botMemoryStatus.backendId)
+                                    if (botMemoryStatus.state != "missing" && parsed != null) {
+                                        nav(AppRoute.PluginHome(host.id, parsed.pluginId))
+                                    } else {
+                                        nav(AppRoute.HostManage(host.id, HostManagePage.Memory))
+                                    }
+                                } else {
+                                    onOpenFull(BotPanelSection.Memory)
+                                }
+                            },
+                        )
+                    }
+                }
+
                 if (memoryProposals.isNotEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -619,13 +690,13 @@ fun BotAVSegmentPreview(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AnswerRow {
                                         val busy = answeringProposalId == prop.id
                                         KettuButton(
                                             text = KettuStrings.t("Remember"),
                                             style = KettuButtonStyle.Primary,
                                             compact = true,
-                                            enabled = isOnline && !busy,
+                                            enabled = canRememberProposal && !busy,
                                             onClick = {
                                                 answeringProposalId = prop.id
                                                 scope.launch {
@@ -635,6 +706,7 @@ fun BotAVSegmentPreview(
                                                     answeringProposalId = null
                                                 }
                                             },
+                                            modifier = Modifier.mainAnswer(),
                                         )
                                         KettuButton(
                                             text = KettuStrings.t("Don’t"),
@@ -658,38 +730,58 @@ fun BotAVSegmentPreview(
                     }
                 }
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = colors.card,
-                    border = BorderStroke(0.5.dp, colors.line),
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (memoryEntries.isEmpty()) {
-                            Text(
-                                text = KettuStrings.t("No shared memories yet."),
-                                style = KettuType.facts,
-                                color = colors.ink3,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            )
-                        } else {
-                            memoryEntries.take(2).forEachIndexed { idx, entry ->
-                                if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
-                                BotAVPreviewRow(
-                                    icon = KettuIcon.Idea,
-                                    iconTint = colors.ink2,
-                                    title = entry.title.ifBlank { entry.id },
-                                    subtitle = entry.description.ifBlank { entry.body }.trim(),
-                                    onClick = { onOpenFull(BotPanelSection.Memory) },
+                if (botMemoryStatus.isDegraded && memoryOverview != null && onNavigate != null) {
+                    MemoryDegradedLayerCard(
+                        app = app,
+                        host = host,
+                        layer = MemoryLayer.BOT,
+                        status = botMemoryStatus,
+                        providers = memoryOverview.effectiveProviders,
+                        backends = memoryOverview.availableBackends,
+                        onNavigate = onNavigate,
+                        onSwitchedToBuiltin = onMemoryChanged,
+                        compact = true,
+                    )
+                } else {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.card,
+                        border = BorderStroke(0.5.dp, colors.line),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (memoryEntries.isEmpty()) {
+                                Text(
+                                    text = KettuStrings.t("No shared memories yet."),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                                 )
+                            } else {
+                                memoryEntries.take(2).forEachIndexed { idx, entry ->
+                                    if (idx > 0) HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
+                                    BotAVPreviewRow(
+                                        icon = KettuIcon.Idea,
+                                        iconTint = colors.ink2,
+                                        title = entry.title.ifBlank { entry.id },
+                                        subtitle = entry.description.ifBlank { entry.body }.trim(),
+                                        trailingTag = if (entry.isReadOnly) KettuStrings.t("Read-only") else null,
+                                        onClick = { onOpenFull(BotPanelSection.Memory) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 val memCount = maxOf(bot.memoryCount, memoryEntries.size)
+                val footerSummary = if (botMemoryStatus.isDegraded) {
+                    KettuStrings.t("Memory provider needs attention")
+                } else {
+                    KettuStrings.tf("%lld remembered · shared by every chat", memCount.toLong())
+                }
                 BotAVSegmentFooterRow(
-                    summary = KettuStrings.tf("%lld remembered · shared by every chat", memCount.toLong()),
+                    summary = footerSummary,
                     onOpenAll = { onOpenFull(BotPanelSection.Memory) },
                 )
             }
@@ -1316,11 +1408,13 @@ fun BotColumnSheet(
     activeCount: Int,
     onOpenSettings: () -> Unit,
     onOpenPanel: (BotPanelSection) -> Unit,
+    onOpenTerminal: (() -> Unit)?,
     onOpenWorkRecord: () -> Unit,
     onOpenTask: (String) -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenPausedCalls: () -> Unit,
+    onNavigate: ((AppRoute) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -1331,14 +1425,31 @@ fun BotColumnSheet(
 
     var selectedSegment by rememberSaveable(host.id, botId) { mutableStateOf(BotPanelSection.Tasks) }
     var spaceList by remember(host.id, botId) { mutableStateOf<BotSpaceList?>(null) }
+    var memoryOverview by remember(host.id, botId) { mutableStateOf<MemoryOverview?>(null) }
     var memoryEntries by remember(host.id, botId) { mutableStateOf<List<MemoryEntry>>(emptyList()) }
+
+    suspend fun loadBotMemoryPreview() {
+        val ov = runCatching { host.client.memoryOverview() }.getOrNull()
+        if (ov != null) memoryOverview = ov
+        val botLayer = (ov ?: memoryOverview)?.layerStatus(MemoryLayer.BOT)
+        if (botLayer?.isDegraded == true) {
+            memoryEntries = emptyList()
+            return
+        }
+        val botScope = MemoryScope.Bot(botId)
+        val fetched = if (botLayer != null && !botLayer.isBuiltin) {
+            runCatching { host.client.queryMemory(botScope, limit = 5).items }.getOrNull()
+        } else {
+            runCatching { host.client.memoryEntries(botScope) }.getOrNull()
+        }
+        if (fetched != null) memoryEntries = fetched
+    }
 
     fun reloadMemories() {
         if (!isOnline) return
         scope.launch {
             host.refreshBotMemoryProposals(botId)
-            runCatching { host.client.memoryEntries(MemoryScope.Bot(botId)) }
-                .onSuccess { memoryEntries = it }
+            loadBotMemoryPreview()
             host.refreshBot(botId)
         }
     }
@@ -1347,8 +1458,7 @@ fun BotColumnSheet(
         if (isOnline) {
             host.refreshBotMemoryProposals(botId)
             host.botSpaceList(botId).onSuccess { spaceList = it }
-            runCatching { host.client.memoryEntries(MemoryScope.Bot(botId)) }
-                .onSuccess { memoryEntries = it }
+            loadBotMemoryPreview()
         }
     }
 
@@ -1425,6 +1535,12 @@ fun BotColumnSheet(
                 onSelect = { selectedSegment = it },
                 waitingTasksCount = waitingCount,
                 memoryProposalsCount = memoryProposals.size,
+                onOpenTerminal = onOpenTerminal?.let { open ->
+                    {
+                        onDismiss()
+                        open()
+                    }
+                },
             )
 
             BotAVSegmentPreview(
@@ -1435,8 +1551,15 @@ fun BotColumnSheet(
                 taskSections = taskSections,
                 memoryEntries = memoryEntries,
                 memoryProposals = memoryProposals,
+                memoryOverview = memoryOverview,
                 spaceList = spaceList,
                 isOnline = isOnline,
+                onNavigate = onNavigate?.let { nav ->
+                    { route ->
+                        onDismiss()
+                        nav(route)
+                    }
+                },
                 onOpenFull = { sec ->
                     onDismiss()
                     onOpenPanel(sec)

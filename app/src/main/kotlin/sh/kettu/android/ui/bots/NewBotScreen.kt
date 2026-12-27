@@ -1,4 +1,6 @@
 package cn.sparkon.tutti.ui.bots
+import cn.sparkon.tutti.ui.common.ModelMenuText
+import cn.sparkon.tutti.ui.common.ModelWithOrigin
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.compose.foundation.BorderStroke
@@ -27,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -44,6 +47,9 @@ import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.ModelLabel
+import cn.sparkon.tutti.app.modelLabel
+import cn.sparkon.tutti.app.selectableModels
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -53,10 +59,11 @@ import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.DropdownMenu
-import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.bottomSafeInsetPadding
+import cn.sparkon.tutti.ui.common.collectKeyedHostStates
+import cn.sparkon.tutti.ui.common.filterEffectiveOnlineHosts
 import cn.sparkon.tutti.ui.session.SessionBackButton
 import sh.kettu.kit.client.answerBotChange
 import sh.kettu.kit.model.BotAvatar
@@ -90,7 +97,14 @@ fun NewBotScreen(
     val scope = rememberCoroutineScope()
     val appState by app.state.collectAsState()
 
-    val onlineHosts = appState.hosts.filter { it.state.collectAsState().value.effectiveLinkVisual() == HostLinkVisual.Online }
+    val allHostPairs = collectKeyedHostStates(appState.hosts)
+    val onlineHostPairs = remember(allHostPairs) {
+        filterEffectiveOnlineHosts(
+            hostStates = allHostPairs,
+            hostIdOf = HostModel::id,
+        )
+    }
+    val onlineHosts = remember(onlineHostPairs) { onlineHostPairs.map { it.first } }
     var selectedHostId by remember(initialHostId, onlineHosts.size) {
         mutableStateOf(
             initialHostId?.takeIf { id -> onlineHosts.any { it.id == id } }
@@ -99,10 +113,13 @@ fun NewBotScreen(
                 ?: appState.hosts.firstOrNull()?.id,
         )
     }
-    val host: HostModel? = remember(appState.hosts, selectedHostId) {
+    val host: HostModel? = remember(appState.hosts, onlineHosts, selectedHostId) {
         selectedHostId?.let { app.hostById(it) } ?: onlineHosts.firstOrNull()
     }
-    val hostState = host?.state?.collectAsState()?.value
+    val hostState = host?.let { target ->
+        allHostPairs.firstOrNull { it.first.id == target.id }?.second
+            ?: key(target.id, target.state) { target.state.collectAsState().value }
+    }
 
     LaunchedEffect(host?.id) {
         if (host != null && host.isOnline) {
@@ -159,11 +176,8 @@ fun NewBotScreen(
     val agentEntry = remember(hostState?.agentOptions, agentId) {
         hostState?.agentOptions?.firstOrNull { it.agentId == agentId }
     }
-    val modelChoices = remember(agentEntry) {
-        agentEntry?.config
-            ?.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
-            ?.choices
-            .orEmpty()
+    val modelChoices = remember(hostState?.agentOptions, hostState?.providers, hostState?.agentProviders, agentId) {
+        hostState?.selectableModels(agentId).orEmpty()
     }
 
     Column(
@@ -340,8 +354,7 @@ fun NewBotScreen(
                                 onDismissRequest = { hostMenuOpen = false },
                                 containerColor = colors.raised,
                             ) {
-                                onlineHosts.forEach { candidate ->
-                                    val st = candidate.state.value
+                                onlineHostPairs.forEach { (candidate, st) ->
                                     DropdownMenuItem(
                                         text = { Text(st.name, style = KettuType.facts, color = colors.ink) },
                                         trailingIcon = if (candidate.id == host.id) {
@@ -404,9 +417,8 @@ fun NewBotScreen(
 
                     // Model row
                     Box {
-                        val modelDisplay = modelChoices.firstOrNull { it.value == model }?.name
-                            ?: model.takeIf { it.isNotBlank() }
-                            ?: KettuStrings.t("Agent default")
+                        val modelDisplay = hostState?.modelLabel(agentId, model)
+                            ?: ModelLabel(null, model.ifBlank { KettuStrings.t("Agent default") })
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -417,12 +429,12 @@ fun NewBotScreen(
                         ) {
                             Text(text = KettuStrings.t("Model"), style = KettuType.facts, color = colors.ink3)
                             Spacer(Modifier.weight(1f))
-                            Text(
-                                text = modelDisplay,
-                                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            ModelWithOrigin(
+                                origin = modelDisplay.origin,
+                                name = modelDisplay.name,
+                                nameStyle = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                                quietStyle = KettuType.facts,
+                                quietColor = colors.ink3,
                             )
                             if (modelChoices.isNotEmpty()) {
                                 KettuIconView(icon = KettuIcon.ChevronDown, size = 14.dp, tint = colors.ink3)
@@ -445,7 +457,7 @@ fun NewBotScreen(
                             )
                             modelChoices.forEach { ch ->
                                 DropdownMenuItem(
-                                    text = { Text(ch.name, style = KettuType.facts, color = colors.ink) },
+                                    text = { ModelMenuText(ch) },
                                     trailingIcon = if (ch.value == model) {
                                         { KettuIconView(icon = KettuIcon.Check, size = 14.dp, tint = colors.control) }
                                     } else null,

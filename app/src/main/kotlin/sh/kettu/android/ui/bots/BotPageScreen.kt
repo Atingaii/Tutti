@@ -1,4 +1,6 @@
 package cn.sparkon.tutti.ui.bots
+import cn.sparkon.tutti.system.BackgroundWords
+import cn.sparkon.tutti.ui.common.ModelWithOrigin
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.compose.foundation.BorderStroke
@@ -61,12 +63,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.ModelLabel
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.modelLabel
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
@@ -74,6 +79,7 @@ import cn.sparkon.tutti.theme.KettuMonoFont
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.ThemeBackgroundLayer
 import cn.sparkon.tutti.theme.tabular
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.DotMatrix
@@ -84,11 +90,13 @@ import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuDialogTextField
 import cn.sparkon.tutti.ui.common.KettuGlassIconButton
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.LocalDustCoordinator
 import cn.sparkon.tutti.ui.common.LocalKettuHazeState
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.SwipeRevealRow
 import cn.sparkon.tutti.ui.common.SwipeRowAction
+import cn.sparkon.tutti.ui.common.swipeRevealSemantics
 import cn.sparkon.tutti.ui.common.DustKey
 import cn.sparkon.tutti.ui.common.DustPart
 import cn.sparkon.tutti.ui.common.bottomSafeInsetPadding
@@ -99,6 +107,8 @@ import cn.sparkon.tutti.ui.common.kettuPressScale
 import cn.sparkon.tutti.ui.common.rememberKettuHazeState
 import cn.sparkon.tutti.ui.session.SessionBackButton
 import sh.kettu.kit.client.memoryEntries
+import sh.kettu.kit.client.memoryOverview
+import sh.kettu.kit.client.queryMemory
 import sh.kettu.kit.model.BotChat
 import sh.kettu.kit.model.BotChatKind
 import sh.kettu.kit.model.BotMemoryProposal
@@ -108,7 +118,11 @@ import sh.kettu.kit.model.BotSpaceList
 import sh.kettu.kit.model.BotStatus
 import sh.kettu.kit.model.BotTaskSections
 import sh.kettu.kit.model.BotView
+import sh.kettu.kit.model.HostAdminEvent
+import sh.kettu.kit.model.KettuThemeBackgroundRegion
 import sh.kettu.kit.model.MemoryEntry
+import sh.kettu.kit.model.MemoryLayer
+import sh.kettu.kit.model.MemoryOverview
 import sh.kettu.kit.model.MemoryScope
 import sh.kettu.kit.model.SessionAttention
 import sh.kettu.kit.model.SessionSummary
@@ -149,15 +163,32 @@ fun BotPageScreen(
     }
 
     var spaceList by remember(host.id, botId) { mutableStateOf<BotSpaceList?>(null) }
+    var memoryOverview by remember(host.id, botId) { mutableStateOf<MemoryOverview?>(null) }
     var memoryEntries by remember(host.id, botId) { mutableStateOf<List<MemoryEntry>>(emptyList()) }
     var selectedSegment by rememberSaveable(host.id, botId) { mutableStateOf(BotPanelSection.Tasks) }
+
+    suspend fun loadBotMemoryPreview() {
+        val ov = runCatching { host.client.memoryOverview() }.getOrNull()
+        if (ov != null) memoryOverview = ov
+        val botLayer = (ov ?: memoryOverview)?.layerStatus(MemoryLayer.BOT)
+        if (botLayer?.isDegraded == true) {
+            memoryEntries = emptyList()
+            return
+        }
+        val botScope = MemoryScope.Bot(botId)
+        val fetched = if (botLayer != null && !botLayer.isBuiltin) {
+            runCatching { host.client.queryMemory(botScope, limit = 5).items }.getOrNull()
+        } else {
+            runCatching { host.client.memoryEntries(botScope) }.getOrNull()
+        }
+        if (fetched != null) memoryEntries = fetched
+    }
 
     fun reloadMemories() {
         if (!isOnline) return
         scope.launch {
             host.refreshBotMemoryProposals(botId)
-            runCatching { host.client.memoryEntries(MemoryScope.Bot(botId)) }
-                .onSuccess { memoryEntries = it }
+            loadBotMemoryPreview()
             host.refreshBot(botId)
         }
     }
@@ -167,8 +198,20 @@ fun BotPageScreen(
             host.refreshBot(botId)
             host.refreshBotMemoryProposals(botId)
             host.botSpaceList(botId).onSuccess { spaceList = it }
-            runCatching { host.client.memoryEntries(MemoryScope.Bot(botId)) }
-                .onSuccess { memoryEntries = it }
+            loadBotMemoryPreview()
+        }
+    }
+
+    LaunchedEffect(host.id, botId, isOnline) {
+        if (!isOnline) return@LaunchedEffect
+        host.channel.events.collect { raw ->
+            val obj = raw.payload as? JsonObject ?: return@collect
+            when (HostAdminEvent.fromJson(obj)) {
+                HostAdminEvent.MemoryChanged,
+                HostAdminEvent.PluginsChanged,
+                -> loadBotMemoryPreview()
+                else -> Unit
+            }
         }
     }
 
@@ -273,11 +316,16 @@ fun BotPageScreen(
                     } else {
                         KettuStrings.t("Chat archived")
                     }
-                    app.showToast(
+                    app.showAsyncToast(
                         message = label,
                         actionLabel = KettuStrings.t("Undo"),
                         onAction = {
-                            scope.launch { host.restoreBotChat(bot.id, chat.id) }
+                            host.restoreBotChat(bot.id, chat.id)
+                                .onFailure { err ->
+                                    app.showToast(
+                                        err.message?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Undo failed"),
+                                    )
+                                }
                         },
                     )
                 }
@@ -301,315 +349,235 @@ fun BotPageScreen(
         }
     }
 
-    val defaultModelLabel = remember(bot.agentId, bot.model, hostState.agents) {
-        bot.model?.takeIf { it.isNotBlank() }
-            ?: hostState.agents.firstOrNull { it.id == bot.agentId }?.name
-            ?: bot.agentId
+    val defaultModel = remember(bot.agentId, bot.model, hostState) {
+        hostState.modelLabel(bot.agentId, bot.model)
+            ?: ModelLabel(null, hostState.agents.firstOrNull { it.id == bot.agentId }?.name ?: bot.agentId)
     }
 
     val hazeState = rememberKettuHazeState()
 
     CompositionLocalProvider(LocalKettuHazeState provides hazeState) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(colors.app),
         ) {
-            // Clean A·V top bar
-            BotPageTopBar(
-                bot = bot,
-                isOnline = isOnline,
-                hasMemoryProposals = pendingMemoryProposals.isNotEmpty(),
-                moreMenuOpen = moreMenuOpen,
-                onMoreMenuChange = { moreMenuOpen = it },
-                onBack = onBack,
-                onOpenSettings = { onNavigate(AppRoute.BotSettings(host.id, bot.id, BotSettingsTab.Brain)) },
-                onNewChat = ::startNewChat,
-                onQuickDispatch = { showQuickDispatch = true },
-                onOpenWorkRecord = { onNavigate(AppRoute.BotWorkRecord(host.id, bot.id)) },
-                onTogglePause = { host.setBotPaused(bot.id, !bot.paused) },
+            // Its own haze source below the list, so the New chat bar blurs the theme image too.
+            ThemeBackgroundLayer(
+                region = KettuThemeBackgroundRegion.WINDOW,
+                modifier = Modifier.kettuHazeSource(hazeState, zIndex = -1f),
             )
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Clean A·V top bar
+                BotPageTopBar(
+                    bot = bot,
+                    isOnline = isOnline,
+                    hasMemoryProposals = pendingMemoryProposals.isNotEmpty(),
+                    moreMenuOpen = moreMenuOpen,
+                    onMoreMenuChange = { moreMenuOpen = it },
+                    onBack = onBack,
+                    onOpenSettings = { onNavigate(AppRoute.BotSettings(host.id, bot.id, BotSettingsTab.Brain)) },
+                    onNewChat = ::startNewChat,
+                    onQuickDispatch = { showQuickDispatch = true },
+                    onOpenWorkRecord = { onNavigate(AppRoute.BotWorkRecord(host.id, bot.id)) },
+                    onTogglePause = { host.setBotPaused(bot.id, !bot.paused) },
+                )
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                LazyColumn(
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .kettuHazeSource(hazeState),
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .weight(1f)
+                        .fillMaxWidth(),
                 ) {
-                // Centered Desktop A·V Profile Header
-                item(key = "bot_av_profile") {
-                    BotAVProfileHeader(
-                        bot = bot,
-                        host = host,
-                        hostName = hostState.name,
-                        online = isOnline,
-                        waitingCount = waitingTasksCount,
-                        activeCount = runningTasksCount + taskSections.queued.size,
-                    )
-                }
-
-                // Offline banner
-                if (!isOnline) {
-                    item(key = "bot_offline") {
-                        BotStatusBannerCard(
-                            icon = KettuIcon.WifiOff,
-                            title = KettuStrings.tf("%@ is offline", hostState.name),
-                            subtitle = KettuStrings.t("Showing cached chats and tasks until reconnected."),
-                            toneColor = colors.ink2,
-                            bgColor = colors.subtle,
-                            actionLabel = KettuStrings.t("Retry"),
-                            onAction = { host.remote?.retry() },
-                        )
-                    }
-                }
-
-                // Paused banner
-                if (bot.paused) {
-                    item(key = "bot_paused") {
-                        val heldCalls = bot.pausedCalls.orEmpty()
-                        BotStatusBannerCard(
-                            icon = KettuIcon.Pause,
-                            title = KettuStrings.t("Bot is paused"),
-                            subtitle = if (heldCalls.isNotEmpty()) {
-                                KettuStrings.tf("%lld incoming calls held while paused", heldCalls.size.toLong())
-                            } else {
-                                KettuStrings.t("Scheduled triggers and incoming channel replies are paused.")
-                            },
-                            toneColor = colors.att,
-                            bgColor = colors.attTint,
-                            actionLabel = if (isOnline) KettuStrings.t("Resume") else null,
-                            onAction = { host.setBotPaused(bot.id, false) },
-                            secondaryLabel = if (heldCalls.isNotEmpty()) KettuStrings.t("Review") else null,
-                            onSecondary = { showPausedCalls = true },
-                        )
-                    }
-                }
-
-                // Desktop A·V Segmented Bar (Tasks | Memory | Files) + Compact Preview
-                item(key = "bot_av_segments") {
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .fillMaxSize()
+                            .kettuHazeSource(hazeState),
+                        contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        BotAVSegmentedBar(
-                            selected = selectedSegment,
-                            onSelect = { selectedSegment = it },
-                            waitingTasksCount = waitingTasksCount,
-                            memoryProposalsCount = pendingMemoryProposals.size,
-                        )
-                        BotAVSegmentPreview(
-                            app = app,
-                            host = host,
+                    // Centered Desktop A·V Profile Header
+                    item(key = "bot_av_profile") {
+                        BotAVProfileHeader(
                             bot = bot,
-                            selected = selectedSegment,
-                            taskSections = taskSections,
-                            memoryEntries = memoryEntries,
-                            memoryProposals = pendingMemoryProposals,
-                            spaceList = spaceList,
-                            isOnline = isOnline,
-                            onOpenFull = { sec -> onNavigate(AppRoute.BotPanel(host.id, bot.id, sec)) },
-                            onOpenTask = { reqId -> onNavigate(AppRoute.BotTaskDetail(host.id, bot.id, reqId)) },
-                            onOpenChat = { cid -> onNavigate(AppRoute.BotChat(host.id, bot.id, cid)) },
-                            onOpenSession = { sid -> onNavigate(AppRoute.Session(SessionRef(host.id, sid))) },
-                            onOpenPausedCalls = { showPausedCalls = true },
-                            onMemoryChanged = ::reloadMemories,
+                            host = host,
+                            hostName = hostState.name,
+                            online = isOnline,
+                            waitingCount = waitingTasksCount,
+                            activeCount = runningTasksCount + taskSections.queued.size,
                         )
                     }
-                }
 
-                // Conversations header ("Chats · One shared memory" + "+ New")
-                item(key = "bot_chats_header") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = colors.lineSubtle,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                        Row(
+                    // Offline banner
+                    if (!isOnline) {
+                        item(key = "bot_offline") {
+                            BotStatusBannerCard(
+                                icon = KettuIcon.WifiOff,
+                                title = KettuStrings.tf("%@ is offline", hostState.name),
+                                subtitle = KettuStrings.t("Showing cached chats and tasks until reconnected."),
+                                toneColor = colors.ink2,
+                                bgColor = colors.subtle,
+                                actionLabel = KettuStrings.t("Retry"),
+                                onAction = { host.remote?.retry() },
+                            )
+                        }
+                    }
+
+                    // Paused banner
+                    if (bot.paused) {
+                        item(key = "bot_paused") {
+                            val heldCalls = bot.pausedCalls.orEmpty()
+                            BotStatusBannerCard(
+                                icon = KettuIcon.Pause,
+                                title = KettuStrings.t("Bot is paused"),
+                                subtitle = if (heldCalls.isNotEmpty()) {
+                                    KettuStrings.tf("%lld incoming calls held while paused", heldCalls.size.toLong())
+                                } else {
+                                    KettuStrings.t("Scheduled triggers and incoming channel replies are paused.")
+                                },
+                                toneColor = colors.att,
+                                bgColor = colors.attTint,
+                                actionLabel = if (isOnline) KettuStrings.t("Resume") else null,
+                                onAction = { host.setBotPaused(bot.id, false) },
+                                secondaryLabel = if (heldCalls.isNotEmpty()) KettuStrings.t("Review") else null,
+                                onSecondary = { showPausedCalls = true },
+                            )
+                        }
+                    }
+
+                    // Desktop A·V Segmented Bar (Tasks | Memory | Files) + Compact Preview
+                    item(key = "bot_av_segments") {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = KettuStrings.tf("Chats (%lld)", activeChats.size.toLong()),
-                                style = KettuType.section.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                                color = colors.ink,
+                            BotAVSegmentedBar(
+                                selected = selectedSegment,
+                                onSelect = { selectedSegment = it },
+                                waitingTasksCount = waitingTasksCount,
+                                memoryProposalsCount = pendingMemoryProposals.size,
                             )
-                            Text(
-                                text = KettuStrings.t("One shared memory"),
-                                style = KettuType.tag,
-                                color = colors.ink3,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
+                            BotAVSegmentPreview(
+                                app = app,
+                                host = host,
+                                bot = bot,
+                                selected = selectedSegment,
+                                taskSections = taskSections,
+                                memoryEntries = memoryEntries,
+                                memoryProposals = pendingMemoryProposals,
+                                memoryOverview = memoryOverview,
+                                spaceList = spaceList,
+                                isOnline = isOnline,
+                                onNavigate = onNavigate,
+                                onOpenFull = { sec -> onNavigate(AppRoute.BotPanel(host.id, bot.id, sec)) },
+                                onOpenTask = { reqId -> onNavigate(AppRoute.BotTaskDetail(host.id, bot.id, reqId)) },
+                                onOpenChat = { cid -> onNavigate(AppRoute.BotChat(host.id, bot.id, cid)) },
+                                onOpenSession = { sid -> onNavigate(AppRoute.Session(SessionRef(host.id, sid))) },
+                                onOpenPausedCalls = { showPausedCalls = true },
+                                onMemoryChanged = ::reloadMemories,
                             )
-                            if (isOnline) {
+                        }
+                    }
+
+                    // Conversations header ("Chats · One shared memory" + "+ New")
+                    item(key = "bot_chats_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = colors.lineSubtle,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 Text(
-                                    text = KettuStrings.t("+ New"),
-                                    style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.control,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !creatingChat, onClick = ::startNewChat)
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    text = KettuStrings.tf("Chats (%lld)", activeChats.size.toLong()),
+                                    style = KettuType.section.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink,
                                 )
+                                Text(
+                                    text = KettuStrings.t("One shared memory"),
+                                    style = KettuType.tag,
+                                    color = colors.ink3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isOnline) {
+                                    Text(
+                                        text = KettuStrings.t("+ New"),
+                                        style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.control,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = !creatingChat, onClick = ::startNewChat)
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                // Search bar (when 2+ chats exist or query non-empty)
-                if (allChats.size >= 2 || searchQuery.isNotEmpty()) {
-                    item(key = "bot_chat_search") {
-                        BotPageSearchField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = KettuStrings.tf("Search %lld chats", allChats.size.toLong()),
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    }
-                }
-
-                // Default chat section
-                if (visibleDefault != null) {
-                    item(key = "section_default_hdr") {
-                        BotChatSectionHeader(KettuStrings.t("Default"))
-                    }
-                    item(key = "chat_${visibleDefault.id}") {
-                        BotChatRowItem(
-                            bot = bot,
-                            host = host,
-                            hostState = hostState,
-                            chat = visibleDefault,
-                            isDefault = true,
-                            sessionsById = sessionsById,
-                            openedSwipeKey = openedSwipeKey,
-                            onOpenedSwipeKeyChange = { openedSwipeKey = it },
-                            canDismiss = isOnline && canDismissChat(visibleDefault),
-                            canDelete = isOnline && canDeleteChat(visibleDefault),
-                            isOnline = isOnline,
-                            onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, visibleDefault.id)) },
-                            onRename = {
-                                renameText = visibleDefault.title
-                                renamingChat = visibleDefault
-                            },
-                            onSetDefault = null,
-                            onArchive = { archiveWithUndo(visibleDefault) },
-                            onRestore = { scope.launch { host.restoreBotChat(bot.id, visibleDefault.id) } },
-                            onDelete = { deletingChat = visibleDefault },
-                        )
-                    }
-                }
-
-                // Your chats (parallel user chats)
-                if (visibleUserChats.isNotEmpty()) {
-                    item(key = "section_user_hdr") {
-                        BotChatSectionHeader(KettuStrings.t("Your chats"), count = visibleUserChats.size)
-                    }
-                    items(visibleUserChats, key = { "chat_${it.id}" }) { chat ->
-                        BotChatRowItem(
-                            bot = bot,
-                            host = host,
-                            hostState = hostState,
-                            chat = chat,
-                            isDefault = false,
-                            sessionsById = sessionsById,
-                            openedSwipeKey = openedSwipeKey,
-                            onOpenedSwipeKeyChange = { openedSwipeKey = it },
-                            canDismiss = isOnline && canDismissChat(chat),
-                            canDelete = isOnline && canDeleteChat(chat),
-                            isOnline = isOnline,
-                            onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, chat.id)) },
-                            onRename = {
-                                renameText = chat.title
-                                renamingChat = chat
-                            },
-                            onSetDefault = if (isOnline && chat.isDefaultCandidate) {
-                                {
-                                    scope.launch {
-                                        host.setBotDefaultChat(bot.id, chat.id)
-                                            .onSuccess { app.showToast(KettuStrings.t("Set as default chat")) }
-                                    }
-                                }
-                            } else null,
-                            onArchive = { archiveWithUndo(chat) },
-                            onRestore = { scope.launch { host.restoreBotChat(bot.id, chat.id) } },
-                            onDelete = { deletingChat = chat },
-                        )
-                    }
-                }
-
-                // Channel chats (1:1 DM & group chats)
-                if (visibleChannelChats.isNotEmpty()) {
-                    item(key = "section_channels_hdr") {
-                        BotChatSectionHeader(KettuStrings.t("Channels"), count = visibleChannelChats.size)
-                    }
-                    items(visibleChannelChats, key = { "chat_${it.id}" }) { chat ->
-                        BotChatRowItem(
-                            bot = bot,
-                            host = host,
-                            hostState = hostState,
-                            chat = chat,
-                            isDefault = false,
-                            sessionsById = sessionsById,
-                            openedSwipeKey = openedSwipeKey,
-                            onOpenedSwipeKeyChange = { openedSwipeKey = it },
-                            canDismiss = isOnline && canDismissChat(chat),
-                            canDelete = isOnline && canDeleteChat(chat),
-                            isOnline = isOnline,
-                            onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, chat.id)) },
-                            onRename = {
-                                renameText = chat.title
-                                renamingChat = chat
-                            },
-                            onSetDefault = null,
-                            onArchive = { archiveWithUndo(chat) },
-                            onRestore = { scope.launch { host.restoreBotChat(bot.id, chat.id) } },
-                            onDelete = { deletingChat = chat },
-                        )
-                    }
-                }
-
-                // Collapsible Archived chats section
-                if (visibleArchivedChats.isNotEmpty()) {
-                    item(key = "section_archived_toggle") {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { archivedExpanded = !archivedExpanded }
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            KettuIconView(
-                                icon = if (archivedExpanded) KettuIcon.ChevronDown else KettuIcon.ChevronRight,
-                                size = 13.dp,
-                                tint = colors.ink3,
-                            )
-                            Text(
-                                text = KettuStrings.tf("Archived chats (%lld)", visibleArchivedChats.size.toLong()),
-                                style = KettuType.section.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
-                                color = colors.ink3,
+                    // Search bar (when 2+ chats exist or query non-empty)
+                    if (allChats.size >= 2 || searchQuery.isNotEmpty()) {
+                        item(key = "bot_chat_search") {
+                            BotPageSearchField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = KettuStrings.tf("Search %lld chats", allChats.size.toLong()),
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
                     }
-                    if (archivedExpanded || trimmedQuery.isNotEmpty()) {
-                        items(visibleArchivedChats, key = { "archived_${it.id}" }) { chat ->
+
+                    // Default chat section
+                    if (visibleDefault != null) {
+                        item(key = "section_default_hdr") {
+                            BotChatSectionHeader(KettuStrings.t("Default"))
+                        }
+                        item(key = "default_chat_${visibleDefault.id}") {
+                            BotChatRowItem(
+                                bot = bot,
+                                host = host,
+                                hostState = hostState,
+                                chat = visibleDefault,
+                                isDefault = true,
+                                sessionsById = sessionsById,
+                                openedSwipeKey = openedSwipeKey,
+                                onOpenedSwipeKeyChange = { openedSwipeKey = it },
+                                canDismiss = isOnline && canDismissChat(visibleDefault),
+                                canDelete = isOnline && canDeleteChat(visibleDefault),
+                                isOnline = isOnline,
+                                onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, visibleDefault.id)) },
+                                onRename = {
+                                    renameText = visibleDefault.title
+                                    renamingChat = visibleDefault
+                                },
+                                onSetDefault = null,
+                                onArchive = { archiveWithUndo(visibleDefault) },
+                                onRestore = { scope.launch { host.restoreBotChat(bot.id, visibleDefault.id) } },
+                                onDelete = { deletingChat = visibleDefault },
+                            )
+                        }
+                    }
+
+                    // Your chats (parallel user chats)
+                    if (visibleUserChats.isNotEmpty()) {
+                        item(key = "section_user_hdr") {
+                            BotChatSectionHeader(KettuStrings.t("Your chats"), count = visibleUserChats.size)
+                        }
+                        val uniqueUserChats = LazyListKeyUtils.deduplicateByKey(visibleUserChats) { it.id }
+                        items(uniqueUserChats, key = { "user_chat_${it.id}" }) { chat ->
                             BotChatRowItem(
                                 bot = bot,
                                 host = host,
@@ -619,108 +587,199 @@ fun BotPageScreen(
                                 sessionsById = sessionsById,
                                 openedSwipeKey = openedSwipeKey,
                                 onOpenedSwipeKeyChange = { openedSwipeKey = it },
-                                canDismiss = false,
-                                canDelete = isOnline,
+                                canDismiss = isOnline && canDismissChat(chat),
+                                canDelete = isOnline && canDeleteChat(chat),
                                 isOnline = isOnline,
                                 onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, chat.id)) },
-                                onRename = null,
-                                onSetDefault = null,
-                                onArchive = {},
-                                onRestore = {
-                                    scope.launch {
-                                        host.restoreBotChat(bot.id, chat.id)
-                                            .onSuccess { app.showToast(KettuStrings.t("Chat restored")) }
-                                    }
+                                onRename = {
+                                    renameText = chat.title
+                                    renamingChat = chat
                                 },
+                                onSetDefault = if (isOnline && chat.isDefaultCandidate) {
+                                    {
+                                        scope.launch {
+                                            host.setBotDefaultChat(bot.id, chat.id)
+                                                .onSuccess { app.showToast(KettuStrings.t("Set as default chat")) }
+                                        }
+                                    }
+                                } else null,
+                                onArchive = { archiveWithUndo(chat) },
+                                onRestore = { scope.launch { host.restoreBotChat(bot.id, chat.id) } },
                                 onDelete = { deletingChat = chat },
                             )
                         }
                     }
-                }
 
-                    if (trimmedQuery.isNotEmpty() &&
-                        visibleDefault == null &&
-                        visibleUserChats.isEmpty() &&
-                        visibleChannelChats.isEmpty() &&
-                        visibleArchivedChats.isEmpty()
-                    ) {
-                        item(key = "no_matches") {
-                            BotDetailEmptyStage(
-                                icon = KettuIcon.Search,
-                                title = KettuStrings.t("No matching chats"),
-                                subtitle = KettuStrings.t("Try a different search term."),
+                    // Channel chats (1:1 DM & group chats)
+                    if (visibleChannelChats.isNotEmpty()) {
+                        item(key = "section_channels_hdr") {
+                            BotChatSectionHeader(KettuStrings.t("Channels"), count = visibleChannelChats.size)
+                        }
+                        val uniqueChannelChats = LazyListKeyUtils.deduplicateByKey(visibleChannelChats) { it.id }
+                        items(uniqueChannelChats, key = { "channel_chat_${it.id}" }) { chat ->
+                            BotChatRowItem(
+                                bot = bot,
+                                host = host,
+                                hostState = hostState,
+                                chat = chat,
+                                isDefault = false,
+                                sessionsById = sessionsById,
+                                openedSwipeKey = openedSwipeKey,
+                                onOpenedSwipeKeyChange = { openedSwipeKey = it },
+                                canDismiss = isOnline && canDismissChat(chat),
+                                canDelete = isOnline && canDeleteChat(chat),
+                                isOnline = isOnline,
+                                onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, chat.id)) },
+                                onRename = {
+                                    renameText = chat.title
+                                    renamingChat = chat
+                                },
+                                onSetDefault = null,
+                                onArchive = { archiveWithUndo(chat) },
+                                onRestore = { scope.launch { host.restoreBotChat(bot.id, chat.id) } },
+                                onDelete = { deletingChat = chat },
                             )
                         }
                     }
-                }
 
-                // Unified floating Liquid Glass bottom capsule matching ProjectNewSessionBar
-                val newChatEnabled = isOnline && !creatingChat
-                val newChatInteraction = remember { MutableInteractionSource() }
-                val indication = LocalIndication.current
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .bottomSafeInsetPadding(minBottomWhenNoNavBar = 10.dp)
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .fillMaxWidth()
-                        .alpha(if (isOnline) 1f else 0.5f)
-                        .kettuPressScale(
-                            pressedScale = 0.97f,
-                            enabled = newChatEnabled,
-                            interactionSource = newChatInteraction,
-                        )
-                        .kettuGlass(
-                            shape = CircleShape,
-                            style = KettuGlassStyle.Tray,
-                        )
-                        .indication(interactionSource = newChatInteraction, indication = indication)
-                        .clickable(
-                            interactionSource = newChatInteraction,
-                            indication = null,
-                            enabled = newChatEnabled,
-                            onClick = ::startNewChat,
-                        ),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .padding(start = 18.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        if (creatingChat) {
-                            DotMatrix(size = 16.dp, color = colors.fox, animated = true)
-                        } else {
-                            KettuIconView(icon = KettuIcon.NewSession, size = 19.dp, tint = colors.ink2)
+                    // Collapsible Archived chats section
+                    if (visibleArchivedChats.isNotEmpty()) {
+                        item(key = "section_archived_toggle") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { archivedExpanded = !archivedExpanded }
+                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                KettuIconView(
+                                    icon = if (archivedExpanded) KettuIcon.ChevronDown else KettuIcon.ChevronRight,
+                                    size = 13.dp,
+                                    tint = colors.ink3,
+                                )
+                                Text(
+                                    text = KettuStrings.tf("Archived chats (%lld)", visibleArchivedChats.size.toLong()),
+                                    style = KettuType.section.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink3,
+                                )
+                            }
                         }
-                        Text(
-                            text = KettuStrings.tf("New chat with %@", bot.name),
-                            style = KettuType.rowTitle.copy(fontSize = 15.5.sp),
-                            color = colors.ink3,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (archivedExpanded || trimmedQuery.isNotEmpty()) {
+                            val uniqueArchivedChats = LazyListKeyUtils.deduplicateByKey(visibleArchivedChats) { it.id }
+                            items(uniqueArchivedChats, key = { "archived_chat_${it.id}" }) { chat ->
+                                BotChatRowItem(
+                                    bot = bot,
+                                    host = host,
+                                    hostState = hostState,
+                                    chat = chat,
+                                    isDefault = false,
+                                    sessionsById = sessionsById,
+                                    openedSwipeKey = openedSwipeKey,
+                                    onOpenedSwipeKeyChange = { openedSwipeKey = it },
+                                    canDismiss = false,
+                                    canDelete = isOnline,
+                                    isOnline = isOnline,
+                                    onClick = { onNavigate(AppRoute.BotChat(host.id, bot.id, chat.id)) },
+                                    onRename = null,
+                                    onSetDefault = null,
+                                    onArchive = {},
+                                    onRestore = {
+                                        scope.launch {
+                                            host.restoreBotChat(bot.id, chat.id)
+                                                .onSuccess { app.showToast(KettuStrings.t("Chat restored")) }
+                                        }
+                                    },
+                                    onDelete = { deletingChat = chat },
+                                )
+                            }
+                        }
+                    }
+
+                        if (trimmedQuery.isNotEmpty() &&
+                            visibleDefault == null &&
+                            visibleUserChats.isEmpty() &&
+                            visibleChannelChats.isEmpty() &&
+                            visibleArchivedChats.isEmpty()
+                        ) {
+                            item(key = "no_matches") {
+                                BotDetailEmptyStage(
+                                    icon = KettuIcon.Search,
+                                    title = KettuStrings.t("No matching chats"),
+                                    subtitle = KettuStrings.t("Try a different search term."),
+                                )
+                            }
+                        }
+                    }
+
+                    // Unified floating Liquid Glass bottom capsule matching ProjectNewSessionBar
+                    val newChatEnabled = isOnline && !creatingChat
+                    val newChatInteraction = remember { MutableInteractionSource() }
+                    val indication = LocalIndication.current
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .bottomSafeInsetPadding(minBottomWhenNoNavBar = 10.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .fillMaxWidth()
+                            .alpha(if (isOnline) 1f else 0.5f)
+                            .kettuPressScale(
+                                pressedScale = 0.97f,
+                                enabled = newChatEnabled,
+                                interactionSource = newChatInteraction,
+                            )
+                            .kettuGlass(
+                                shape = CircleShape,
+                                style = KettuGlassStyle.Tray,
+                            )
+                            .indication(interactionSource = newChatInteraction, indication = indication)
+                            .clickable(
+                                interactionSource = newChatInteraction,
+                                indication = null,
+                                enabled = newChatEnabled,
+                                onClick = ::startNewChat,
+                            ),
+                    ) {
                         Row(
                             modifier = Modifier
-                                .height(38.dp)
-                                .clip(CircleShape)
-                                .background(colors.subtle)
-                                .padding(horizontal = 12.dp),
+                                .fillMaxWidth()
+                                .height(54.dp)
+                                .padding(start = 18.dp, end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            AgentMark(agentId = bot.agentId, size = 15.dp)
+                            if (creatingChat) {
+                                DotMatrix(size = 16.dp, color = colors.fox, animated = true)
+                            } else {
+                                KettuIconView(icon = KettuIcon.NewSession, size = 19.dp, tint = colors.ink2)
+                            }
                             Text(
-                                text = defaultModelLabel,
-                                style = KettuType.buttonSmall,
-                                color = colors.ink,
+                                text = KettuStrings.tf("New chat with %@", bot.name),
+                                style = KettuType.rowTitle.copy(fontSize = 15.5.sp),
+                                color = colors.ink3,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 120.dp),
+                                modifier = Modifier.weight(1f),
                             )
+                            Row(
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.subtle)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                AgentMark(agentId = bot.agentId, size = 15.dp)
+                                ModelWithOrigin(
+                                    origin = defaultModel.origin,
+                                    name = defaultModel.name,
+                                    nameStyle = KettuType.buttonSmall,
+                                    quietStyle = KettuType.buttonSmall.copy(fontWeight = FontWeight.Normal),
+                                    quietColor = colors.ink3,
+                                    modifier = Modifier.widthIn(max = 200.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -800,7 +859,7 @@ fun BotPageScreen(
                                 onError = { app.showToast(it) },
                             )
                         } else {
-                            scope.launch {
+                            app.launchPersistentAction {
                                 host.deleteBotChat(bot.id, cid)
                                     .onFailure { app.showToast(it.message ?: KettuStrings.t("Delete failed")) }
                             }
@@ -858,7 +917,6 @@ private fun BotPageTopBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.app)
             .topSafeInsetPadding(),
     ) {
         Row(
@@ -1136,7 +1194,7 @@ private fun BotChatRowItem(
             onOpenedKeyChange = onOpenedSwipeKeyChange,
             trailingActions = trailingActions,
             contentBackground = colors.card,
-            idleBackground = colors.app,
+            idleBackground = Color.Transparent,
             modifier = Modifier
                 .clip(rowShape)
                 .dustAnchor(key = dustKey, part = DustPart.Primary, background = colors.app),
@@ -1148,6 +1206,7 @@ private fun BotChatRowItem(
                     border = BorderStroke(0.5.dp, colors.line),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .swipeRevealSemantics()
                         .combinedClickable(
                             onClick = {
                                 if (isRevealed) close() else onClick()
@@ -1505,6 +1564,7 @@ internal fun chatPreviewText(
         if (session.attention == SessionAttention.PERMISSION || session.permissionCount > 0) {
             return KettuStrings.t("Waiting for your approval")
         }
+        BackgroundWords.of(session)?.let { return it }
         if (session.status.isRunning) return KettuStrings.t("Working…")
         val sessionTitle = session.title?.trim().orEmpty()
         if (sessionTitle.isNotEmpty() && sessionTitle != chat.title) return sessionTitle

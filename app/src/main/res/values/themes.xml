@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.Kettu" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="android:windowBackground">@color/kettu_bg_app</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
@@ -10,5 +10,86 @@
         <item name="windowSplashScreenBackground">@color/kettu_bg_app</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="postSplashScreenTheme">@style/Theme.Kettu</item>
+        <!-- Without this, a start from another app, such as a link in a browser, shows no icon. -->
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="33">icon_preferred</item>
+    </style>
+
+    <!-- The manifest's theme. Android 12 and later take the icon from the activity: see values-v31. -->
+    <style name="Theme.Kettu.Splash.Launch" />
+
+    <!--
+        One splash theme per selectable launcher icon; the default icon uses Theme.Kettu.Splash.
+        An activity-alias cannot name a theme, so SplashThemeSync picks the one in use.
+    -->
+    <style name="Theme.Kettu.Splash.Ink">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_ink</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.Paper">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_paper</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrangeFlat">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_orange_flat</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.InkSheets">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_ink_sheets</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.PaperSheets">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_paper_sheets</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiKettu">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_kettu</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiWarm">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_warm</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiOrange">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_orange</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiInk">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_ink</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiPaper">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_paper</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiNight">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_night</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiSage">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_sage</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiIndigo">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_indigo</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.OrigamiRose">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_origami_rose</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.CurledWarm">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_curled_warm</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.CurledNight">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_curled_night</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.CurledSnow">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_curled_snow</item>
+    </style>
+
+    <style name="Theme.Kettu.Splash.CurledInk">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon_curled_ink</item>
     </style>
 </resources>

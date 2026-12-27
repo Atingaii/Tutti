@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.main
+import cn.sparkon.tutti.ui.common.consumeTopSafeInsets
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.compose.animation.AnimatedVisibility
@@ -43,10 +44,13 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,6 +70,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -77,138 +82,188 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.concurrent.atomic.AtomicBoolean
+import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.AppSection
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionPanelKind
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuColors
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.tabular
 import cn.sparkon.tutti.ui.bots.BotPanelSection
+import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.PHONE_TOP_BAR_HEIGHT_DP
 import cn.sparkon.tutti.ui.common.kettuShadow
+import sh.kettu.kit.model.PluginPanelId
 
 // ============================================================================
-// Adaptive Tablet Width Thresholds & Layout Geometry (g14-tablet)
+// Adaptive Tablet Width Thresholds & Layout Geometry
 // ============================================================================
 
 /** Minimum window width where Kettu switches from phone shell to tablet adaptive shell. */
 val TABLET_MIN_WIDTH: Dp = 600.dp
 
-/** Minimum window width where Column 1 sidebar and Column 3 workbench dock side-by-side. */
-val TABLET_WIDE_WIDTH: Dp = 1040.dp
+/** Minimum window width where Column 1 sidebar or Column 3 workbench can dock alongside Column 2. */
+val TABLET_DOCK_TWO_WIDTH: Dp = 820.dp
 
-/** Material 3 adaptive navigation rail width on Android tablets. */
-val TABLET_RAIL_WIDTH: Dp = 80.dp
+/** Minimum window width where Column 1 sidebar and Column 3 workbench dock simultaneously (3-column). */
+val TABLET_WIDE_WIDTH: Dp = 1100.dp
 
-/** Default Column 1 list sidebar width on Android tablets. */
-val TABLET_SIDEBAR_WIDTH: Dp = 352.dp
+/** Default Column 1 unified sidebar width on wide landscape tablets (>= 1060dp). */
+val TABLET_SIDEBAR_WIDTH: Dp = 320.dp
+
+/** Compact docked Column 1 sidebar width on mid-size tablets (820dp ..< 1060dp). */
+val TABLET_COMPACT_SIDEBAR_WIDTH: Dp = 304.dp
 
 /** Widened Column 1 width when presenting the You settings list so host rows stay single-line. */
 val TABLET_YOU_SIDEBAR_WIDTH: Dp = 360.dp
 
-/** Column 3 Workbench / Bot / Overview width (matches Android phone width for zero-reflow panes). */
-val TABLET_WORKBENCH_WIDTH: Dp = 412.dp
+/** Compact docked You sidebar width on mid-size tablets (820dp ..< 1060dp). */
+val TABLET_COMPACT_YOU_SIDEBAR_WIDTH: Dp = 336.dp
+
+/** Column 3 Workbench / Bot / Overview width on wide 3-column tablets (>= 1100dp). */
+val TABLET_WORKBENCH_WIDTH: Dp = 402.dp
+
+/** Column 3 Workbench / Bot / Overview width when docked in 2-column tablets (820dp ..< 1100dp). */
+val TABLET_COMPACT_WORKBENCH_WIDTH: Dp = 360.dp
 
 /** Maximum centered sheet width for New Session presented as a bottom sheet on tablet. */
 val TABLET_NEW_SESSION_SHEET_MAX_WIDTH: Dp = 640.dp
 
-/** Minimum comfortable detail width reserved for Column 2 before floating Column 3. */
-val TABLET_MIN_DETAIL_WIDTH: Dp = 420.dp
-
 /** Comfortable reading width cap for conversation content on wide tablets (matches desktop). */
 val TABLET_CONVERSATION_MAX_WIDTH: Dp = 720.dp
 
-/** Resolved responsive pane widths and Column 3 docking mode for tablets and Android split-screen. */
-data class TabletPaneLayout(
-    val sidebarWidth: Dp,
-    val workbenchWidth: Dp,
-    val dockColumn3: Boolean,
-)
-
-/**
- * Computes responsive sidebar/workbench widths and whether Column 3 can dock side-by-side without
- * starving Column 2 below [TABLET_MIN_DETAIL_WIDTH] on narrow tablets or split-screen windows.
- */
-fun resolveTabletPaneLayout(
-    availableWidth: Dp,
-    mode: TabletLayoutMode,
-    showingYou: Boolean,
-    sidebarVisible: Boolean,
-    column3Open: Boolean,
-    isFullScreenArtifact: Boolean,
-): TabletPaneLayout {
-    val baseSidebar = resolveTabletSidebarWidth(showingYou)
-    if (mode != TabletLayoutMode.Wide) {
-        val maxFloatSidebar = (availableWidth - TABLET_RAIL_WIDTH - 16.dp).coerceIn(260.dp, baseSidebar)
-        val maxFloatWorkbench = (availableWidth - TABLET_RAIL_WIDTH - 24.dp).coerceIn(280.dp, TABLET_WORKBENCH_WIDTH)
-        return TabletPaneLayout(
-            sidebarWidth = maxFloatSidebar,
-            workbenchWidth = maxFloatWorkbench,
-            dockColumn3 = false,
-        )
-    }
-    if (isFullScreenArtifact) {
-        return TabletPaneLayout(
-            sidebarWidth = baseSidebar,
-            workbenchWidth = TABLET_WORKBENCH_WIDTH,
-            dockColumn3 = false,
-        )
-    }
-    val compactSidebar = if (showingYou) 328.dp else 312.dp
-    val compactWorkbench = 360.dp
-    val canDockWithCompact = !sidebarVisible || !column3Open ||
-        (availableWidth - TABLET_RAIL_WIDTH - compactSidebar - compactWorkbench) >= TABLET_MIN_DETAIL_WIDTH
-    val canDockWithFull = !sidebarVisible || !column3Open ||
-        (availableWidth - TABLET_RAIL_WIDTH - baseSidebar - TABLET_WORKBENCH_WIDTH) >= TABLET_MIN_DETAIL_WIDTH
-    return when {
-        canDockWithFull -> TabletPaneLayout(
-            sidebarWidth = baseSidebar,
-            workbenchWidth = TABLET_WORKBENCH_WIDTH,
-            dockColumn3 = true,
-        )
-        canDockWithCompact -> TabletPaneLayout(
-            sidebarWidth = compactSidebar,
-            workbenchWidth = compactWorkbench,
-            dockColumn3 = true,
-        )
-        else -> TabletPaneLayout(
-            sidebarWidth = compactSidebar,
-            workbenchWidth = compactWorkbench,
-            dockColumn3 = false,
-        )
-    }
-}
-
-/** Adaptive shell layout tiers matching g14-tablet specs and iOS SplitMain breakpoints. */
+/** Adaptive shell layout tiers aligned across iOS, HarmonyOS, and Android tablets/foldables. */
 enum class TabletLayoutMode {
     /** Narrower than 600dp: phone layout (bottom dock + New session FAB + sheet Workbench). */
     Compact,
-    /** 600dp ..< 1040dp (portrait or half split): rail stays visible, sidebar slides over, Column 3 floats. */
+    /** 600dp ..< 820dp (unfolded foldable / narrow split): full-width root + slide-over sidebar drawer + floating Column 3. */
     Medium,
-    /** 1040dp and wider (landscape full width): rail + docked sidebar + detail + docked Column 3. */
+    /** 820dp ..< 1100dp (2-column split): docked sidebar OR docked Column 3 (2-column yield). */
+    Docked,
+    /** 1100dp and wider (landscape tablet): docked sidebar + detail + docked Column 3 simultaneously. */
     Wide,
 }
 
 /** Resolves the adaptive tablet layout tier for [widthDp]. */
 fun resolveTabletLayoutMode(widthDp: Dp): TabletLayoutMode = when {
     widthDp < TABLET_MIN_WIDTH -> TabletLayoutMode.Compact
-    widthDp < TABLET_WIDE_WIDTH -> TabletLayoutMode.Medium
+    widthDp < TABLET_DOCK_TWO_WIDTH -> TabletLayoutMode.Medium
+    widthDp < TABLET_WIDE_WIDTH -> TabletLayoutMode.Docked
     else -> TabletLayoutMode.Wide
 }
 
-/** Resolves Column 1 sidebar width for Home vs. You settings mode. */
-fun resolveTabletSidebarWidth(showingYou: Boolean): Dp =
-    if (showingYou) TABLET_YOU_SIDEBAR_WIDTH else TABLET_SIDEBAR_WIDTH
+/** Whether [mode] supports docking two columns side-by-side (sidebar + detail, or detail + Column 3). */
+fun canDockTwoColumns(mode: TabletLayoutMode): Boolean =
+    mode == TabletLayoutMode.Docked || mode == TabletLayoutMode.Wide
+
+/** Whether [mode] supports docking all three columns simultaneously (sidebar + detail + Column 3). */
+fun canDockThreeColumns(mode: TabletLayoutMode): Boolean =
+    mode == TabletLayoutMode.Wide
+
+/** Resolves docked Column 1 sidebar width for Home vs. You settings mode at [availableWidth]. */
+fun resolveTabletSidebarWidth(availableWidth: Dp, showingYou: Boolean): Dp {
+    val compactDocked = availableWidth < 1060.dp
+    return if (showingYou) {
+        if (compactDocked) TABLET_COMPACT_YOU_SIDEBAR_WIDTH else TABLET_YOU_SIDEBAR_WIDTH
+    } else {
+        if (compactDocked) TABLET_COMPACT_SIDEBAR_WIDTH else TABLET_SIDEBAR_WIDTH
+    }
+}
+
+/** Resolves docked Column 3 width for [TabletLayoutMode.Docked] vs. [TabletLayoutMode.Wide]. */
+fun resolveDockedColumn3Width(mode: TabletLayoutMode): Dp =
+    if (mode == TabletLayoutMode.Wide) TABLET_WORKBENCH_WIDTH else TABLET_COMPACT_WORKBENCH_WIDTH
+
+/** Resolves the Medium-mode slide-over drawer width clamped safely within the available viewport. */
+fun resolveMediumSidebarWidth(availableWidth: Dp, showingYou: Boolean): Dp {
+    val preferred = if (showingYou) TABLET_COMPACT_YOU_SIDEBAR_WIDTH else TABLET_SIDEBAR_WIDTH
+    val maxWidth = (availableWidth - 64.dp).coerceAtLeast(280.dp)
+    return minOf(preferred, maxWidth)
+}
+
+/** Resolves the Medium-mode floating Column 3 width clamped safely within the detail pane. */
+fun resolveFloatingColumn3Width(availableWidth: Dp): Dp {
+    val maxWidth = (availableWidth - 28.dp).coerceAtLeast(280.dp)
+    return minOf(TABLET_WORKBENCH_WIDTH, maxWidth)
+}
 
 /** Whether Column 3 should dock beside Column 2 rather than float over its trailing edge. */
 fun shouldDockTabletColumn3(mode: TabletLayoutMode, isFullScreenArtifact: Boolean): Boolean =
-    mode == TabletLayoutMode.Wide && !isFullScreenArtifact
+    canDockTwoColumns(mode) && !isFullScreenArtifact
+
+/**
+ * Whether Column 1 unified sidebar should persistently dock beside Column 2.
+ * Docks in [TabletLayoutMode.Docked] and [TabletLayoutMode.Wide] across all primary sections and You,
+ * automatically yielding in [TabletLayoutMode.Docked] whenever Column 3 is docked open.
+ */
+fun shouldDockTabletSidebar(
+    mode: TabletLayoutMode,
+    sidebarOpenWide: Boolean,
+    column3DockedOpen: Boolean = false,
+    isFullScreenArtifact: Boolean = false,
+): Boolean = !isFullScreenArtifact &&
+    canDockTwoColumns(mode) &&
+    sidebarOpenWide &&
+    (canDockThreeColumns(mode) || !column3DockedOpen)
+
+/**
+ * Whether Column 2 renders the primary section screen directly when no detail route is open.
+ * - `Sessions`: renders directly whenever Column 1 sidebar is not docked ([TabletLayoutMode.Medium]
+ *   foldables/portrait tablets, or [TabletLayoutMode.Docked]/[TabletLayoutMode.Wide] when collapsed).
+ * - `Artifacts` / `Routines` / `Usage`: always renders directly in Column 2 (beside the docked sidebar
+ *   when `>= 820dp`, or full-width when collapsed / Medium).
+ */
+fun shouldShowPrimaryInDetail(
+    hasDetailRoute: Boolean,
+    showsDockedSidebar: Boolean,
+    selectedSection: AppSection,
+): Boolean = !hasDetailRoute && (selectedSection != AppSection.Sessions || !showsDockedSidebar)
+
+/**
+ * Whether the top-leading sidebar toggle control is available for the current tablet layout.
+ * Always exposed on tablet/foldable shells unless a full-screen artifact hides navigation chrome.
+ */
+fun shouldShowTabletSidebarToggle(
+    mode: TabletLayoutMode,
+    isFullScreenArtifact: Boolean = false,
+): Boolean = !isFullScreenArtifact && mode != TabletLayoutMode.Compact
+
+/**
+ * Computes the next detail back stack when an item is selected from the tablet Column 1 sidebar
+ * (either the docked Wide sidebar or the Medium slide-over drawer):
+ * - [AppRoute.NewSession] pushes on top so the centered modal sheet preserves the active detail route.
+ * - [AppRoute.You] pushes on top when opened from the Sessions sidebar so leaving You returns to it.
+ * - Selections made from the docked You settings sidebar keep [AppRoute.You] as the base and replace
+ *   the trailing settings sub-page instead of accumulating unbounded history.
+ * - Primary destinations from the Sessions sidebar replace the detail root cleanly.
+ */
+fun resolveTabletSidebarNavigationStack(
+    currentStack: List<AppRoute>,
+    route: AppRoute,
+    sidebarShowsYou: Boolean,
+): List<AppRoute> {
+    if (route is AppRoute.NewSession) {
+        return if (currentStack.lastOrNull() == route) currentStack else currentStack + route
+    }
+    if (sidebarShowsYou) {
+        val youIndex = currentStack.indexOfLast { it is AppRoute.You }
+        val base = if (youIndex >= 0) currentStack.take(youIndex + 1) else listOf(AppRoute.You)
+        return if (route is AppRoute.You) base else base + route
+    }
+    if (route is AppRoute.You) {
+        return if (currentStack.lastOrNull() == route) currentStack else currentStack + route
+    }
+    return listOf(route)
+}
 
 // ============================================================================
 // Column 3 Context, Shared State & CompositionLocals
@@ -232,6 +287,7 @@ sealed interface TabletColumn3Context {
         val hostId: String,
         val botId: String,
         val name: String? = null,
+        val hostName: String? = null,
     ) : TabletColumn3Context
 
     data object Overview : TabletColumn3Context
@@ -248,20 +304,27 @@ class TabletWorkbenchState {
     /** Whether Column 3 is open. */
     var isOpen: Boolean by mutableStateOf(false)
 
-    /** Whether Column 3 is docked beside Column 2 ([TabletLayoutMode.Wide]) rather than floating. */
+    /** Whether Column 3 is docked beside Column 2 ([TabletLayoutMode.Docked]/[TabletLayoutMode.Wide]) rather than floating. */
     var isDocked: Boolean by mutableStateOf(false)
 
-    /** Whether Column 1 sidebar is shown in [TabletLayoutMode.Wide] mode (toggled by Ctrl+B or sidebar button). */
+    /** Whether Column 1 sidebar is shown in [TabletLayoutMode.Docked]/[TabletLayoutMode.Wide] mode (toggled by Ctrl+B or sidebar button). */
     var sidebarOpenWide: Boolean by mutableStateOf(true)
 
     /** Whether Column 1 slide-over drawer is open in [TabletLayoutMode.Medium] mode. */
     var sidebarOpenMedium: Boolean by mutableStateOf(false)
 
-    /** Latest effective sidebar visibility for the active layout mode (used by detail top bars). */
-    var sidebarCurrentlyVisible: Boolean by mutableStateOf(false)
-
-    /** Active tool page open inside Column 3 (`null` renders the Workbench tile grid). */
+    /** Active built-in tool page open inside Column 3 (`null` renders the Workbench tile grid unless [selectedPluginPanel] is set). */
     var selectedPanel: SessionPanelKind? by mutableStateOf(null)
+
+    /** Active declarative plugin panel open inside Column 3 (`null` unless a plugin tile is drilled in). */
+    var selectedPluginPanel: PluginPanelId? by mutableStateOf(null)
+
+    /** Whether any built-in or plugin tool panel is currently drilled in inside Column 3. */
+    val hasSelectedPanel: Boolean
+        get() = selectedPanel != null || selectedPluginPanel != null
+
+    /** Whether the Swarm panel is expanded across Column 2+3 on tablets (`>= 700dp` wide mode). */
+    var isSwarmMaximized: Boolean by mutableStateOf(false)
 
     /** Active Bot panel tab when Column 3 displays a Bot column. */
     var selectedBotTab: BotPanelSection by mutableStateOf(BotPanelSection.Tasks)
@@ -273,17 +336,37 @@ class TabletWorkbenchState {
     var shortcutsSheetOpen: Boolean by mutableStateOf(false)
 
     /** Whether Column 1 sidebar is currently visible for [mode]. */
-    fun isSidebarVisible(mode: TabletLayoutMode): Boolean = when (mode) {
+    fun isSidebarVisible(
+        mode: TabletLayoutMode,
+        hasColumn3Context: Boolean = false,
+    ): Boolean = when (mode) {
         TabletLayoutMode.Wide -> sidebarOpenWide
+        TabletLayoutMode.Docked -> sidebarOpenWide && !(isOpen && hasColumn3Context)
         TabletLayoutMode.Medium -> sidebarOpenMedium
         TabletLayoutMode.Compact -> false
     }
 
-    /** Toggles Column 1 sidebar visibility for [mode]. */
-    fun toggleSidebar(mode: TabletLayoutMode) {
+    /** Toggles Column 1 sidebar visibility for [mode], honoring 2-column yield in [TabletLayoutMode.Docked]. */
+    fun toggleSidebar(
+        mode: TabletLayoutMode,
+        hasColumn3Context: Boolean = false,
+    ) {
         when (mode) {
             TabletLayoutMode.Wide -> sidebarOpenWide = !sidebarOpenWide
-            TabletLayoutMode.Medium -> sidebarOpenMedium = !sidebarOpenMedium
+            TabletLayoutMode.Docked -> {
+                if (isOpen && hasColumn3Context) {
+                    isOpen = false
+                    sidebarOpenWide = true
+                } else {
+                    sidebarOpenWide = !sidebarOpenWide
+                }
+            }
+            TabletLayoutMode.Medium -> {
+                sidebarOpenMedium = !sidebarOpenMedium
+                if (sidebarOpenMedium) {
+                    isOpen = false
+                }
+            }
             TabletLayoutMode.Compact -> Unit
         }
     }
@@ -292,7 +375,14 @@ class TabletWorkbenchState {
     fun setSidebarOpen(mode: TabletLayoutMode, open: Boolean) {
         when (mode) {
             TabletLayoutMode.Wide -> sidebarOpenWide = open
-            TabletLayoutMode.Medium -> sidebarOpenMedium = open
+            TabletLayoutMode.Docked -> {
+                sidebarOpenWide = open
+                if (open) isOpen = false
+            }
+            TabletLayoutMode.Medium -> {
+                sidebarOpenMedium = open
+                if (open) isOpen = false
+            }
             TabletLayoutMode.Compact -> Unit
         }
     }
@@ -312,19 +402,39 @@ class TabletWorkbenchState {
     /** Opens Column 3, optionally drilling directly into [panel]. */
     fun open(panel: SessionPanelKind? = null) {
         if (panel != null) {
+            if (panel != SessionPanelKind.Swarm) isSwarmMaximized = false
             selectedPanel = panel
+            selectedPluginPanel = null
         }
+        isOpen = true
+    }
+
+    /** Opens Column 3 and drills directly into a plugin [panelId]. */
+    fun openPluginPanel(panelId: PluginPanelId) {
+        selectedPanel = null
+        selectedPluginPanel = panelId
+        isSwarmMaximized = false
         isOpen = true
     }
 
     /** Closes Column 3 without losing its docked preference. */
     fun close() {
         isOpen = false
+        isSwarmMaximized = false
     }
 
-    /** Navigates back from an open Workbench tool panel to the 3-column Workbench grid. */
+    /** Navigates back from an open Workbench tool or plugin panel to the 3-column Workbench grid. */
     fun backToGrid() {
         selectedPanel = null
+        selectedPluginPanel = null
+        isSwarmMaximized = false
+    }
+
+    /** Toggles Swarm panel full-width expansion on tablets. */
+    fun toggleSwarmMaximized() {
+        if (selectedPanel == SessionPanelKind.Swarm) {
+            isSwarmMaximized = !isSwarmMaximized
+        }
     }
 
     /** Selects an Overview inbox item for side-by-side inspection in Column 3 and opens Column 3. */
@@ -357,6 +467,8 @@ class TabletWorkbenchState {
         if (next is TabletColumn3Context.None) {
             isOpen = false
             selectedPanel = null
+            selectedPluginPanel = null
+            isSwarmMaximized = false
             overviewDetail = null
             return
         }
@@ -364,7 +476,11 @@ class TabletWorkbenchState {
             overviewDetail = null
         }
         when (next) {
-            is TabletColumn3Context.Session -> selectedPanel = null
+            is TabletColumn3Context.Session -> {
+                selectedPanel = null
+                selectedPluginPanel = null
+                isSwarmMaximized = false
+            }
             is TabletColumn3Context.Bot -> selectedBotTab = BotPanelSection.Tasks
             TabletColumn3Context.Overview -> Unit
             TabletColumn3Context.None -> Unit
@@ -395,20 +511,297 @@ val LocalTabletOverviewSelect = staticCompositionLocalOf<((hostId: String, paren
 /** Callback injected on tablets so detail top bars can toggle Column 1 sidebar in place. */
 val LocalTabletSidebarToggle = staticCompositionLocalOf<(() -> Unit)?> { null }
 
+/** Whether the tablet sidebar (docked or slide-over drawer) is currently open. */
+val LocalTabletSidebarOpen = staticCompositionLocalOf { false }
+
+/** Whether the tablet sidebar is currently persistently docked beside Column 2. */
+val LocalTabletSidebarDocked = staticCompositionLocalOf { false }
+
+/** Whether the active Column 2 detail route has a previous route to return to on docked tablets. */
+val LocalTabletDetailHasBack = staticCompositionLocalOf { false }
+
+/**
+ * Tracks whether a non-IME terminal viewport currently holds focus for hardware keyboard input,
+ * so root tablet shortcuts (`1..9`, `Esc`) yield to the terminal even while the hidden soft-keyboard
+ * field is unfocused.
+ */
+internal val LocalTerminalHardwareTypingState = staticCompositionLocalOf<AtomicBoolean?> { null }
+
+/**
+ * Maximum number of panel-contributed icon actions rendered in [TabletWorkbenchHeader]'s trailing
+ * slot before the Column 3 close toggle, keeping the 360–402dp header uncrowded.
+ */
+internal const val TABLET_WORKBENCH_HEADER_MAX_ACTIONS = 2
+
+/** Floating Column 3 card header height in dp (distinct from the docked top bar height). */
+internal const val TABLET_WORKBENCH_FLOATING_HEADER_HEIGHT_DP = 52
+
+/** Surface token role for [TabletWorkbenchHeader] and [TabletBotTabStrip]. */
+internal enum class TabletWorkbenchHeaderSurfaceRole {
+    /** Docked Column 3 header aligns with Column 1 and Column 2 top bars (`colors.app`). */
+    App,
+    /** Floating Column 3 card header retains elevated card chrome (`colors.card`). */
+    Card,
+}
+
+/** Divider token role beneath [TabletWorkbenchHeader] and [TabletBotTabStrip]. */
+internal enum class TabletWorkbenchHeaderDividerRole {
+    /** Docked Column 3 divider aligns with Column 2 top bars (`colors.lineSubtle`). */
+    LineSubtle,
+    /** Floating Column 3 card divider matches the floating card outline (`colors.line`). */
+    Line,
+}
+
+/** Pure height, surface, divider, and top safe-inset style resolved for Column 3 header chrome. */
+internal data class TabletWorkbenchHeaderStyle(
+    val heightDp: Int,
+    val surfaceRole: TabletWorkbenchHeaderSurfaceRole,
+    val dividerRole: TabletWorkbenchHeaderDividerRole,
+    val applyTopSafeInset: Boolean,
+)
+
+/**
+ * Resolves height, surface, divider, and top safe-inset tokens for Column 3 header chrome:
+ * - Docked (`floating == false`): aligns strictly with Column 1 & 2 top bars
+ *   ([PHONE_TOP_BAR_HEIGHT_DP], `colors.app`, `colors.lineSubtle`, owns top safe inset).
+ * - Floating (`floating == true`): preserves floating card styling
+ *   ([TABLET_WORKBENCH_FLOATING_HEADER_HEIGHT_DP], `colors.card`, `colors.line`, top safe inset
+ *   owned by the outer floating card wrapper).
+ */
+internal fun resolveTabletWorkbenchHeaderStyle(floating: Boolean): TabletWorkbenchHeaderStyle =
+    if (floating) {
+        TabletWorkbenchHeaderStyle(
+            heightDp = TABLET_WORKBENCH_FLOATING_HEADER_HEIGHT_DP,
+            surfaceRole = TabletWorkbenchHeaderSurfaceRole.Card,
+            dividerRole = TabletWorkbenchHeaderDividerRole.Line,
+            applyTopSafeInset = false,
+        )
+    } else {
+        TabletWorkbenchHeaderStyle(
+            heightDp = PHONE_TOP_BAR_HEIGHT_DP,
+            surfaceRole = TabletWorkbenchHeaderSurfaceRole.App,
+            dividerRole = TabletWorkbenchHeaderDividerRole.LineSubtle,
+            applyTopSafeInset = true,
+        )
+    }
+
+internal fun TabletWorkbenchHeaderStyle.surfaceColor(colors: KettuColors): Color = when (surfaceRole) {
+    TabletWorkbenchHeaderSurfaceRole.App -> colors.app
+    TabletWorkbenchHeaderSurfaceRole.Card -> colors.card
+}
+
+internal fun TabletWorkbenchHeaderStyle.dividerColor(colors: KettuColors): Color = when (dividerRole) {
+    TabletWorkbenchHeaderDividerRole.LineSubtle -> colors.lineSubtle
+    TabletWorkbenchHeaderDividerRole.Line -> colors.line
+}
+
+/**
+ * Declarative icon button contributed by an embedded Column 3 panel into [TabletWorkbenchHeader].
+ *
+ * When [menuContent] is provided, it is composed inside the same anchor [Box] as the icon button
+ * so Material 3 `DropdownMenu` anchors directly beneath the button in the outer header.
+ */
+data class TabletWorkbenchHeaderAction(
+    val id: String,
+    val icon: KettuIcon,
+    val contentDescription: String,
+    val enabled: Boolean = true,
+    val loading: Boolean = false,
+    val onClick: () -> Unit,
+    val menuContent: (@Composable () -> Unit)? = null,
+)
+
+/**
+ * Declarative header metadata and trailing actions contributed by an active embedded Column 3
+ * screen into [TabletWorkbenchHeader] via [LocalTabletWorkbenchHeaderSlot].
+ */
+data class TabletWorkbenchHeaderContribution(
+    val ownerKey: Any,
+    val title: String? = null,
+    val subtitle: String? = null,
+    val onBackOverride: (() -> Unit)? = null,
+    val actions: List<TabletWorkbenchHeaderAction> = emptyList(),
+)
+
+/**
+ * Single-owner state bridge between embedded Column 3 screens and the outer
+ * [TabletWorkbenchHeader]. Clears are owner-key guarded so an outgoing panel's `onDispose`
+ * never clobbers an incoming panel's contribution during same-frame switches.
+ */
+@Stable
+class TabletWorkbenchHeaderSlot {
+    var contribution: TabletWorkbenchHeaderContribution? by mutableStateOf(null)
+        private set
+
+    fun publish(value: TabletWorkbenchHeaderContribution) {
+        if (contribution != value) {
+            contribution = value
+        }
+    }
+
+    fun clear(ownerKey: Any) {
+        if (contribution?.ownerKey == ownerKey) {
+            contribution = null
+        }
+    }
+}
+
+/**
+ * Provided by [TabletWorkbenchColumn] so embedded screens register their title/subtitle/actions
+ * into the single outer [TabletWorkbenchHeader] instead of rendering a duplicate inner top bar.
+ */
+val LocalTabletWorkbenchHeaderSlot = compositionLocalOf<TabletWorkbenchHeaderSlot?> { null }
+
+/**
+ * Declaratively publishes header metadata and trailing icon actions (capped at
+ * [TABLET_WORKBENCH_HEADER_MAX_ACTIONS]) for an embedded Column 3 screen.
+ * Safe no-op when [enabled] is `false` or when rendered standalone outside [TabletWorkbenchColumn].
+ */
+@Composable
+fun RegisterTabletWorkbenchHeader(
+    enabled: Boolean,
+    title: String? = null,
+    subtitle: String? = null,
+    onBackOverride: (() -> Unit)? = null,
+    actions: List<TabletWorkbenchHeaderAction> = emptyList(),
+) {
+    val slot = LocalTabletWorkbenchHeaderSlot.current ?: return
+    val ownerKey = remember { Any() }
+
+    if (enabled) {
+        val contribution = TabletWorkbenchHeaderContribution(
+            ownerKey = ownerKey,
+            title = title,
+            subtitle = subtitle,
+            onBackOverride = onBackOverride,
+            actions = actions.take(TABLET_WORKBENCH_HEADER_MAX_ACTIONS),
+        )
+        SideEffect {
+            slot.publish(contribution)
+        }
+    } else {
+        SideEffect {
+            slot.clear(ownerKey)
+        }
+    }
+
+    DisposableEffect(slot, ownerKey) {
+        onDispose {
+            slot.clear(ownerKey)
+        }
+    }
+}
+
+/** Pure presentation model resolved for [TabletWorkbenchHeader] (unit-tested on JVM). */
+internal data class TabletWorkbenchHeaderModel(
+    val title: String,
+    val subtitle: String?,
+    val showBackButton: Boolean,
+    val acceptsContribution: Boolean,
+    val showSwarmExpand: Boolean,
+    val visibleActions: List<TabletWorkbenchHeaderAction>,
+)
+
+/**
+ * Resolves the single-layer [TabletWorkbenchHeader] presentation model from Column 3 context,
+ * panel drill-in state, and any active embedded panel [contribution], capping panel actions at
+ * [maxActions] and ignoring stale contributions on non-contributing states (such as the grid).
+ */
+internal fun resolveTabletWorkbenchHeaderModel(
+    context: TabletColumn3Context,
+    selectedPanel: SessionPanelKind?,
+    selectedPluginPanel: PluginPanelId?,
+    hasOverviewDetail: Boolean,
+    floating: Boolean,
+    contribution: TabletWorkbenchHeaderContribution?,
+    workbenchLabel: String = KettuStrings.t("Workbench"),
+    botFallbackLabel: String = KettuStrings.t("Bot"),
+    detailsLabel: String = KettuStrings.t("Details"),
+    panelTitleResolver: (SessionPanelKind) -> String = { it.workbenchTitle() },
+    maxActions: Int = TABLET_WORKBENCH_HEADER_MAX_ACTIONS,
+): TabletWorkbenchHeaderModel {
+    val actionLimit = maxActions.coerceAtLeast(0)
+    return when (context) {
+        is TabletColumn3Context.Session -> when {
+            selectedPanel != null -> TabletWorkbenchHeaderModel(
+                title = contribution?.title?.takeIf { it.isNotBlank() } ?: panelTitleResolver(selectedPanel),
+                subtitle = contribution?.subtitle?.takeIf { it.isNotBlank() },
+                showBackButton = true,
+                acceptsContribution = true,
+                showSwarmExpand = !floating && selectedPanel == SessionPanelKind.Swarm,
+                visibleActions = contribution?.actions.orEmpty().take(actionLimit),
+            )
+            selectedPluginPanel != null -> TabletWorkbenchHeaderModel(
+                title = contribution?.title?.takeIf { it.isNotBlank() } ?: selectedPluginPanel.viewId,
+                subtitle = contribution?.subtitle?.takeIf { it.isNotBlank() },
+                showBackButton = true,
+                acceptsContribution = true,
+                showSwarmExpand = false,
+                visibleActions = contribution?.actions.orEmpty().take(actionLimit),
+            )
+            else -> TabletWorkbenchHeaderModel(
+                title = workbenchLabel,
+                subtitle = context.title?.takeIf { it.isNotBlank() },
+                showBackButton = false,
+                acceptsContribution = false,
+                showSwarmExpand = false,
+                visibleActions = emptyList(),
+            )
+        }
+        is TabletColumn3Context.Bot -> TabletWorkbenchHeaderModel(
+            title = context.name?.takeIf { it.isNotBlank() } ?: botFallbackLabel,
+            subtitle = contribution?.subtitle?.takeIf { it.isNotBlank() }
+                ?: context.hostName?.takeIf { it.isNotBlank() },
+            showBackButton = false,
+            acceptsContribution = true,
+            showSwarmExpand = false,
+            visibleActions = contribution?.actions.orEmpty().take(actionLimit),
+        )
+        TabletColumn3Context.Overview -> if (hasOverviewDetail) {
+            TabletWorkbenchHeaderModel(
+                title = contribution?.title?.takeIf { it.isNotBlank() } ?: detailsLabel,
+                subtitle = contribution?.subtitle?.takeIf { it.isNotBlank() },
+                showBackButton = false,
+                acceptsContribution = true,
+                showSwarmExpand = false,
+                visibleActions = contribution?.actions.orEmpty().take(actionLimit),
+            )
+        } else {
+            TabletWorkbenchHeaderModel(
+                title = detailsLabel,
+                subtitle = null,
+                showBackButton = false,
+                acceptsContribution = false,
+                showSwarmExpand = false,
+                visibleActions = emptyList(),
+            )
+        }
+        TabletColumn3Context.None -> TabletWorkbenchHeaderModel(
+            title = workbenchLabel,
+            subtitle = null,
+            showBackButton = false,
+            acceptsContribution = false,
+            showSwarmExpand = false,
+            visibleActions = emptyList(),
+        )
+    }
+}
+
 // ============================================================================
-// Adaptive 3-Column Tablet Shell
+// Adaptive Single-Sidebar Tablet Shell (2-Col / 3-Col / Slide-Over Drawer)
 // ============================================================================
 
 /**
- * Self-contained Android tablet adaptive 3-column shell matching `g14-tablet` hi-fi & iOS PR #222:
- * - [TabletLayoutMode.Wide] (`>= 1040dp`): 80dp Navigation Rail | 352dp/360dp List Sidebar (with
- *   single pinned RequestBar at bottom) | Detail Column (or clean [TabletEmptyDetailState]) |
- *   412dp docked Column 3 (Workbench / Bot / Overview).
- * - [TabletLayoutMode.Medium] (`600..<1040dp`): 80dp Navigation Rail stays visible; List Sidebar
- *   slides over with scrim; Column 3 floats as a rounded card over the trailing side above composer.
- * - Full-screen Artifact viewer (`isFullScreenArtifact == true`): hides rail, sidebar, and Column 3
- *   so the artifact spans full tablet width, restoring all columns upon exit.
- * - RequestBar is rendered ONLY inside Column 1 sidebar (`sidebarRequestBar`), never duplicated in Column 2.
+ * Unified single-sidebar adaptive tablet shell matching iOS `SplitMain` + `TabletSidebar`:
+ * - [TabletLayoutMode.Wide] (`>= 1100dp`): 320dp/360dp unified Sidebar | Detail Column (or
+ *   [TabletEmptyDetailState]) | 402dp docked Column 3 (Workbench / Bot / Overview).
+ * - [TabletLayoutMode.Docked] (`820..<1100dp`): 304dp/336dp docked Sidebar | Detail Column;
+ *   opening docked 360dp Column 3 automatically yields the sidebar and vice versa.
+ * - [TabletLayoutMode.Medium] (`600..<820dp`, unfolded foldables & narrow splits): full-width
+ *   root/detail with a top-left Sidebar toggle sliding over the unified drawer and floating Column 3.
+ * - Full-screen Artifact viewer (`isFullScreenArtifact == true`): hides sidebar and Column 3 so the
+ *   artifact spans full tablet width, restoring all columns upon exit.
+ * - RequestBar is mounted at most once at any moment to keep `barHeightDp` strictly single-owner.
  */
 @Composable
 fun TabletAdaptiveShell(
@@ -420,44 +813,89 @@ fun TabletAdaptiveShell(
     sidebarContent: @Composable () -> Unit,
     detailContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    detailHasBack: Boolean = false,
     isFullScreenArtifact: Boolean = false,
     showingYouSidebar: Boolean = false,
     column3Context: TabletColumn3Context = TabletColumn3Context.None,
     workbenchState: TabletWorkbenchState = rememberTabletWorkbenchState(),
     workbenchAttention: Boolean = false,
     shortcutHandlers: TabletKeyboardShortcutHandlers? = null,
-    textInputActive: Boolean = false,
     onOpenWorkbenchPanel: ((SessionPanelKind) -> Unit)? = null,
     onSideChat: (() -> Unit)? = null,
     onOutline: (() -> Unit)? = null,
     onFindInSession: (() -> Unit)? = null,
     onSessionInfo: (() -> Unit)? = null,
     sidebarRequestBar: (@Composable () -> Unit)? = null,
+    primaryDetailContent: (@Composable () -> Unit)? = null,
     emptyDetailContent: (@Composable () -> Unit)? = null,
     workbenchGridContent: (@Composable (SessionRef, (SessionPanelKind) -> Unit) -> Unit)? = null,
     workbenchPanelContent: (@Composable (SessionRef, SessionPanelKind) -> Unit)? = null,
+    workbenchPluginPanelContent: (@Composable (SessionRef, PluginPanelId) -> Unit)? = null,
     botColumnContent: (@Composable (hostId: String, botId: String, tab: BotPanelSection) -> Unit)? = null,
     overviewDetailContent: (@Composable (TabletOverviewSelection) -> Unit)? = null,
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedSelectSection = onSelectSection
+    @Suppress("UNUSED_VARIABLE")
+    val unusedWorkbenchAttention = workbenchAttention
     val colors = Palette.colors
     val mode = resolveTabletLayoutMode(availableWidth)
-    val sidebarVisibleNow = workbenchState.isSidebarVisible(mode)
-    val column3OpenNow = workbenchState.isOpen && column3Context !is TabletColumn3Context.None
-    val paneLayout = resolveTabletPaneLayout(
-        availableWidth = availableWidth,
+    val dockedColumn3 = shouldDockTabletColumn3(mode, isFullScreenArtifact)
+    val hasColumn3Context = column3Context !is TabletColumn3Context.None
+    val showDockedColumn3 = dockedColumn3 && workbenchState.isOpen && hasColumn3Context
+    val showsDockedSidebar = shouldDockTabletSidebar(
         mode = mode,
-        showingYou = showingYouSidebar,
-        sidebarVisible = sidebarVisibleNow,
-        column3Open = column3OpenNow,
+        sidebarOpenWide = workbenchState.sidebarOpenWide,
+        column3DockedOpen = showDockedColumn3,
         isFullScreenArtifact = isFullScreenArtifact,
     )
-    val sidebarWidth = paneLayout.sidebarWidth
-    val workbenchWidth = paneLayout.workbenchWidth
-    val dockedColumn3 = paneLayout.dockColumn3
+    val showsPrimaryInDetail = shouldShowPrimaryInDetail(
+        hasDetailRoute = hasDetailRoute,
+        showsDockedSidebar = showsDockedSidebar,
+        selectedSection = selectedSection,
+    )
+    val showSidebarToggle = shouldShowTabletSidebarToggle(
+        mode = mode,
+        isFullScreenArtifact = isFullScreenArtifact,
+    )
+    val isSidebarOpen = when (mode) {
+        TabletLayoutMode.Wide,
+        TabletLayoutMode.Docked -> showsDockedSidebar
+        TabletLayoutMode.Medium -> workbenchState.sidebarOpenMedium
+        TabletLayoutMode.Compact -> false
+    }
+    val sidebarWidth = resolveTabletSidebarWidth(
+        availableWidth = availableWidth,
+        showingYou = showingYouSidebar && showsDockedSidebar,
+    )
+    val swarmInColumn3 = workbenchState.isOpen &&
+        hasColumn3Context &&
+        column3Context is TabletColumn3Context.Session &&
+        workbenchState.selectedPanel == SessionPanelKind.Swarm
+    val swarmMaximized = swarmInColumn3 && workbenchState.isSwarmMaximized
+    val dockedColumn3Width = if (swarmInColumn3 && mode == TabletLayoutMode.Wide) {
+        minOf(560.dp, availableWidth * 0.48f).coerceAtLeast(resolveDockedColumn3Width(mode))
+    } else {
+        resolveDockedColumn3Width(mode)
+    }
+    val mediumDrawerWidth = resolveMediumSidebarWidth(
+        availableWidth = availableWidth,
+        showingYou = false,
+    )
+    val floatingColumn3Width = if (swarmInColumn3) {
+        minOf(560.dp, (availableWidth - 28.dp).coerceAtLeast(280.dp))
+    } else {
+        resolveFloatingColumn3Width(availableWidth)
+    }
 
     SideEffect {
         workbenchState.isDocked = dockedColumn3
-        workbenchState.sidebarCurrentlyVisible = sidebarVisibleNow
+    }
+
+    LaunchedEffect(mode) {
+        if (mode != TabletLayoutMode.Medium) {
+            workbenchState.sidebarOpenMedium = false
+        }
     }
 
     var lastContext by remember { mutableStateOf(column3Context) }
@@ -466,10 +904,18 @@ fun TabletAdaptiveShell(
         lastContext = column3Context
     }
 
-    val effectiveShortcutHandlers = remember(shortcutHandlers, workbenchState, mode) {
+    val sidebarToggleCallback: () -> Unit = remember(workbenchState, mode, showSidebarToggle, hasColumn3Context) {
+        {
+            if (showSidebarToggle) {
+                workbenchState.toggleSidebar(mode, hasColumn3Context = hasColumn3Context)
+            }
+        }
+    }
+
+    val effectiveShortcutHandlers = remember(shortcutHandlers, workbenchState, sidebarToggleCallback) {
         shortcutHandlers?.copy(
             toggleSidebar = {
-                workbenchState.toggleSidebar(mode)
+                sidebarToggleCallback()
                 shortcutHandlers.toggleSidebar()
             },
             toggleHelp = {
@@ -480,20 +926,23 @@ fun TabletAdaptiveShell(
     }
 
     val overviewSelectCallback: ((String, String) -> Unit)? =
-        if (mode == TabletLayoutMode.Wide && column3Context is TabletColumn3Context.Overview) {
+        if (canDockTwoColumns(mode) && column3Context is TabletColumn3Context.Overview) {
             { hostId, parentId -> workbenchState.selectOverviewDetail(hostId, parentId) }
         } else {
             null
         }
 
-    val sidebarToggleCallback: () -> Unit = remember(workbenchState, mode) {
-        { workbenchState.toggleSidebar(mode) }
-    }
-
+    val terminalHardwareTyping = remember { AtomicBoolean(false) }
+    val rootView = LocalView.current
     val keyModifier = if (effectiveShortcutHandlers != null) {
         Modifier.kettuTabletKeyboardShortcuts(
             handlers = effectiveShortcutHandlers,
-            textInputActive = textInputActive,
+            // Asked at each key, as the fields come and go below: the view with the focus knows
+            // whether it takes text, for a Compose field, the terminal and a web page alike.
+            isTyping = {
+                rootView.rootView.findFocus()?.onCheckIsTextEditor() == true ||
+                    terminalHardwareTyping.get()
+            },
         )
     } else {
         Modifier
@@ -502,7 +951,11 @@ fun TabletAdaptiveShell(
     CompositionLocalProvider(
         LocalTabletWorkbenchState provides workbenchState,
         LocalTabletOverviewSelect provides overviewSelectCallback,
-        LocalTabletSidebarToggle provides sidebarToggleCallback,
+        LocalTabletSidebarToggle provides if (showSidebarToggle) sidebarToggleCallback else null,
+        LocalTabletSidebarOpen provides isSidebarOpen,
+        LocalTabletSidebarDocked provides showsDockedSidebar,
+        LocalTabletDetailHasBack provides detailHasBack,
+        LocalTerminalHardwareTypingState provides terminalHardwareTyping,
     ) {
         Box(
             modifier = modifier
@@ -514,204 +967,172 @@ fun TabletAdaptiveShell(
                 Box(modifier = Modifier.fillMaxSize()) {
                     detailContent()
                 }
-            } else {
+            } else if (canDockTwoColumns(mode)) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    TabletNavigationRail(
-                        selectedSection = selectedSection,
-                        onSelectSection = { section ->
-                            onSelectSection(section)
-                            workbenchState.closeSidebarIfMedium(mode)
-                        },
+                    AnimatedVisibility(
+                        visible = showsDockedSidebar,
+                        enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+                        exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
+                    ) {
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            TabletSidebarColumn(
+                                width = sidebarWidth,
+                                sidebarContent = sidebarContent,
+                                sidebarRequestBar = if (showingYouSidebar) null else sidebarRequestBar,
+                            )
+                            VerticalDivider(thickness = 0.5.dp, color = colors.line)
+                        }
+                    }
+
+                    if (!swarmMaximized) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(colors.app),
+                        ) {
+                            TabletDetailHost(
+                                hasDetailRoute = hasDetailRoute,
+                                showsPrimaryInDetail = showsPrimaryInDetail,
+                                detailContent = detailContent,
+                                primaryDetailContent = primaryDetailContent,
+                                emptyDetailContent = emptyDetailContent,
+                                onNewSession = onNewSession,
+                                onOpenShortcuts = { workbenchState.openShortcuts() },
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showDockedColumn3,
+                        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+                        modifier = if (swarmMaximized) Modifier.weight(1f) else Modifier,
+                    ) {
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            if (!swarmMaximized) {
+                                VerticalDivider(thickness = 0.5.dp, color = colors.line)
+                            }
+                            TabletWorkbenchColumn(
+                                context = column3Context,
+                                state = workbenchState,
+                                floating = false,
+                                onOpenPanel = { panel ->
+                                    workbenchState.open(panel)
+                                    onOpenWorkbenchPanel?.invoke(panel)
+                                },
+                                onSideChat = onSideChat,
+                                onOutline = onOutline,
+                                onFindInSession = onFindInSession,
+                                onSessionInfo = onSessionInfo,
+                                workbenchGridContent = workbenchGridContent,
+                                workbenchPanelContent = workbenchPanelContent,
+                                workbenchPluginPanelContent = workbenchPluginPanelContent,
+                                botColumnContent = botColumnContent,
+                                overviewDetailContent = overviewDetailContent,
+                                modifier = if (swarmMaximized) {
+                                    Modifier.fillMaxSize()
+                                } else {
+                                    Modifier
+                                        .width(dockedColumn3Width)
+                                        .fillMaxHeight()
+                                },
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Medium mode (600..<820dp, unfolded foldables & narrow splits): full-width primary/detail
+                // pane at root with a slide-over unified sidebar drawer and floating Column 3 card.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.app),
+                ) {
+                    TabletDetailHost(
+                        hasDetailRoute = hasDetailRoute,
+                        showsPrimaryInDetail = showsPrimaryInDetail,
+                        detailContent = detailContent,
+                        primaryDetailContent = primaryDetailContent,
+                        emptyDetailContent = emptyDetailContent,
                         onNewSession = onNewSession,
                         onOpenShortcuts = { workbenchState.openShortcuts() },
                     )
-                    VerticalDivider(thickness = 0.5.dp, color = colors.line)
 
-                    if (mode == TabletLayoutMode.Wide) {
-                        AnimatedVisibility(
-                            visible = workbenchState.sidebarOpenWide,
-                            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
-                            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
-                        ) {
-                            Row(modifier = Modifier.fillMaxHeight()) {
-                                TabletSidebarColumn(
-                                    width = sidebarWidth,
-                                    sidebarContent = sidebarContent,
-                                    sidebarRequestBar = sidebarRequestBar,
-                                )
-                                VerticalDivider(thickness = 0.5.dp, color = colors.line)
-                            }
-                        }
+                    val showFloatingColumn3 = workbenchState.isOpen && hasColumn3Context
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showFloatingColumn3,
+                        enter = slideInHorizontally(initialOffsetX = { it / 2 }) + fadeIn(),
+                        exit = slideOutHorizontally(targetOffsetX = { it / 2 }) + fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .topSafeInsetPadding()
+                            .padding(top = 56.dp, bottom = 108.dp, end = 10.dp),
+                    ) {
+                        TabletWorkbenchColumn(
+                            context = column3Context,
+                            state = workbenchState,
+                            floating = true,
+                            onOpenPanel = { panel ->
+                                workbenchState.open(panel)
+                                onOpenWorkbenchPanel?.invoke(panel)
+                            },
+                            onSideChat = onSideChat,
+                            onOutline = onOutline,
+                            onFindInSession = onFindInSession,
+                            onSessionInfo = onSessionInfo,
+                            workbenchGridContent = workbenchGridContent,
+                            workbenchPanelContent = workbenchPanelContent,
+                            workbenchPluginPanelContent = workbenchPluginPanelContent,
+                            botColumnContent = botColumnContent,
+                            overviewDetailContent = overviewDetailContent,
+                            modifier = Modifier
+                                .widthIn(max = floatingColumn3Width)
+                                .width(floatingColumn3Width)
+                                .fillMaxHeight(),
+                        )
+                    }
 
+                    val showMediumDrawer = workbenchState.sidebarOpenMedium
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showMediumDrawer,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(colors.app),
-                        ) {
-                            TabletDetailHost(
-                                hasDetailRoute = hasDetailRoute,
-                                detailContent = detailContent,
-                                emptyDetailContent = emptyDetailContent,
-                                onNewSession = onNewSession,
-                                onOpenShortcuts = { workbenchState.openShortcuts() },
-                            )
+                                .fillMaxSize()
+                                .background(colors.scrim)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { workbenchState.sidebarOpenMedium = false },
+                                ),
+                        )
+                    }
 
-                            // Float Column 3 over the trailing edge when Wide window is too narrow for 3 docked columns.
-                            val showFloatingInWide = !dockedColumn3 && column3OpenNow
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = showFloatingInWide,
-                                enter = slideInHorizontally(initialOffsetX = { it / 2 }) + fadeIn(),
-                                exit = slideOutHorizontally(targetOffsetX = { it / 2 }) + fadeOut(),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .topSafeInsetPadding()
-                                    .padding(top = 56.dp, bottom = 108.dp, end = 10.dp),
-                            ) {
-                                TabletWorkbenchColumn(
-                                    context = column3Context,
-                                    state = workbenchState,
-                                    floating = true,
-                                    onOpenPanel = { panel ->
-                                        workbenchState.open(panel)
-                                        onOpenWorkbenchPanel?.invoke(panel)
-                                    },
-                                    onSideChat = onSideChat,
-                                    onOutline = onOutline,
-                                    onFindInSession = onFindInSession,
-                                    onSessionInfo = onSessionInfo,
-                                    workbenchGridContent = workbenchGridContent,
-                                    workbenchPanelContent = workbenchPanelContent,
-                                    botColumnContent = botColumnContent,
-                                    overviewDetailContent = overviewDetailContent,
-                                    modifier = Modifier
-                                        .widthIn(max = workbenchWidth)
-                                        .width(workbenchWidth)
-                                        .fillMaxHeight(),
-                                )
-                            }
-                        }
-
-                        val showDockedColumn3 = dockedColumn3 && column3OpenNow
-                        AnimatedVisibility(
-                            visible = showDockedColumn3,
-                            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-                            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
-                        ) {
-                            Row(modifier = Modifier.fillMaxHeight()) {
-                                VerticalDivider(thickness = 0.5.dp, color = colors.line)
-                                TabletWorkbenchColumn(
-                                    context = column3Context,
-                                    state = workbenchState,
-                                    floating = false,
-                                    onOpenPanel = { panel ->
-                                        workbenchState.open(panel)
-                                        onOpenWorkbenchPanel?.invoke(panel)
-                                    },
-                                    onSideChat = onSideChat,
-                                    onOutline = onOutline,
-                                    onFindInSession = onFindInSession,
-                                    onSessionInfo = onSessionInfo,
-                                    workbenchGridContent = workbenchGridContent,
-                                    workbenchPanelContent = workbenchPanelContent,
-                                    botColumnContent = botColumnContent,
-                                    overviewDetailContent = overviewDetailContent,
-                                    modifier = Modifier
-                                        .width(workbenchWidth)
-                                        .fillMaxHeight(),
-                                )
-                            }
-                        }
-                    } else {
-                        // Medium mode (600..<1040dp): Detail fills trailing space; sidebar drawers & Column 3 floats.
-                        Box(
+                    val drawerShape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp)
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showMediumDrawer,
+                        enter = slideInHorizontally(initialOffsetX = { -it }),
+                        exit = slideOutHorizontally(targetOffsetX = { -it }),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxHeight(),
+                    ) {
+                        TabletSidebarColumn(
+                            width = mediumDrawerWidth,
+                            sidebarContent = sidebarContent,
+                            sidebarRequestBar = if (hasDetailRoute && !showingYouSidebar) sidebarRequestBar else null,
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(colors.app),
-                        ) {
-                            TabletDetailHost(
-                                hasDetailRoute = hasDetailRoute,
-                                detailContent = detailContent,
-                                emptyDetailContent = emptyDetailContent,
-                                onNewSession = onNewSession,
-                                onOpenShortcuts = { workbenchState.openShortcuts() },
-                            )
-
-                            val showFloatingColumn3 =
-                                workbenchState.isOpen && column3Context !is TabletColumn3Context.None
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = showFloatingColumn3,
-                                enter = slideInHorizontally(initialOffsetX = { it / 2 }) + fadeIn(),
-                                exit = slideOutHorizontally(targetOffsetX = { it / 2 }) + fadeOut(),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .topSafeInsetPadding()
-                                    .padding(top = 56.dp, bottom = 108.dp, end = 10.dp),
-                            ) {
-                                TabletWorkbenchColumn(
-                                    context = column3Context,
-                                    state = workbenchState,
-                                    floating = true,
-                                    onOpenPanel = { panel ->
-                                        workbenchState.open(panel)
-                                        onOpenWorkbenchPanel?.invoke(panel)
-                                    },
-                                    onSideChat = onSideChat,
-                                    onOutline = onOutline,
-                                    onFindInSession = onFindInSession,
-                                    onSessionInfo = onSessionInfo,
-                                    workbenchGridContent = workbenchGridContent,
-                                    workbenchPanelContent = workbenchPanelContent,
-                                    botColumnContent = botColumnContent,
-                                    overviewDetailContent = overviewDetailContent,
-                                    modifier = Modifier
-                                        .widthIn(max = workbenchWidth)
-                                        .width(workbenchWidth)
-                                        .fillMaxHeight(),
+                                .kettuShadow(
+                                    elevation = 16.dp,
+                                    shape = drawerShape,
                                 )
-                            }
-
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = workbenchState.sidebarOpenMedium,
-                                enter = fadeIn(),
-                                exit = fadeOut(),
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(colors.scrim)
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null,
-                                            onClick = { workbenchState.sidebarOpenMedium = false },
-                                        ),
-                                )
-                            }
-
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = workbenchState.sidebarOpenMedium,
-                                enter = slideInHorizontally(initialOffsetX = { -it }),
-                                exit = slideOutHorizontally(targetOffsetX = { -it }),
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxHeight(),
-                            ) {
-                                Row(modifier = Modifier.fillMaxHeight()) {
-                                    TabletSidebarColumn(
-                                        width = sidebarWidth,
-                                        sidebarContent = sidebarContent,
-                                        sidebarRequestBar = sidebarRequestBar,
-                                        modifier = Modifier.kettuShadow(
-                                            elevation = 16.dp,
-                                            shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
-                                        ),
-                                    )
-                                    VerticalDivider(thickness = 0.5.dp, color = colors.line)
-                                }
-                            }
-                        }
+                                .clip(drawerShape)
+                                .border(0.5.dp, colors.line, drawerShape),
+                        )
                     }
                 }
             }
@@ -728,13 +1149,17 @@ fun TabletAdaptiveShell(
 @Composable
 private fun TabletDetailHost(
     hasDetailRoute: Boolean,
+    showsPrimaryInDetail: Boolean,
     detailContent: @Composable () -> Unit,
+    primaryDetailContent: (@Composable () -> Unit)?,
     emptyDetailContent: (@Composable () -> Unit)?,
     onNewSession: () -> Unit,
     onOpenShortcuts: () -> Unit,
 ) {
     if (hasDetailRoute) {
         detailContent()
+    } else if (showsPrimaryInDetail && primaryDetailContent != null) {
+        primaryDetailContent()
     } else if (emptyDetailContent != null) {
         emptyDetailContent()
     } else {
@@ -753,151 +1178,108 @@ private fun TabletSidebarColumn(
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
-    Column(
-        modifier = modifier
-            .width(width)
-            .fillMaxHeight()
-            .background(colors.app),
+    // Content hosted inside Column 1 (such as YouScreen) should never show a Column 2 sidebar toggle.
+    CompositionLocalProvider(
+        LocalTabletSidebarToggle provides null,
+        LocalTabletSidebarOpen provides false,
+        LocalTabletSidebarDocked provides false,
+        LocalTabletDetailHasBack provides false,
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+        Column(
+            modifier = modifier
+                .width(width)
+                .fillMaxHeight()
+                .background(colors.app),
         ) {
-            sidebarContent()
-        }
-        if (sidebarRequestBar != null) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 14.dp),
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
-                sidebarRequestBar()
+                sidebarContent()
+            }
+            if (sidebarRequestBar != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 14.dp),
+                ) {
+                    sidebarRequestBar()
+                }
             }
         }
     }
 }
 
 // ============================================================================
-// Material 3 Adaptive Navigation Rail (80dp)
+// Unified Sidebar Primary Section Rows (Sessions / Artifacts / Routines / Usage)
 // ============================================================================
 
+/**
+ * Horizontal navigation rows pinned at the top of the unified tablet sidebar (matching iOS `TabletSidebar`),
+ * replacing the separate Material 3 Navigation Rail.
+ */
 @Composable
-private fun TabletNavigationRail(
+fun TabletSidebarSectionRows(
     selectedSection: AppSection,
     onSelectSection: (AppSection) -> Unit,
-    onNewSession: () -> Unit,
-    onOpenShortcuts: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
-    val fabShape = RoundedCornerShape(18.dp)
-    val newSessionLabel = KettuStrings.t("New session")
+    val items = listOf(
+        Triple(AppSection.Sessions, KettuIcon.Sessions, KettuStrings.t("Sessions")),
+        Triple(AppSection.Artifacts, KettuIcon.Artifacts, KettuStrings.t("Artifacts")),
+        Triple(AppSection.Routines, KettuIcon.Routines, KettuStrings.t("Routines")),
+        Triple(AppSection.Usage, KettuIcon.Usage, KettuStrings.t("Usage")),
+    )
     Column(
-        modifier = Modifier
-            .width(TABLET_RAIL_WIDTH)
-            .fillMaxHeight()
-            .background(colors.desk)
-            .topSafeInsetPadding()
-            .navigationBarsPadding()
-            .padding(top = 10.dp, bottom = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        // Primary New Session FAB matching Android g14-tablet/_rail.html
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .kettuShadow(elevation = 6.dp, shape = fabShape)
-                .clip(fabShape)
-                .background(colors.card)
-                .border(0.5.dp, colors.line, fabShape)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = newSessionLabel
-                }
-                .clickable(onClick = onNewSession),
-            contentAlignment = Alignment.Center,
-        ) {
-            KettuIconView(
-                icon = KettuIcon.NewSession,
-                size = 23.dp,
-                tint = colors.ink,
-            )
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        val items = listOf(
-            Triple(AppSection.Sessions, KettuIcon.Sessions, KettuStrings.t("Sessions")),
-            Triple(AppSection.Artifacts, KettuIcon.Artifacts, KettuStrings.t("Artifacts")),
-            Triple(AppSection.Routines, KettuIcon.Routines, KettuStrings.t("Routines")),
-            Triple(AppSection.Usage, KettuIcon.Usage, KettuStrings.t("Usage")),
-        )
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            items.forEach { (section, icon, label) ->
-                val active = selectedSection == section
-                TabletRailItem(
+        items.forEach { (section, icon, label) ->
+            val active = selectedSection == section
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (active) colors.selected else Color.Transparent)
+                    .semantics {
+                        role = Role.Tab
+                        selected = active
+                        contentDescription = label
+                    }
+                    .clickable { onSelectSection(section) }
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                KettuIconView(
                     icon = icon,
-                    label = label,
-                    selected = active,
-                    onClick = { onSelectSection(section) },
+                    size = 18.dp,
+                    tint = if (active) colors.ink else colors.iconInk,
+                )
+                Text(
+                    text = label,
+                    style = KettuType.rowTitle.copy(
+                        fontSize = 14.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    color = if (active) colors.ink else colors.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
-
-        Spacer(Modifier.weight(1f))
-
-        KeyboardShortcutsButton(onClick = onOpenShortcuts)
-    }
-}
-
-@Composable
-private fun TabletRailItem(
-    icon: KettuIcon,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = Palette.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics {
-                role = Role.Tab
-                this.selected = selected
-                contentDescription = label
-            }
-            .clickable(onClick = onClick)
-            .padding(top = 2.dp, bottom = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(width = 56.dp, height = 32.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (selected) colors.selected else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) {
-            KettuIconView(
-                icon = icon,
-                size = 22.dp,
-                tint = if (selected) colors.ink else colors.iconInk,
-            )
-        }
-        Text(
-            text = label,
-            style = KettuType.tag.copy(
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = if (selected) colors.ink else colors.ink2,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Spacer(Modifier.height(6.dp))
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = colors.lineSubtle,
+            modifier = Modifier.padding(horizontal = 2.dp),
         )
     }
 }
@@ -906,7 +1288,7 @@ private fun TabletRailItem(
 // Shell Header Buttons & Clean Empty Detail State
 // ============================================================================
 
-/** Top-left sidebar visibility toggle button for tablet detail top bars. */
+/** Top-left sidebar visibility toggle button for the tablet navigation rail and detail headers. */
 @Composable
 fun TabletSidebarToggleButton(
     isOpen: Boolean,
@@ -917,7 +1299,7 @@ fun TabletSidebarToggleButton(
     val label = KettuStrings.t("Toggle sidebar")
     Box(
         modifier = modifier
-            .size(36.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(if (isOpen) colors.selected else Color.Transparent)
             .semantics {
@@ -929,7 +1311,7 @@ fun TabletSidebarToggleButton(
     ) {
         KettuIconView(
             icon = KettuIcon.Sidebar,
-            size = 18.dp,
+            size = 20.dp,
             tint = if (isOpen) colors.ink else colors.ink2,
         )
     }
@@ -1007,7 +1389,7 @@ fun KeyboardShortcutsButton(
 
 /**
  * Clean empty detail placeholder shown in Column 2 when no session or page is open on tablet.
- * Replaces duplicating HomeScreen in Column 2.
+ * Includes a top-leading sidebar toggle, real Kettu fox mark, soft-blue primary action, and Ctrl+/ hint.
  */
 @Composable
 fun TabletEmptyDetailState(
@@ -1016,29 +1398,52 @@ fun TabletEmptyDetailState(
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
+    val sidebarToggle = LocalTabletSidebarToggle.current
+    val sidebarOpen = LocalTabletSidebarOpen.current
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colors.app)
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
+            .background(colors.app),
     ) {
+        if (sidebarToggle != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .topSafeInsetPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                TabletSidebarToggleButton(
+                    isOpen = sidebarOpen,
+                    onClick = sidebarToggle,
+                )
+            }
+        }
         Column(
-            modifier = Modifier.widthIn(max = 360.dp),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(32.dp)
+                .widthIn(max = 360.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            KettuBrandIcon(size = 44.dp, elevated = false)
+            KettuBrandIcon(size = 52.dp, elevated = true)
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = KettuStrings.t("Select a session or start a new one"),
+                text = KettuStrings.t("Select a session"),
+                style = KettuType.navTitle.copy(fontSize = 20.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.ink,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = KettuStrings.t("Pick a conversation from the sidebar, or start a new one."),
                 style = KettuType.body,
                 color = colors.ink3,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(4.dp))
             KettuButton(
                 text = KettuStrings.t("New session"),
-                icon = KettuIcon.NewSession,
+                icon = KettuIcon.Plus,
                 style = KettuButtonStyle.Primary,
                 onClick = onNewSession,
             )
@@ -1088,10 +1493,15 @@ fun TabletWorkbenchColumn(
     onSessionInfo: (() -> Unit)? = null,
     workbenchGridContent: (@Composable (SessionRef, (SessionPanelKind) -> Unit) -> Unit)? = null,
     workbenchPanelContent: (@Composable (SessionRef, SessionPanelKind) -> Unit)? = null,
+    workbenchPluginPanelContent: (@Composable (SessionRef, PluginPanelId) -> Unit)? = null,
     botColumnContent: (@Composable (hostId: String, botId: String, tab: BotPanelSection) -> Unit)? = null,
     overviewDetailContent: (@Composable (TabletOverviewSelection) -> Unit)? = null,
 ) {
     val colors = Palette.colors
+    val headerSlot = remember { TabletWorkbenchHeaderSlot() }
+    val headerStyle = resolveTabletWorkbenchHeaderStyle(floating = floating)
+    val headerSurfaceColor = headerStyle.surfaceColor(colors)
+    val headerDividerColor = headerStyle.dividerColor(colors)
     val cardShape = RoundedCornerShape(if (floating) 24.dp else 0.dp)
     val containerMod = modifier
         .then(if (floating) Modifier.kettuShadow(elevation = 18.dp, shape = cardShape) else Modifier)
@@ -1099,82 +1509,116 @@ fun TabletWorkbenchColumn(
         .background(colors.desk)
         .then(if (floating) Modifier.border(0.5.dp, colors.line, cardShape) else Modifier)
 
-    Column(modifier = containerMod) {
-        TabletWorkbenchHeader(
-            context = context,
-            state = state,
-            floating = floating,
-        )
-        HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            when (context) {
-                is TabletColumn3Context.Session -> {
-                    val panel = state.selectedPanel
-                    if (panel != null) {
-                        if (workbenchPanelContent != null) {
-                            workbenchPanelContent(context.ref, panel)
+    // Shield Column 3 from Column 1/Column 2 sidebar chrome locals (matching TabletSidebarColumn),
+    // and expose the declarative header slot so embedded panels never render a second top bar.
+    CompositionLocalProvider(
+        LocalTabletSidebarToggle provides null,
+        LocalTabletSidebarOpen provides false,
+        LocalTabletSidebarDocked provides false,
+        LocalTabletDetailHasBack provides false,
+        LocalTabletWorkbenchHeaderSlot provides headerSlot,
+    ) {
+        Column(modifier = containerMod) {
+            TabletWorkbenchHeader(
+                context = context,
+                state = state,
+                floating = floating,
+                headerSlot = headerSlot,
+                headerStyle = headerStyle,
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = headerDividerColor)
+            // TabletWorkbenchHeader (or the floating card wrapper) solely owns the top safe inset;
+            // mark top statusBars + displayCutout consumed so nested screens never stack a second gap.
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .consumeTopSafeInsets(),
+            ) {
+                when (context) {
+                    is TabletColumn3Context.Session -> {
+                        val panel = state.selectedPanel
+                        val pluginPanel = state.selectedPluginPanel
+                        if (panel != null) {
+                            key(context.ref, panel) {
+                                if (workbenchPanelContent != null) {
+                                    workbenchPanelContent(context.ref, panel)
+                                } else {
+                                    TabletColumnPlaceholder(
+                                        icon = panel.workbenchIcon(),
+                                        text = panel.workbenchTitle(),
+                                    )
+                                }
+                            }
+                        } else if (pluginPanel != null) {
+                            key(context.ref, pluginPanel) {
+                                if (workbenchPluginPanelContent != null) {
+                                    workbenchPluginPanelContent(context.ref, pluginPanel)
+                                } else {
+                                    TabletColumnPlaceholder(
+                                        icon = KettuIcon.Apps,
+                                        text = pluginPanel.viewId,
+                                    )
+                                }
+                            }
+                        } else if (workbenchGridContent != null) {
+                            workbenchGridContent(context.ref, onOpenPanel)
                         } else {
-                            TabletColumnPlaceholder(
-                                icon = panel.workbenchIcon(),
-                                text = panel.workbenchTitle(),
+                            DefaultTabletWorkbenchGrid(
+                                waitingRequestCount = context.waitingRequestCount,
+                                onOpenPanel = onOpenPanel,
+                                onSideChat = onSideChat,
+                                onOutline = onOutline,
+                                onFindInSession = onFindInSession,
+                                onSessionInfo = onSessionInfo,
                             )
                         }
-                    } else if (workbenchGridContent != null) {
-                        workbenchGridContent(context.ref, onOpenPanel)
-                    } else {
-                        DefaultTabletWorkbenchGrid(
-                            waitingRequestCount = context.waitingRequestCount,
-                            onOpenPanel = onOpenPanel,
-                            onSideChat = onSideChat,
-                            onOutline = onOutline,
-                            onFindInSession = onFindInSession,
-                            onSessionInfo = onSessionInfo,
-                        )
                     }
-                }
-                is TabletColumn3Context.Bot -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        TabletBotTabStrip(
-                            selected = state.selectedBotTab,
-                            onSelect = { state.selectedBotTab = it },
-                        )
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                        ) {
-                            if (botColumnContent != null) {
-                                botColumnContent(context.hostId, context.botId, state.selectedBotTab)
-                            } else {
-                                TabletColumnPlaceholder(
-                                    icon = KettuIcon.Bot,
-                                    text = KettuStrings.t("Bot unavailable"),
-                                )
+                    is TabletColumn3Context.Bot -> {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            TabletBotTabStrip(
+                                selected = state.selectedBotTab,
+                                surfaceColor = headerSurfaceColor,
+                                onSelect = { state.selectedBotTab = it },
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = headerDividerColor)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                            ) {
+                                if (botColumnContent != null) {
+                                    key(context.hostId, context.botId) {
+                                        botColumnContent(context.hostId, context.botId, state.selectedBotTab)
+                                    }
+                                } else {
+                                    TabletColumnPlaceholder(
+                                        icon = KettuIcon.Bot,
+                                        text = KettuStrings.t("Bot unavailable"),
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                TabletColumn3Context.Overview -> {
-                    val detail = state.overviewDetail
-                    if (detail != null && overviewDetailContent != null) {
-                        overviewDetailContent(detail)
-                    } else {
+                    TabletColumn3Context.Overview -> {
+                        val detail = state.overviewDetail
+                        if (detail != null && overviewDetailContent != null) {
+                            key(detail) {
+                                overviewDetailContent(detail)
+                            }
+                        } else {
+                            TabletColumnPlaceholder(
+                                icon = KettuIcon.Overview,
+                                text = KettuStrings.t("Select an item to inspect"),
+                            )
+                        }
+                    }
+                    TabletColumn3Context.None -> {
                         TabletColumnPlaceholder(
-                            icon = KettuIcon.Overview,
-                            text = KettuStrings.t("Select an item to inspect"),
+                            icon = KettuIcon.Panel,
+                            text = KettuStrings.t("Open a session to use Workbench"),
                         )
                     }
-                }
-                TabletColumn3Context.None -> {
-                    TabletColumnPlaceholder(
-                        icon = KettuIcon.Panel,
-                        text = KettuStrings.t("Open a session to use Workbench"),
-                    )
                 }
             }
         }
@@ -1186,103 +1630,130 @@ private fun TabletWorkbenchHeader(
     context: TabletColumn3Context,
     state: TabletWorkbenchState,
     floating: Boolean,
+    headerSlot: TabletWorkbenchHeaderSlot,
+    headerStyle: TabletWorkbenchHeaderStyle,
 ) {
     val colors = Palette.colors
+    val contribution = headerSlot.contribution
+    val headerModel = resolveTabletWorkbenchHeaderModel(
+        context = context,
+        selectedPanel = state.selectedPanel,
+        selectedPluginPanel = state.selectedPluginPanel,
+        hasOverviewDetail = state.overviewDetail != null,
+        floating = floating,
+        contribution = contribution,
+    )
+    val activeContribution = if (headerModel.acceptsContribution) contribution else null
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.card)
-            .then(if (floating) Modifier else Modifier.topSafeInsetPadding())
-            .height(52.dp)
-            .padding(horizontal = 14.dp),
+            .background(headerStyle.surfaceColor(colors))
+            .then(if (headerStyle.applyTopSafeInset) Modifier.topSafeInsetPadding() else Modifier)
+            .height(headerStyle.heightDp.dp)
+            .padding(
+                start = if (headerModel.showBackButton) 8.dp else 14.dp,
+                end = 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        when (context) {
-            is TabletColumn3Context.Session -> {
-                val panel = state.selectedPanel
-                if (panel != null) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { state.backToGrid() }
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        KettuIconView(icon = KettuIcon.ChevronLeft, size = 15.dp, tint = colors.control)
-                        Text(
-                            text = KettuStrings.t("Workbench"),
-                            style = KettuType.buttonSmall,
-                            color = colors.control,
-                        )
+        if (headerModel.showBackButton) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = KettuStrings.t("Back")
                     }
-                    Text(
-                        text = panel.workbenchTitle(),
-                        style = KettuType.rowTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f),
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    .clickable {
+                        val backOverride = activeContribution?.onBackOverride
+                        if (backOverride != null) {
+                            backOverride()
+                        } else {
+                            state.backToGrid()
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.Back,
+                    size = 18.dp,
+                    tint = colors.ink,
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(
+                text = headerModel.title,
+                style = KettuType.rowTitle.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!headerModel.subtitle.isNullOrBlank()) {
+                Text(
+                    text = headerModel.subtitle,
+                    style = KettuType.facts.copy(fontSize = 12.sp),
+                    color = colors.ink3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        headerModel.visibleActions.forEach { action ->
+            key(action.id) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = action.contentDescription
+                            }
+                            .clickable(enabled = action.enabled, onClick = action.onClick),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = KettuStrings.t("Workbench"),
-                            style = KettuType.rowTitle.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.ink,
-                            maxLines = 1,
-                        )
-                        if (!context.title.isNullOrBlank()) {
-                            Text(
-                                text = context.title,
-                                style = KettuType.facts.copy(fontSize = 12.sp),
-                                color = colors.ink3,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        if (action.loading) {
+                            DotMatrix(size = 14.dp, color = colors.fox, animated = true)
+                        } else {
+                            KettuIconView(
+                                icon = action.icon,
+                                size = 18.dp,
+                                tint = if (action.enabled) colors.ink2 else colors.faint,
                             )
                         }
                     }
+                    action.menuContent?.invoke()
                 }
             }
-            is TabletColumn3Context.Bot -> {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Text(
-                        text = context.name?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Bot"),
-                        style = KettuType.rowTitle.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = state.selectedBotTab.localizedTitle(),
-                        style = KettuType.facts.copy(fontSize = 12.sp),
-                        color = colors.ink3,
-                        maxLines = 1,
-                    )
-                }
-            }
-            TabletColumn3Context.Overview -> {
-                Text(
-                    text = KettuStrings.t("Details"),
-                    style = KettuType.rowTitle.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.ink,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            TabletColumn3Context.None -> {
-                Text(
-                    text = KettuStrings.t("Workbench"),
-                    style = KettuType.rowTitle.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.ink,
-                    modifier = Modifier.weight(1f),
+        }
+
+        if (headerModel.showSwarmExpand) {
+            val expandLabel = if (state.isSwarmMaximized) KettuStrings.t("Collapse") else KettuStrings.t("Expand")
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (state.isSwarmMaximized) colors.selected else Color.Transparent)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = expandLabel
+                    }
+                    .clickable { state.toggleSwarmMaximized() },
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.Expand,
+                    size = 16.dp,
+                    tint = if (state.isSwarmMaximized) colors.control else colors.ink2,
                 )
             }
         }
@@ -1298,13 +1769,14 @@ private fun TabletWorkbenchHeader(
 @Composable
 private fun TabletBotTabStrip(
     selected: BotPanelSection,
+    surfaceColor: Color,
     onSelect: (BotPanelSection) -> Unit,
 ) {
     val colors = Palette.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.card)
+            .background(surfaceColor)
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(colors.subtle)
@@ -1627,7 +2099,8 @@ data class TabletKeyboardShortcutHandlers(
     val closeOrLeave: () -> Unit = {},
     val previousSession: () -> Unit = {},
     val nextSession: () -> Unit = {},
-    val answerRequest: (Int) -> Unit = {},
+    /** Picks this option of the request on screen; false when there is none, so the key goes on. */
+    val answerRequest: (Int) -> Boolean = { false },
     val stopActiveSession: () -> Unit = {},
     val findInSession: () -> Unit = {},
     val jumpToMessage: () -> Unit = {},
@@ -1665,7 +2138,7 @@ sealed interface TabletShortcutAction {
 /**
  * Pure keystroke resolver mapping Android hardware keyboard chords (Ctrl / Shift / Alt, plus Meta
  * alias for external Mac keyboards) onto [TabletShortcutAction].
- * Digit shortcuts `1..9` only match when [textInputActive] is `false`.
+ * The keys without a modifier, `1..9` and Escape, belong to the text field while [textInputActive].
  */
 fun matchTabletKeyStroke(
     key: Key,
@@ -1676,7 +2149,7 @@ fun matchTabletKeyStroke(
     textInputActive: Boolean = false,
 ): TabletShortcutAction? {
     val primary = isCtrl || isMeta
-    if (key == Key.Escape && !primary && !isShift && !isAlt) {
+    if (key == Key.Escape && !primary && !isShift && !isAlt && !textInputActive) {
         return TabletShortcutAction.StopActiveSession
     }
     if (isAlt && !primary && !isShift && key == Key.DirectionLeft) {
@@ -1727,8 +2200,8 @@ fun matchTabletKeyStroke(
     }
 }
 
-/** Dispatches a resolved [TabletShortcutAction] to [handlers]. */
-fun dispatchTabletShortcut(action: TabletShortcutAction, handlers: TabletKeyboardShortcutHandlers) {
+/** Dispatches a resolved [TabletShortcutAction] to [handlers]; false when the key was of no use there. */
+fun dispatchTabletShortcut(action: TabletShortcutAction, handlers: TabletKeyboardShortcutHandlers): Boolean {
     when (action) {
         TabletShortcutAction.NewSession -> handlers.newSession()
         TabletShortcutAction.Search -> handlers.search()
@@ -1739,7 +2212,7 @@ fun dispatchTabletShortcut(action: TabletShortcutAction, handlers: TabletKeyboar
         TabletShortcutAction.CloseOrLeave -> handlers.closeOrLeave()
         TabletShortcutAction.PreviousSession -> handlers.previousSession()
         TabletShortcutAction.NextSession -> handlers.nextSession()
-        is TabletShortcutAction.AnswerRequest -> handlers.answerRequest(action.number)
+        is TabletShortcutAction.AnswerRequest -> return handlers.answerRequest(action.number)
         TabletShortcutAction.StopActiveSession -> handlers.stopActiveSession()
         TabletShortcutAction.FindInSession -> handlers.findInSession()
         TabletShortcutAction.JumpToMessage -> handlers.jumpToMessage()
@@ -1750,6 +2223,7 @@ fun dispatchTabletShortcut(action: TabletShortcutAction, handlers: TabletKeyboar
         TabletShortcutAction.ToggleTerminal -> handlers.toggleTerminal()
         TabletShortcutAction.NewTerminal -> handlers.newTerminal()
     }
+    return true
 }
 
 /**
@@ -1758,7 +2232,7 @@ fun dispatchTabletShortcut(action: TabletShortcutAction, handlers: TabletKeyboar
  */
 fun Modifier.kettuTabletKeyboardShortcuts(
     handlers: TabletKeyboardShortcutHandlers,
-    textInputActive: Boolean = false,
+    isTyping: () -> Boolean,
 ): Modifier = onPreviewKeyEvent { event: KeyEvent ->
     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
     val action = matchTabletKeyStroke(
@@ -1767,10 +2241,9 @@ fun Modifier.kettuTabletKeyboardShortcuts(
         isShift = event.isShiftPressed,
         isAlt = event.isAltPressed,
         isMeta = event.isMetaPressed,
-        textInputActive = textInputActive,
+        textInputActive = isTyping(),
     ) ?: return@onPreviewKeyEvent false
     dispatchTabletShortcut(action, handlers)
-    true
 }
 
 /** Shortcut categories matching Kettu desktop's mobile subset (`g14-tablet/keys.html`). */

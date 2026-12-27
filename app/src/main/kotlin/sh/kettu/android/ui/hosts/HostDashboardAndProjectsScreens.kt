@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,11 +65,14 @@ import cn.sparkon.tutti.app.HostManagePage
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUpdateBadge
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.shouldApplyDeferredNavigation
+import java.util.concurrent.atomic.AtomicBoolean
 import cn.sparkon.tutti.app.MarketTabKind
 import cn.sparkon.tutti.app.NewSessionTarget
 import cn.sparkon.tutti.app.RelayDisplay
 import cn.sparkon.tutti.app.SessionPanelKind
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -80,6 +84,7 @@ import cn.sparkon.tutti.ui.bots.BotWorkAttributionChip
 import cn.sparkon.tutti.ui.bots.resolveBotSessionSourceLabel
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.AttentionCountBadge
+import cn.sparkon.tutti.ui.common.BackgroundTasksMark
 import cn.sparkon.tutti.ui.common.ConnectionStatusDot
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.HostLinkVisual
@@ -89,10 +94,24 @@ import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSectionHeader
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
+import cn.sparkon.tutti.ui.common.PinActionRunner
+import cn.sparkon.tutti.ui.common.PinPlacesBottomSheet
+import cn.sparkon.tutti.ui.common.PinSheetRequest
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.common.ProjectIconPickerSheet
+import cn.sparkon.tutti.ui.common.showsComputerPinPlace
+import sh.kettu.kit.model.PinMenuSpec
+import sh.kettu.kit.model.PinPlaceOption
+import sh.kettu.kit.model.PinTargetKind
+import sh.kettu.kit.model.buildPinMenuSpec
+import cn.sparkon.tutti.ui.remotedesktop.RemoteDesktopHostNavEntry
+import cn.sparkon.tutti.ui.remotedesktop.rememberRemoteDesktopStatus
+import cn.sparkon.tutti.ui.remotedesktop.remoteDesktopPathText
 import sh.kettu.kit.client.addProject
 import sh.kettu.kit.client.completePath
 import sh.kettu.kit.client.diagnosticsStatus
@@ -120,8 +139,13 @@ import sh.kettu.kit.model.Project
 import sh.kettu.kit.model.ProjectWorktreeSettings
 import sh.kettu.kit.model.RemoteAccessStatus
 import sh.kettu.kit.model.SessionSummary
+import sh.kettu.kit.model.SessionWork
 import sh.kettu.kit.model.UsageTotal
+import sh.kettu.kit.model.waitsForTasks
+import sh.kettu.kit.model.work
+import sh.kettu.kit.remote.HostReach
 import sh.kettu.kit.remote.HostRelayPreference
+import sh.kettu.kit.remote.OwnRelay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -157,6 +181,7 @@ fun HostDashboardScreen(
     var syncState by remember(host.id) { mutableStateOf<HostConfigSyncState?>(null) }
     var todayUsage by remember(host.id) { mutableStateOf<UsageTotal?>(null) }
     var activeRoutinesCount by remember(host.id) { mutableStateOf<Int?>(null) }
+    val remoteDesktopStatus = rememberRemoteDesktopStatus(host = host, online = online)
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember(host.id) { mutableStateOf(hostUi.name) }
@@ -261,10 +286,20 @@ fun HostDashboardScreen(
                                 onNavigate(AppRoute.NewSession(NewSessionTarget(hostId = host.id)))
                             },
                         )
+                        if (remoteDesktopStatus?.isReady == true) {
+                            DropdownMenuItem(
+                                text = { Text(KettuStrings.t("Remote desktop"), color = colors.ink) },
+                                leadingIcon = { KettuIconView(icon = KettuIcon.Computer, size = 18.dp, tint = colors.control) },
+                                enabled = online,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(AppRoute.RemoteDesktop(host.id))
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(KettuStrings.t("Rename…"), color = colors.ink) },
                             leadingIcon = { KettuIconView(icon = KettuIcon.Edit, size = 18.dp, tint = colors.ink2) },
-                            enabled = online,
                             onClick = {
                                 showOverflowMenu = false
                                 renameDraft = hostUi.name
@@ -525,80 +560,99 @@ fun HostDashboardScreen(
                 }
             }
 
-            // Per-host relay route preference segmented control on dual-relay hosts (Frame 8).
-            if (hostUi.hasDualRelay) {
-                item(key = "host_relay_route_pref") {
-                    KettuSectionHeader(title = KettuStrings.t("Relay route preference"))
-                    Spacer(Modifier.height(4.dp))
-                    KettuCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        padding = PaddingValues(14.dp),
-                    ) {
-                        KettuSegmentedControl(
-                            options = listOf(
-                                HostRelayPreference.AUTO to KettuStrings.t("Auto"),
-                                HostRelayPreference.OWN to KettuStrings.t("Prefer own"),
-                                HostRelayPreference.OFFICIAL to KettuStrings.t("Official only"),
-                            ),
-                            selected = hostUi.relayRoutePreference,
-                            onSelect = { nextPref ->
-                                host.setRelayRoutePreference(nextPref)
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        val helperText = when (hostUi.relayRoutePreference) {
-                            HostRelayPreference.FOLLOW, HostRelayPreference.PREFER_OFFICIAL, HostRelayPreference.PREFER_COMMUNITY, is HostRelayPreference.PreferOwn, HostRelayPreference.AUTO -> KettuStrings.t(
-                                "Automatically picks the fastest path between your own relay and the official Tutti relay. Direct LAN always takes priority.",
-                            )
-                            HostRelayPreference.OWN -> KettuStrings.t(
-                                "Prefers this computer's own relay and falls back to the official Tutti relay if unreachable. Direct LAN always takes priority.",
-                            )
-                            HostRelayPreference.OFFICIAL -> KettuStrings.t(
-                                "Uses only the official Tutti relay when connecting remotely. Direct LAN always takes priority.",
-                            )
-                        }
-                        Text(
-                            text = helperText,
-                            style = KettuType.facts,
-                            color = colors.ink3,
+            // Active route, failover status, Remote Desktop path, and per-host route override (three-tier + dual-relay).
+            if (host.remote != null || hostUi.ownRelay != null || hostUi.ownRelays.isNotEmpty()) {
+                item(key = "host_connection_detail") {
+                    val routeStatus = remember(hostUi, regionSnapshot, app.regions.main) {
+                        RelayDisplay.computeHostDetailRouteStatus(
+                            hostUi = hostUi,
+                            snapshot = regionSnapshot,
+                            main = app.regions.main,
                         )
                     }
-                }
-            }
-
-            // Unified privacy-safe Connection detail card (Frame 8).
-            if (host.remote != null || hostUi.ownRelay != null) {
-                item(key = "host_connection_detail") {
-                    val currentRouteText = RelayDisplay.formatHostDetailCurrentRoute(
-                        hostUi = hostUi,
-                        snapshot = regionSnapshot,
-                        main = app.regions.main,
-                    )
                     val availablePathsText = RelayDisplay.formatHostAvailablePaths(hostUi)
                     val directAddr = hostUi.primaryDirectAddress
                     val deviceName = hostUi.deviceName?.trim()?.takeIf { it.isNotEmpty() }
-                    val ownOnlyHost = hostUi.ownRelay != null && !hostUi.usesKettuRelay
+                    val ownOnlyHost = (hostUi.ownRelay != null || hostUi.ownRelays.isNotEmpty()) && !hostUi.usesKettuRelay
 
                     KettuSectionHeader(title = KettuStrings.t("Connection"))
                     Spacer(Modifier.height(4.dp))
+
+                    // Live failover banner when active priority tier != primary.
+                    if (routeStatus.isFallback && routeStatus.fallbackReason != null) {
+                        HostBanner(
+                            title = KettuStrings.tf("Failover active · #%lld", routeStatus.activeRank ?: 2),
+                            text = routeStatus.fallbackReason,
+                            icon = KettuIcon.Alert,
+                            tone = "warn",
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 8.dp),
+                        )
+                    }
+
                     KettuCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                         padding = PaddingValues(0.dp),
                     ) {
-                        HostConnectionDetailRow(
-                            label = KettuStrings.t("Current route"),
-                            value = currentRouteText,
-                        )
+                        // Active route row with live primary/fallback pill
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = KettuStrings.t("Current route"),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                )
+                                Text(
+                                    text = routeStatus.activeLabel,
+                                    style = KettuType.rowTitle,
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (hostUi.linkVisual == HostLinkVisual.Online) {
+                                val badgeText = when {
+                                    hostUi.reach is HostReach.Direct -> KettuStrings.t("Direct")
+                                    routeStatus.isFallback -> KettuStrings.tf("Fallback #%lld", routeStatus.activeRank ?: 2)
+                                    routeStatus.activeRank == 1 -> KettuStrings.t("Primary")
+                                    else -> KettuStrings.t("Online")
+                                }
+                                KettuTag(
+                                    text = badgeText,
+                                    color = if (routeStatus.isFallback) colors.warning else colors.success,
+                                    background = if (routeStatus.isFallback) colors.warningTint else colors.successTint,
+                                )
+                            }
+                        }
                         HostCardDivider()
                         HostConnectionDetailRow(
                             label = KettuStrings.t("Available paths"),
                             value = availablePathsText,
                         )
+                        if (hostUi.hasConfigurableRoutes) {
+                            HostCardDivider()
+                            HostConnectionDetailRow(
+                                label = KettuStrings.t("Route chain"),
+                                value = routeStatus.normalPreviewText,
+                            )
+                        }
+                        remoteDesktopPathText(routeStatus, remoteDesktopStatus)?.let { path ->
+                            HostCardDivider()
+                            HostConnectionDetailRow(
+                                label = KettuStrings.t("Remote Desktop path"),
+                                value = path,
+                                muted = !routeStatus.rdAllowed,
+                            )
+                        }
                         if (directAddr != null) {
                             HostCardDivider()
                             HostConnectionDetailRow(
@@ -623,6 +677,135 @@ fun HostDashboardScreen(
                             )
                         }
                     }
+
+                    // Per-host route override picker (`Follow host` / `Auto` / `Prefer ...`)
+                    if (hostUi.hasConfigurableRoutes) {
+                        Spacer(Modifier.height(10.dp))
+                        val overrideMode = when {
+                            hostUi.relayRoutePreference == HostRelayPreference.FOLLOW -> "follow"
+                            hostUi.relayRoutePreference == HostRelayPreference.AUTO -> "auto"
+                            else -> "prefer"
+                        }
+                        val preferChoices = remember(hostUi) {
+                            buildList<Pair<HostRelayPreference, String>> {
+                                for (own in hostUi.ownRelays) {
+                                    val label = own.name?.takeIf { it.isNotBlank() } ?: OwnRelay.name(own.url)
+                                    add(HostRelayPreference.PreferOwn(own.url) to label)
+                                }
+                                val legacyOwn = hostUi.ownRelay
+                                if (hostUi.ownRelays.isEmpty() && legacyOwn != null) {
+                                    add(HostRelayPreference.PreferOwn(legacyOwn) to (hostUi.ownRelayName ?: OwnRelay.name(legacyOwn)))
+                                }
+                                val groups = hostUi.relayGroups
+                                if (groups != null) {
+                                    if (sh.kettu.kit.remote.RelayGroup.OFFICIAL in groups) {
+                                        add(HostRelayPreference.PREFER_OFFICIAL to KettuStrings.t("Official relay"))
+                                    }
+                                    if (sh.kettu.kit.remote.RelayGroup.COMMUNITY in groups) {
+                                        add(HostRelayPreference.PREFER_COMMUNITY to KettuStrings.t("Community pool"))
+                                    }
+                                } else if (hostUi.usesKettuRelay) {
+                                    add(HostRelayPreference.PREFER_OFFICIAL to KettuStrings.t("Official relay"))
+                                }
+                            }
+                        }
+
+                        KettuCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            padding = PaddingValues(14.dp),
+                        ) {
+                            Text(
+                                text = KettuStrings.t("Route override for this device"),
+                                style = KettuType.rowTitle,
+                                color = colors.ink,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            KettuSegmentedControl(
+                                options = listOf(
+                                    "follow" to KettuStrings.t("Follow host"),
+                                    "auto" to KettuStrings.t("Auto"),
+                                    "prefer" to KettuStrings.t("Prefer"),
+                                ),
+                                selected = overrideMode,
+                                onSelect = { selected ->
+                                    when (selected) {
+                                        "follow" -> host.setRelayRoutePreference(HostRelayPreference.FOLLOW)
+                                        "auto" -> host.setRelayRoutePreference(HostRelayPreference.AUTO)
+                                        "prefer" -> {
+                                            val defaultTarget = preferChoices.firstOrNull()?.first
+                                                ?: HostRelayPreference.PREFER_OFFICIAL
+                                            if (!hostUi.relayRoutePreference.isPreferOverride) {
+                                                host.setRelayRoutePreference(defaultTarget)
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
+                            if (overrideMode == "prefer" && preferChoices.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    preferChoices.forEach { (prefValue, label) ->
+                                        val isChosen = when {
+                                            hostUi.relayRoutePreference == prefValue -> true
+                                            hostUi.relayRoutePreference == HostRelayPreference.OWN &&
+                                                prefValue is HostRelayPreference.PreferOwn &&
+                                                prefValue.origin == hostUi.ownRelay -> true
+                                            hostUi.relayRoutePreference == HostRelayPreference.OFFICIAL &&
+                                                prefValue == HostRelayPreference.PREFER_OFFICIAL -> true
+                                            else -> false
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(if (isChosen) colors.primaryBg else colors.subtle)
+                                                .clickable { host.setRelayRoutePreference(prefValue) }
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = KettuType.facts.copy(
+                                                    fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                                                ),
+                                                color = if (isChosen) colors.primaryInk else colors.ink,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (isChosen) {
+                                                KettuIconView(icon = KettuIcon.Check, size = 15.dp, tint = colors.primaryInk)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(8.dp))
+                            val helperText = when (hostUi.relayRoutePreference) {
+                                HostRelayPreference.FOLLOW -> KettuStrings.t(
+                                    "Follows this computer's relay order and routing policy. Direct LAN always takes priority.",
+                                )
+                                HostRelayPreference.AUTO -> KettuStrings.t(
+                                    "Automatically picks the lowest-latency stable path among this computer's enabled relays.",
+                                )
+                                else -> KettuStrings.t(
+                                    "Prioritizes the selected relay on this device and automatically fails over to remaining tiers if unreachable.",
+                                )
+                            }
+                            Text(
+                                text = helperText,
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                            )
+                        }
+                    }
+
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = KettuStrings.tf(
@@ -740,7 +923,7 @@ fun HostDashboardScreen(
                         title = KettuStrings.t("Routines"),
                         icon = KettuIcon.Routines,
                         value = activeRoutinesCount?.let {
-                            if (it == 0) KettuStrings.t("None") else KettuStrings.tf("%lld on", it)
+                            if (it == 0) KettuStrings.t("None (value)") else KettuStrings.tf("%lld on", it)
                         },
                         enabled = online,
                         onClick = { onNavigate(AppRoute.Routines(host.id)) },
@@ -802,6 +985,15 @@ fun HostDashboardScreen(
                         enabled = online,
                         onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.Memory)) },
                     )
+                    if (remoteDesktopStatus?.isOffered == true) {
+                        HostCardDivider()
+                        RemoteDesktopHostNavEntry(
+                            status = remoteDesktopStatus,
+                            hostName = hostUi.name,
+                            online = online,
+                            onOpenViewer = { onNavigate(AppRoute.RemoteDesktop(host.id)) },
+                        )
+                    }
                     if (app.account.workspace == null || hostUi.accountId == null) {
                         HostCardDivider()
                         HostNavRow(
@@ -923,13 +1115,16 @@ fun HostDashboardScreen(
                     onClick = {
                         val next = renameDraft.trim()
                         showRenameDialog = false
+                        // Always persist the local alias so custom host names survive reconnects,
+                        // re-pairing, and account sign-in even if remote.name is unset on the host.
+                        app.setHostDisplayName(host.id, next)
                         scope.launch {
-                            runCatching {
-                                host.client.updateHostSettings(HostSettingsPatch().hostName(next))
-                                app.showToast(KettuStrings.t("Renamed"))
-                            }.onFailure { err ->
-                                app.showToast(err.message ?: KettuStrings.t("Couldn't rename"))
+                            if (online) {
+                                runCatching {
+                                    host.client.updateHostSettings(HostSettingsPatch().hostName(next))
+                                }
                             }
+                            app.showToast(KettuStrings.t("Renamed"))
                         }
                     },
                 ) { Text(KettuStrings.t("Save"), color = colors.control) }
@@ -1726,7 +1921,8 @@ fun HostProjectsScreen(
                     }
                 }
             } else {
-                items(filtered, key = { it.path }) { project ->
+                val uniqueFiltered = LazyListKeyUtils.deduplicateByKey(filtered) { it.path }
+                items(uniqueFiltered, key = { "host_proj_${host.id}_${it.path}" }) { project ->
                     val sessionCount = hostUi.activeUserSessions.count { it.projectPath == project.path && !it.scratch }
                     KettuCard(
                         modifier = Modifier
@@ -1761,6 +1957,7 @@ fun HostProjectsScreen(
                                     ProjectIconMark(
                                         icon = project.icon,
                                         size = 19.dp,
+                                        imageSize = 26.dp,
                                         defaultTint = colors.folder,
                                         iconDefaultTint = colors.iconInk,
                                         isRepository = project.isRepository,
@@ -1870,7 +2067,7 @@ private fun AddProjectPathBrowserSheet(
     LaunchedEffect(typed) {
         delay(180)
         loading = true
-        runCatching { host.client.completePath(typed.ifBlank { "~/" }) }
+        runCatchingActive { host.client.completePath(typed.ifBlank { "~/" }) }
             .onSuccess {
                 completion = it
                 errorText = null
@@ -1886,6 +2083,7 @@ private fun AddProjectPathBrowserSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .imePadding()
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1959,7 +2157,8 @@ private fun AddProjectPathBrowserSheet(
         KettuCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(230.dp),
+                .height(230.dp)
+                .sheetProtectedBody(),
             padding = PaddingValues(0.dp),
         ) {
             if (loading && folders.isEmpty()) {
@@ -2054,6 +2253,10 @@ fun ProjectDetailScreen(
     val hostUi by host.state.collectAsState()
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
+    val screenActive = remember { AtomicBoolean(true) }
+    DisposableEffect(Unit) {
+        onDispose { screenActive.set(false) }
+    }
     val online = hostUi.linkVisual == HostLinkVisual.Online
 
     val project = remember(hostUi.projects, projectPath) {
@@ -2150,6 +2353,7 @@ fun ProjectDetailScreen(
                             ProjectIconMark(
                                 icon = project.icon,
                                 size = 22.dp,
+                                imageSize = 30.dp,
                                 defaultTint = colors.folder,
                                 iconDefaultTint = colors.iconInk,
                                 isRepository = project.isRepository,
@@ -2383,7 +2587,13 @@ fun ProjectDetailScreen(
                         }
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .kettuSwitchRow(
+                                    checked = wtWaitForSetup,
+                                    enabled = online && !wtSaving,
+                                    onCheckedChange = { wtWaitForSetup = it },
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -2403,6 +2613,7 @@ fun ProjectDetailScreen(
                                 checked = wtWaitForSetup,
                                 onCheckedChange = { wtWaitForSetup = it },
                                 enabled = online && !wtSaving,
+                                decorative = true,
                             )
                         }
 
@@ -2485,15 +2696,18 @@ fun ProjectDetailScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        val originPlace = app.currentNavigationPlace()
                         confirmRemoveProject = false
-                        scope.launch {
-                            runCatching {
-                                host.client.removeProject(projectPath)
-                                host.refreshAll()
-                                onBack()
-                            }.onFailure {
-                                app.showToast(it.message ?: KettuStrings.t("Could not remove project"))
-                            }
+                        app.launchPersistentAction {
+                            host.removeProject(projectPath)
+                                .onSuccess {
+                                    if (shouldApplyDeferredNavigation(originPlace, app.currentNavigationPlace(), screenActive.get())) {
+                                        onBack()
+                                    }
+                                }
+                                .onFailure {
+                                    app.showToast(it.message ?: KettuStrings.t("Could not remove project"))
+                                }
                         }
                     },
                 ) {
@@ -2544,6 +2758,7 @@ fun HostSessionsScreen(
     val _recomposeGuard = langVersion
     val hostUi by host.state.collectAsState()
     val colors = Palette.colors
+    var pinSheetRequest by remember { mutableStateOf<PinSheetRequest?>(null) }
 
     var currentFilter by remember(filter) {
         mutableStateOf(
@@ -2557,7 +2772,7 @@ fun HostSessionsScreen(
     val filtered = remember(hostUi.sessions, currentFilter) {
         val visible = hostUi.visibleSessions
         val list = when (currentFilter) {
-            "running" -> visible.filter { it.status.isRunning }
+            "running" -> visible.filter { it.work == SessionWork.Running }
             "waiting" -> visible.filter { it.permissionCount > 0 }
             else -> visible
         }
@@ -2618,12 +2833,14 @@ fun HostSessionsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(filtered, key = { it.id }) { session ->
+                val uniqueSessions = LazyListKeyUtils.deduplicateByKey(filtered) { it.id }
+                items(uniqueSessions, key = { "host_sess_${host.id}_${it.id}" }) { session ->
                     val matchedProject = if (session.scratch) {
                         null
                     } else {
                         hostUi.projects.firstOrNull { it.path == session.projectPath }
                     }
+                    val canPin = session.parentId == null && !session.isBotWork && !session.isBotMain
                     KettuCard(
                         modifier = Modifier.fillMaxWidth(),
                         padding = PaddingValues(0.dp),
@@ -2633,13 +2850,66 @@ fun HostSessionsScreen(
                             projectName = matchedProject?.name,
                             projectIcon = matchedProject?.icon,
                             onClick = { onNavigate(AppRoute.Session(SessionRef(host.id, session.id))) },
-                            onTogglePin = { host.togglePinSession(session.id, !session.isPinned) },
+                            onTogglePin = if (canPin) {
+                                {
+                                    val showComputerPlace = app.state.value.showsComputerPinPlace()
+                                    val spec = buildPinMenuSpec(
+                                        kind = if (session.scratch) PinTargetKind.SCRATCH_SESSION else PinTargetKind.SESSION,
+                                        isPinned = session.isPinned,
+                                        rawScope = session.pinScope,
+                                        showComputerPlace = showComputerPlace,
+                                        hostSupportsSidebarPins = hostUi.supportsSidebarPins,
+                                    )
+                                    val placesSpec = when (spec) {
+                                        is PinMenuSpec.Places -> spec
+                                        is PinMenuSpec.PlainToggle -> PinMenuSpec.Places(
+                                            options = listOf(PinPlaceOption(spec.targetPlace, selected = spec.isPinned, enabled = true)),
+                                            showUnpin = spec.isPinned,
+                                            currentPlace = if (spec.isPinned) spec.targetPlace else null,
+                                        )
+                                    }
+                                    pinSheetRequest = PinSheetRequest(
+                                        title = session.title?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Untitled session"),
+                                        hostName = hostUi.name,
+                                        spec = placesSpec,
+                                        onPickPlace = { place ->
+                                            PinActionRunner.pinSession(
+                                                app = app,
+                                                host = host,
+                                                sessionId = session.id,
+                                                place = place,
+                                                showComputerPlace = showComputerPlace,
+                                                alwaysShowToast = true,
+                                            )
+                                        },
+                                        onUnpin = {
+                                            PinActionRunner.pinSession(
+                                                app = app,
+                                                host = host,
+                                                sessionId = session.id,
+                                                place = null,
+                                                showComputerPlace = showComputerPlace,
+                                                alwaysShowToast = true,
+                                            )
+                                        },
+                                    )
+                                }
+                            } else {
+                                null
+                            },
                             onArchive = { host.archiveSession(session.id) },
                         )
                     }
                 }
             }
         }
+    }
+
+    pinSheetRequest?.let { request ->
+        PinPlacesBottomSheet(
+            request = request,
+            onDismiss = { pinSheetRequest = null },
+        )
     }
 }
 
@@ -2714,8 +2984,10 @@ private fun HostSessionRow(
         }
         if (session.permissionCount > 0) {
             AttentionCountBadge(count = session.permissionCount)
-        } else if (session.status.isRunning) {
+        } else if (session.work == SessionWork.Running) {
             DotMatrix(size = 13.dp, color = colors.fox)
+        } else if (session.waitsForTasks) {
+            BackgroundTasksMark(session = session, size = 13.dp)
         }
         if (onTogglePin != null) {
             Box(
@@ -2726,9 +2998,9 @@ private fun HostSessionRow(
                 contentAlignment = Alignment.Center,
             ) {
                 KettuIconView(
-                    icon = if (session.isPinned) KettuIcon.Unpin else KettuIcon.Pin,
+                    icon = KettuIcon.Pin,
                     size = 15.dp,
-                    tint = colors.ink3,
+                    tint = if (session.isPinned) colors.usageOrange else colors.ink3,
                 )
             }
         }
@@ -2796,7 +3068,8 @@ fun ArchivedSessionsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(archived, key = { it.id }) { s ->
+                val uniqueArchived = LazyListKeyUtils.deduplicateByKey(archived) { it.id }
+                items(uniqueArchived, key = { "host_arch_${host.id}_${it.id}" }) { s ->
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier

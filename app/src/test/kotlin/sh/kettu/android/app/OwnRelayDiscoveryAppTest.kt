@@ -25,6 +25,9 @@ import sh.kettu.kit.remote.NoiseKeyPair
 import sh.kettu.kit.remote.OwnRelayEndpoint
 import sh.kettu.kit.remote.OwnRelayHosts
 import sh.kettu.kit.remote.Relay
+import sh.kettu.kit.remote.RelayGroup
+import sh.kettu.kit.remote.RelayPolicy
+import sh.kettu.kit.remote.RelayRoutingMode
 import sh.kettu.kit.remote.SecretStore
 import java.io.File
 import java.nio.file.Files
@@ -66,6 +69,8 @@ class OwnRelayDiscoveryAppTest {
         override fun delete(account: String) {
             map.remove(account)
         }
+
+        fun keys(): Set<String> = map.keys.toSet()
     }
 
     @Test
@@ -305,5 +310,84 @@ class OwnRelayDiscoveryAppTest {
             currentChoice = HostSettings.RelayChoice.OWN,
         )
         assertEquals("可通过自建中继发现", zhOwnOnly.title)
+    }
+
+    @Test
+    fun `OwnRelayDiscoveryStore supports 0 to 8 isolated entries, migrates legacy storage, and enforces limit`() {
+        val secrets = InMemorySecretStore()
+        val store = OwnRelayDiscoveryStore(secrets)
+
+        // Legacy single-key payload is automatically migrated on readAll/summaries.
+        secrets.write(
+            """{"url":"https://legacy.example.com","key":"krk_legacy_secret_9999"}""".toByteArray(Charsets.UTF_8),
+            OwnRelayDiscoveryStore.SECRET_ACCOUNT,
+        )
+        val migrated = store.readAll()
+        assertEquals(1, migrated.size)
+        assertEquals("https://legacy.example.com", migrated[0].url)
+        assertEquals("krk_legacy_secret_9999", migrated[0].key)
+        assertNull(secrets.read(OwnRelayDiscoveryStore.SECRET_ACCOUNT), "Legacy single key should be deleted after migration")
+
+        // Verify the non-sensitive index never contains any plaintext access key.
+        val indexPayload = secrets.read(OwnRelayDiscoveryStore.INDEX_ACCOUNT)?.toString(Charsets.UTF_8).orEmpty()
+        assertFalse(indexPayload.contains("krk_legacy_secret_9999"), "Access key must never appear in index")
+
+        // Add up to 8 distinct own relays; each secret stored under its own key.
+        for (i in 2..8) {
+            val res = store.addOrUpdate("https://r$i.example.com#key=krk_secret_token_$i")
+            assertTrue(res is SaveOwnRelayDiscoveryResult.Saved, "Entry $i should succeed")
+        }
+        assertEquals(8, store.summaries().size)
+
+        // 9th distinct URL hits LIMIT_REACHED.
+        val overLimit = store.addOrUpdate("https://r9.example.com#key=krk_secret_token_9")
+        assertEquals(SaveOwnRelayDiscoveryResult.Failed(OwnRelayDiscoveryInputError.LIMIT_REACHED), overLimit)
+
+        // Updating an existing URL in place still succeeds at limit.
+        val updated = store.addOrUpdate("https://r2.example.com#key=krk_rotated_2222")
+        assertTrue(updated is SaveOwnRelayDiscoveryResult.Saved)
+        assertEquals("krk_rotated_2222", store.readAll().first { it.url == "https://r2.example.com" }.key)
+
+        // Removing a single entry deletes its secret without touching other relays.
+        val r2Id = store.summaries().first { it.url == "https://r2.example.com" }.id
+        assertTrue(store.remove(r2Id))
+        assertEquals(7, store.summaries().size)
+        assertNull(secrets.read(OwnRelayDiscoveryStore.entryAccountKey(r2Id)))
+
+        // Clear removes every secret entry and the index.
+        store.clear()
+        assertTrue(store.summaries().isEmpty())
+        assertTrue(secrets.keys().isEmpty())
+    }
+
+    @Test
+    fun `OfflineRelayAutoHeal preserves multi-relay owns, groups, and policy`() {
+        val pubKey = ByteArray(32) { 0x42 }
+        val relayId = Relay.hostId(pubKey)
+        val own1 = OwnRelayEndpoint(url = "https://a.example.com", id = "own_a", name = "A")
+        val own2 = OwnRelayEndpoint(url = "https://b.example.com", id = "own_b", name = "B")
+        val existing = HostRelay(
+            id = relayId,
+            urls = listOf(Relay.MAIN),
+            own = own1,
+            owns = listOf(own1, own2),
+            groups = listOf(RelayGroup.OFFICIAL, RelayGroup.COMMUNITY),
+            policy = RelayPolicy(mode = RelayRoutingMode.PRIORITY, order = listOf("own_a", "official", "own_b", "community")),
+        )
+        val discovered = AccountHost(
+            relayId = relayId,
+            publicKey = pubKey,
+            name = "Workstation",
+            platform = "darwin",
+            relays = listOf("https://sg.relay.kettu.sh", Relay.MAIN),
+        )
+        val (merged, _) = OfflineRelayAutoHeal.mergeRelay(
+            existing = existing,
+            discovered = discovered,
+        )
+        assertEquals(listOf(own1, own2), merged.owns)
+        assertEquals(listOf(RelayGroup.OFFICIAL, RelayGroup.COMMUNITY), merged.groups)
+        assertEquals(existing.policy, merged.policy)
+        assertTrue(merged.urls.contains("https://sg.relay.kettu.sh"))
     }
 }

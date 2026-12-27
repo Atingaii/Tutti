@@ -57,9 +57,11 @@ import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.addSkill
 import sh.kettu.kit.client.checkSkillUpdates
+import sh.kettu.kit.client.communityInstalled
 import sh.kettu.kit.client.marketplace
 import sh.kettu.kit.client.reloadSkill
 import sh.kettu.kit.client.setMarketSkills
@@ -131,6 +133,7 @@ fun MarketSkillDetailScreen(
             runCatching {
                 val next = settings.skills.map { if (it.id == updated.id) updated else it }
                 settings = host.client.setMarketSkills(next)
+                host.marketplaceState.markInstalledDirty()
             }.onFailure { error = it.message }
             busy = false
         }
@@ -158,9 +161,54 @@ fun MarketSkillDetailScreen(
                         onDismissRequest = { showMenu = false },
                         containerColor = colors.card,
                     ) {
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Check for updates"), color = colors.ink) },
+                            leadingIcon = { KettuIconView(KettuIcon.Refresh, size = 18.dp, tint = colors.ink2) },
+                            onClick = {
+                                showMenu = false
+                                scope.launch {
+                                    busy = true
+                                    error = null
+                                    runCatching {
+                                        val res = host.client.checkSkillUpdates(listOf(skillId))
+                                        var nextUpdate = res.updates[skillId]
+                                        val listingId = CommunityIds.listingOf(skillId)
+                                        if (listingId != null) {
+                                            val ci = runCatching {
+                                                host.client.communityInstalled(refresh = true)
+                                            }.getOrNull()
+                                            if (ci != null) {
+                                                host.marketplaceState.update { it.copy(communityInstalledState = ci) }
+                                                val remoteVer = ci.standings[listingId]?.updateFrom(skill?.version)
+                                                if (remoteVer != null && nextUpdate?.hasUpdate != true) {
+                                                    nextUpdate = SkillUpdateInfo(
+                                                        id = skillId,
+                                                        current = skill?.version,
+                                                        latest = remoteVer,
+                                                        hasUpdate = true,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        updateInfo = nextUpdate
+                                        val hasUpdate = nextUpdate?.hasUpdate == true
+                                        app.showToast(
+                                            when {
+                                                hasUpdate && !nextUpdate?.latest.isNullOrBlank() ->
+                                                    KettuStrings.tf("Update v%@ available", nextUpdate!!.latest!!)
+                                                hasUpdate -> KettuStrings.t("Update available")
+                                                else -> KettuStrings.t("Up to date")
+                                            },
+                                        )
+                                    }.onFailure { error = it.message }
+                                    busy = false
+                                }
+                            },
+                        )
                         if (skill?.source == "local") {
                             DropdownMenuItem(
                                 text = { Text(KettuStrings.t("Reload from folder"), color = colors.ink) },
+                                leadingIcon = { KettuIconView(KettuIcon.Refresh, size = 18.dp, tint = colors.ink2) },
                                 onClick = {
                                     showMenu = false
                                     scope.launch {
@@ -175,27 +223,26 @@ fun MarketSkillDetailScreen(
                                 },
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text(KettuStrings.t("Check for updates"), color = colors.ink) },
-                            onClick = {
-                                showMenu = false
-                                scope.launch {
-                                    busy = true
-                                    runCatching {
-                                        val res = host.client.checkSkillUpdates(listOf(skillId))
-                                        updateInfo = res.updates[skillId]
-                                        val hasUpdate = updateInfo?.hasUpdate == true
-                                        app.showToast(
-                                            if (hasUpdate) KettuStrings.t("Update available")
-                                            else KettuStrings.t("Up to date"),
-                                        )
-                                    }.onFailure { error = it.message }
-                                    busy = false
-                                }
-                            },
-                        )
+                        val discoverRoute = when {
+                            CommunityIds.listingOf(skillId) != null ->
+                                AppRoute.MarketItem(host.id, "community", CommunityIds.listingOf(skillId)!!)
+                            skill?.source == "catalog" ->
+                                AppRoute.MarketItem(host.id, "skill", skillId)
+                            else -> null
+                        }
+                        if (discoverRoute != null) {
+                            DropdownMenuItem(
+                                text = { Text(KettuStrings.t("View in Discover"), color = colors.ink) },
+                                leadingIcon = { KettuIconView(KettuIcon.Marketplace, size = 18.dp, tint = colors.ink2) },
+                                onClick = {
+                                    showMenu = false
+                                    onNavigate(discoverRoute)
+                                },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(KettuStrings.t("Uninstall"), color = colors.dangerStrong) },
+                            leadingIcon = { KettuIconView(KettuIcon.Trash, size = 18.dp, tint = colors.dangerStrong) },
                             onClick = {
                                 showMenu = false
                                 confirmUninstall = true
@@ -326,6 +373,7 @@ fun MarketSkillDetailScreen(
                                         } else {
                                             host.client.reloadSkill(skill.id)
                                         }
+                                        host.marketplaceState.markInstalledDirty()
                                         updateInfo = null
                                         reload()
                                         app.showToast(KettuStrings.t("Skill updated"))
@@ -351,9 +399,18 @@ fun MarketSkillDetailScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     MarketSectionHeader(title = KettuStrings.t("Who can use it"))
                     MarketGroupedCard {
+                        val onToggleAllAgents: (Boolean) -> Unit = { all ->
+                            val nextAgents = if (all) MarketAgents.All else MarketAgents.Some(allAgentIds)
+                            saveSkill(skill.copy(agents = nextAgents))
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .kettuSwitchRow(
+                                    checked = isAllAgents,
+                                    enabled = !busy,
+                                    onCheckedChange = onToggleAllAgents,
+                                )
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -373,10 +430,8 @@ fun MarketSkillDetailScreen(
                             KettuSwitch(
                                 checked = isAllAgents,
                                 enabled = !busy,
-                                onCheckedChange = { all ->
-                                    val nextAgents = if (all) MarketAgents.All else MarketAgents.Some(allAgentIds)
-                                    saveSkill(skill.copy(agents = nextAgents))
-                                },
+                                onCheckedChange = onToggleAllAgents,
+                                decorative = true,
                             )
                         }
 
@@ -419,9 +474,30 @@ fun MarketSkillDetailScreen(
                                 .map { agentNames[it.agentId] ?: it.agentId }
                                 .distinct()
                                 .joinToString(", ")
+                            val onToggleTerminal: (Boolean) -> Unit = { on ->
+                                scope.launch {
+                                    busy = true
+                                    error = null
+                                    runCatching {
+                                        var latest = cliTargets
+                                        cliTargets.forEach { row ->
+                                            if (row.on != on) {
+                                                latest = host.client.setSkillTerminal(row.agentId, on)
+                                            }
+                                        }
+                                        terminalRows = latest
+                                    }.onFailure { error = it.message }
+                                    busy = false
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .kettuSwitchRow(
+                                        checked = terminalOn,
+                                        enabled = !busy,
+                                        onCheckedChange = onToggleTerminal,
+                                    )
                                     .padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -445,22 +521,8 @@ fun MarketSkillDetailScreen(
                                 KettuSwitch(
                                     checked = terminalOn,
                                     enabled = !busy,
-                                    onCheckedChange = { on ->
-                                        scope.launch {
-                                            busy = true
-                                            error = null
-                                            runCatching {
-                                                var latest = cliTargets
-                                                cliTargets.forEach { row ->
-                                                    if (row.on != on) {
-                                                        latest = host.client.setSkillTerminal(row.agentId, on)
-                                                    }
-                                                }
-                                                terminalRows = latest
-                                            }.onFailure { error = it.message }
-                                            busy = false
-                                        }
-                                    },
+                                    onCheckedChange = onToggleTerminal,
+                                    decorative = true,
                                 )
                             }
                         }
@@ -515,9 +577,15 @@ fun MarketSkillDetailScreen(
             item(key = "skill_controls") {
                 val listingId = CommunityIds.listingOf(skill.id)
                 MarketGroupedCard {
+                    val onToggleSkillOn: (Boolean) -> Unit = { on -> saveSkill(skill.copy(on = on)) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .kettuSwitchRow(
+                                checked = skill.on,
+                                enabled = !busy,
+                                onCheckedChange = onToggleSkillOn,
+                            )
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -537,7 +605,8 @@ fun MarketSkillDetailScreen(
                         KettuSwitch(
                             checked = skill.on,
                             enabled = !busy,
-                            onCheckedChange = { on -> saveSkill(skill.copy(on = on)) },
+                            onCheckedChange = onToggleSkillOn,
+                            decorative = true,
                         )
                     }
 
@@ -664,6 +733,7 @@ fun MarketSkillDetailScreen(
                             busy = true
                             runCatching {
                                 host.client.setMarketSkills(settings.skills.filterNot { it.id == skill.id })
+                                host.marketplaceState.markInstalledDirty()
                                 app.showToast(KettuStrings.t("Skill uninstalled"))
                                 onBack()
                             }.onFailure { error = it.message }

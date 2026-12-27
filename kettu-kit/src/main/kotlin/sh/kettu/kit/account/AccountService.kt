@@ -214,6 +214,22 @@ class AccountService(
         return AccountReading.fromJson(body, normalizedBase) ?: throw unexpected("/api/v1/me")
     }
 
+    /** Alias reading `/api/v1/account` for deployments that serve account metadata at that endpoint. */
+    suspend fun account(accessToken: String, language: String): AccountReading {
+        val body = send(
+            AccountHttpRequest(
+                url = "$normalizedBase/api/v1/account",
+                method = "GET",
+                headers = mapOf(
+                    "Authorization" to "Bearer $accessToken",
+                    "Accept-Language" to language,
+                ),
+            ),
+            path = "/api/v1/account",
+        ) ?: throw unexpected("/api/v1/account")
+        return AccountReading.fromJson(body, normalizedBase) ?: throw unexpected("/api/v1/account")
+    }
+
     /** 获取当前账号已登录的所有客户端列表（`GET /api/v1/me/clients`）。 */
     suspend fun clients(accessToken: String): List<AccountClient> {
         val body = send(
@@ -291,7 +307,8 @@ class AccountService(
         if (token == null || token.toByteArray(Charsets.UTF_8).size !in 1..Relay.MAX_ACCESS_TOKEN || expiresAt == null || expiresAt < 0L) {
             throw unexpected("/api/v1/relay/token")
         }
-        return RelayToken(token = token, expiresAtMs = expiresAt)
+        val bodyGroups = AccountReading.parseRelayGroups(body) ?: Relay.relayTokenGroups(token)
+        return RelayToken(token = token, expiresAtMs = expiresAt, relayGroups = bodyGroups)
     }
 
     /**

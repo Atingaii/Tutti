@@ -606,7 +606,7 @@ interface P2PPeerSystem {
 class DataChannelTransport(
     private val channel: PeerDataChannel,
     lowWaterBytes: Int = P2PConstants.DRAIN_LOW_WATER_BYTES,
-    private val onCloseRelease: (() -> Unit)? = null,
+    private val onCloseRelease: ((DataChannelTransport) -> Unit)? = null,
 ) : Transport {
     private val lock = Any()
     private val queue = ArrayDeque<ByteArray>()
@@ -625,6 +625,9 @@ class DataChannelTransport(
                 onError = { _ -> end() },
                 onBufferedAmountLow = { releaseDrained() },
             )
+            if (channel.isClosed) {
+                end()
+            }
         }
     }
 
@@ -799,7 +802,7 @@ class DataChannelTransport(
         for (waiter in waitingDrains) {
             waiter.resume(Unit)
         }
-        runCatching { onCloseRelease?.invoke() }
+        runCatching { onCloseRelease?.invoke(this) }
     }
 
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
@@ -839,27 +842,45 @@ internal class SharedPeerConnection(
             pc.connectionState.isTerminalFailure ||
             pc.iceConnectionState.isTerminalFailure
 
+    val activeTransportCount: Int
+        get() = synchronized(lock) { transports.size }
+
     fun attach(channel: PeerDataChannel): DataChannelTransport {
-        lateinit var transport: DataChannelTransport
-        transport = DataChannelTransport(channel = channel) {
-            val shouldClosePeer = synchronized(lock) {
-                transports.remove(transport)
-                transports.isEmpty() && !closed
-            }
-            if (shouldClosePeer) {
-                closePeer()
-            }
-        }
-        val alreadyClosed = synchronized(lock) {
+        val transport = DataChannelTransport(
+            channel = channel,
+            onCloseRelease = { closedTransport ->
+                val shouldClosePeer = synchronized(lock) {
+                    if (transports.remove(closedTransport) != null && transports.isEmpty() && !closed) {
+                        closed = true
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldClosePeer) {
+                    closePeer(alreadyMarkedClosed = true)
+                }
+            },
+        )
+        val (shouldCloseTransport, shouldClosePeer) = synchronized(lock) {
             if (closed) {
-                true
+                true to false
+            } else if (transport.isClosed) {
+                if (transports.isEmpty()) {
+                    closed = true
+                    false to true
+                } else {
+                    false to false
+                }
             } else {
                 transports[transport] = true
-                false
+                false to false
             }
         }
-        if (alreadyClosed) {
+        if (shouldCloseTransport) {
             transport.close()
+        } else if (shouldClosePeer) {
+            closePeer(alreadyMarkedClosed = true)
         }
         return transport
     }
@@ -979,6 +1000,9 @@ class PeerOffer(
         }
     }
 
+    internal val activeTransportCount: Int
+        get() = synchronized(lock) { shared?.activeTransportCount ?: 0 }
+
     /** Opens an additional ordered DataChannel over this already-connected [PeerConnection]. */
     suspend fun openChannel(
         channelLabel: P2pChannelLabel,
@@ -994,20 +1018,66 @@ class PeerOffer(
             throw P2pPunchException(P2pFailureReason.ICE_FAILED, "Failed to create secondary DataChannel")
         }
         if (channel.isOpen) {
-            return activeShared.attach(channel)
+            if (activeShared.isClosed) {
+                runCatching { channel.close() }
+                throw P2pPunchException(P2pFailureReason.CLOSED, "Peer connection is not open")
+            }
+            val transport = activeShared.attach(channel)
+            if (transport.isClosed) {
+                throw P2pPunchException(
+                    P2pFailureReason.CLOSED,
+                    "Secondary ${channelLabel.rawValue} DataChannel closed",
+                )
+            }
+            return transport
         }
+        if (channel.isClosed) {
+            runCatching { channel.close() }
+            throw P2pPunchException(
+                P2pFailureReason.CLOSED,
+                "Secondary ${channelLabel.rawValue} DataChannel closed",
+            )
+        }
+        val done = AtomicBoolean(false)
         val opened = withTimeoutOrNull(timeoutMs) {
             suspendCancellableCoroutine<DataChannelTransport> { cont ->
-                val done = AtomicBoolean(false)
-                fun finish(result: Result<DataChannelTransport>) {
+                fun finish(result: Result<Unit>) {
                     if (!done.compareAndSet(false, true)) return
                     runCatching { channel.setCallbacks(null, null, null, null, null) }
-                    if (result.isFailure) runCatching { channel.close() }
-                    if (cont.isActive) {
-                        result.fold(
-                            onSuccess = { cont.resume(it) },
-                            onFailure = { cont.resumeWithException(it) },
-                        )
+                    if (result.isFailure) {
+                        runCatching { channel.close() }
+                        if (cont.isActive) {
+                            cont.resumeWithException(result.exceptionOrNull()!!)
+                        }
+                        return
+                    }
+                    if (!cont.isActive) {
+                        runCatching { channel.close() }
+                        return
+                    }
+                    if (activeShared.isClosed) {
+                        runCatching { channel.close() }
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                P2pPunchException(P2pFailureReason.CLOSED, "Peer connection is not open"),
+                            )
+                        }
+                        return
+                    }
+                    val transport = activeShared.attach(channel)
+                    if (transport.isClosed) {
+                        if (cont.isActive) {
+                            cont.resumeWithException(
+                                P2pPunchException(
+                                    P2pFailureReason.CLOSED,
+                                    "Secondary ${channelLabel.rawValue} DataChannel closed",
+                                ),
+                            )
+                        }
+                        return
+                    }
+                    cont.resume(transport) { _, value, _ ->
+                        value.close()
                     }
                 }
                 cont.invokeOnCancellation {
@@ -1017,7 +1087,7 @@ class PeerOffer(
                     }
                 }
                 channel.setCallbacks(
-                    onOpen = { finish(Result.success(activeShared.attach(channel))) },
+                    onOpen = { finish(Result.success(Unit)) },
                     onMessage = null,
                     onClose = {
                         finish(
@@ -1042,13 +1112,24 @@ class PeerOffer(
                     onBufferedAmountLow = null,
                 )
                 if (channel.isOpen) {
-                    finish(Result.success(activeShared.attach(channel)))
+                    finish(Result.success(Unit))
+                } else if (channel.isClosed) {
+                    finish(
+                        Result.failure(
+                            P2pPunchException(
+                                P2pFailureReason.CLOSED,
+                                "Secondary ${channelLabel.rawValue} DataChannel closed",
+                            ),
+                        ),
+                    )
                 }
             }
         }
         if (opened == null) {
-            runCatching { channel.setCallbacks(null, null, null, null, null) }
-            runCatching { channel.close() }
+            if (done.compareAndSet(false, true)) {
+                runCatching { channel.setCallbacks(null, null, null, null, null) }
+                runCatching { channel.close() }
+            }
             throw P2pPunchException(P2pFailureReason.TIMEOUT, "Timed out opening ${channelLabel.rawValue} DataChannel")
         }
         return opened
@@ -1131,7 +1212,19 @@ class PeerOffer(
             return
         }
 
-        synchronized(lock) { initialChannel = channel }
+        val channelAborted = synchronized(lock) {
+            if (settled) {
+                true
+            } else {
+                initialChannel = channel
+                false
+            }
+        }
+        if (channelAborted) {
+            runCatching { channel.setCallbacks(null, null, null, null, null) }
+            runCatching { channel.close() }
+            return
+        }
 
         channel.setCallbacks(
             onOpen = { handleChannelOpen() },
@@ -1140,6 +1233,13 @@ class PeerOffer(
             onError = { _ -> handleTransportFailure() },
             onBufferedAmountLow = null,
         )
+        val (isSettled, isFailed) = synchronized(lock) { settled to (settled && shared == null) }
+        if (isSettled) {
+            if (isFailed) {
+                runCatching { channel.setCallbacks(null, null, null, null, null) }
+            }
+            return
+        }
 
         val local = createdPc.localDescription
         if (local != null && local.type == PeerSessionDescription.Kind.OFFER) {

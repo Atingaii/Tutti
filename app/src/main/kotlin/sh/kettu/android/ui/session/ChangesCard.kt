@@ -72,7 +72,7 @@ internal fun collectTurnFileChanges(tools: List<ToolEntry>): List<TurnFileChange
                 is ToolContent.Diff -> {
                     val cleanPath = block.path.trim()
                     if (cleanPath.isEmpty()) continue
-                    val diff = LineDiff.compute(block.oldText, block.newText)
+                    val diff = block.computeLineDiff()
                     val acc = byPath.getOrPut(cleanPath) { Accumulator(cleanPath) }
                     acc.added += diff.insertions
                     acc.removed += diff.deletions
@@ -123,6 +123,7 @@ internal fun ChangesCard(
     loadingToolIds: Set<String>,
     onFetchFullTool: (String) -> Unit,
     onOpenFile: (String, Int?) -> Unit,
+    projectRoots: List<String> = emptyList(),
 ) {
     if (item.files.isEmpty()) return
     val colors = Palette.colors
@@ -181,6 +182,7 @@ internal fun ChangesCard(
             ChangesFileRow(
                 file = file,
                 projectFolder = projectFolder,
+                projectRoots = projectRoots,
                 expanded = expanded,
                 expandedTools = expandedTools,
                 loadingToolIds = loadingToolIds,
@@ -223,6 +225,7 @@ internal fun ChangesCard(
 private fun ChangesFileRow(
     file: TurnFileChange,
     projectFolder: String,
+    projectRoots: List<String>,
     expanded: Boolean,
     expandedTools: Map<String, ToolEntry>,
     loadingToolIds: Set<String>,
@@ -231,11 +234,11 @@ private fun ChangesFileRow(
     onOpenFile: (String, Int?) -> Unit,
 ) {
     val colors = Palette.colors
-    val relPath = remember(file.path, projectFolder) { relativeToProject(file.path, projectFolder) }
-    val fileName = remember(relPath) { relPath.substringAfterLast('/') }
-    val parentDir = remember(relPath) {
-        val slash = relPath.lastIndexOf('/')
-        if (slash > 0) relPath.substring(0, slash) else ""
+    val displayPath = remember(file.path, projectFolder, projectRoots) {
+        displayPathRelativeToProject(file.path, projectFolder, projectRoots)
+    }
+    val (fileName, parentDir) = remember(displayPath) {
+        splitDisplayFileNameAndParent(displayPath)
     }
 
     // Resolve any digested edits once the user expands this file row.
@@ -317,7 +320,7 @@ private fun ChangesFileRow(
                     resolvedDiffs.isNotEmpty() -> {
                         resolvedDiffs.forEach { diffBlock ->
                             val computed = remember(diffBlock) {
-                                LineDiff.compute(diffBlock.oldText, diffBlock.newText)
+                                diffBlock.computeLineDiff()
                             }
                             CompactDiffPreview(diff = computed, maxLines = 24)
                         }
@@ -348,7 +351,7 @@ private fun ChangesFileRow(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable { onOpenFile(relPath, null) }
+                            .clickable { onOpenFile(file.path, null) }
                             .padding(horizontal = 6.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),

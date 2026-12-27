@@ -6,9 +6,11 @@ import sh.kettu.kit.remote.HostReach
 import sh.kettu.kit.remote.HostRelayPreference
 import sh.kettu.kit.remote.OwnRelay
 import sh.kettu.kit.remote.Relay
+import sh.kettu.kit.remote.RelayGroup
 import sh.kettu.kit.remote.RelayPreference
 import sh.kettu.kit.remote.RelayRegionService
 import sh.kettu.kit.remote.RelayRegions
+import sh.kettu.kit.remote.RelayRoutingMode
 import sh.kettu.kit.remote.RelayUse
 import java.util.Locale
 
@@ -52,7 +54,7 @@ object RelayDisplay {
         val usesKettuRelay: Boolean = true,
     )
 
-    /** Display model for one official region row in the Settings › Connection region picker. */
+    /** Display model for one cloud relay region row in the Settings › Connection region picker. */
     data class ConnectionRegionRow(
         val regionId: String,
         val origin: String,
@@ -60,6 +62,22 @@ object RelayDisplay {
         val pin: String?,
         val rtt: Int?,
         val inUse: Boolean,
+        /** Explicit cloud relay group (`official` vs `community`), or null for main / legacy regions. */
+        val group: RelayGroup? = null,
+    )
+
+    /** Live active route, priority failover status, and RD path summary for Computer Detail. */
+    data class HostDetailRouteStatus(
+        val activeLabel: String,
+        val primaryLabel: String?,
+        val activeRank: Int?,
+        val isFallback: Boolean,
+        val fallbackReason: String?,
+        val effectiveMode: RelayRoutingMode,
+        val rdAllowed: Boolean,
+        val rdStatusText: String,
+        val normalPreviewText: String,
+        val rdPreviewText: String,
     )
 
     /** Returns the active BCP-47 language tag aligned with [KettuStrings]'s current display locale. */
@@ -103,7 +121,8 @@ object RelayDisplay {
         if (isMainRelayOrigin(reach.origin, main)) return false
         val normalizedReach = RelayRegions.normalizeOrigin(reach.origin) ?: reach.origin.trim()
         val normalizedOwn = hostUi.ownRelay?.let { RelayRegions.normalizeOrigin(it) ?: it.trim() }
-        if (normalizedOwn != null) return normalizedOwn == normalizedReach
+        if (normalizedOwn != null && normalizedOwn == normalizedReach) return true
+        if (hostUi.ownRelays.any { (RelayRegions.normalizeOrigin(it.url) ?: it.url) == normalizedReach }) return true
         if (hostUi.usesKettuRelay) return false
         return RelayUse.isOwnReach(reach.origin, reach.region, main)
     }
@@ -402,6 +421,7 @@ object RelayDisplay {
                     pin = region.pin,
                     rtt = normalizedLiveRtts[canonical] ?: snapshot.roundTripFor(canonical),
                     inUse = canonical in normalizedInUse,
+                    group = if (isMain) null else region.group,
                 )
             }
         }
@@ -423,6 +443,7 @@ object RelayDisplay {
                     pin = known?.pin,
                     rtt = normalizedLiveRtts[orig] ?: snapshot.roundTripFor(orig),
                     inUse = true,
+                    group = if (isMainRelayOrigin(orig, normalizedMain)) null else known?.group,
                 )
             }
 
@@ -585,10 +606,14 @@ object RelayDisplay {
                     is HostReach.Direct -> KettuStrings.t("Local network")
                     is HostReach.Relay -> {
                         if (isOwnRelayRoute(r, hostUi, snapshot, main)) {
+                            val ownName = hostUi.ownRelays.firstOrNull {
+                                (RelayRegions.normalizeOrigin(it.url) ?: it.url) ==
+                                    (RelayRegions.normalizeOrigin(r.origin) ?: r.origin)
+                            }?.name?.takeIf { it.isNotBlank() } ?: OwnRelay.name(r.origin)
                             if (hostUi.hasDualRelay && hostUi.relayRoutePreference == HostRelayPreference.OWN) {
                                 KettuStrings.t("Own relay · Prefer own")
                             } else {
-                                KettuStrings.tf("Own relay · %@", OwnRelay.name(r.origin))
+                                KettuStrings.tf("Own relay · %@", ownName)
                             }
                         } else {
                             val regionName = resolveOfficialRegionNameOrNull(
@@ -599,10 +624,16 @@ object RelayDisplay {
                                 regionNames = r.regionNames,
                                 languageTag = languageTag,
                             )
-                            if (regionName != null) {
-                                KettuStrings.tf("Official relay · %@", regionName)
+                            val explicitGroup = snapshot.findRegionByOrigin(r.origin)?.group
+                            val tierPrefix = if (explicitGroup == RelayGroup.COMMUNITY) {
+                                KettuStrings.t("Community pool")
                             } else {
                                 KettuStrings.t("Official relay")
+                            }
+                            if (regionName != null) {
+                                "$tierPrefix · $regionName"
+                            } else {
+                                tierPrefix
                             }
                         }
                     }
@@ -771,6 +802,23 @@ object RelayDisplay {
 
     /** Available transport paths label for Computer Detail (Frame 8). */
     fun formatHostAvailablePaths(hostUi: HostUiState): String {
+        val ownCount = hostUi.ownRelays.size
+        if (ownCount >= 2 || hostUi.relayGroups != null) {
+            val parts = ArrayList<String>()
+            if (ownCount == 1) {
+                parts.add(hostUi.ownRelays.first().name?.takeIf { it.isNotBlank() } ?: OwnRelay.name(hostUi.ownRelays.first().url))
+            } else if (ownCount >= 2) {
+                parts.add(KettuStrings.tf("%lld self-hosted relays", ownCount))
+            }
+            val groups = hostUi.relayGroups
+            if (groups != null) {
+                if (RelayGroup.OFFICIAL in groups) parts.add(KettuStrings.t("Official relay"))
+                if (RelayGroup.COMMUNITY in groups) parts.add(KettuStrings.t("Community pool"))
+            } else if (hostUi.usesKettuRelay) {
+                parts.add(KettuStrings.t("Official relay"))
+            }
+            if (parts.isNotEmpty()) return parts.joinToString(" + ")
+        }
         val ownName = hostUi.ownRelayName
         if (hostUi.hasDualRelay) {
             return if (hostUi.ownRelayPinned) {
@@ -790,6 +838,141 @@ object RelayDisplay {
             return KettuStrings.t("Official relay")
         }
         return KettuStrings.t("Local network / VPN")
+    }
+
+    /** Formats a short label for a host policy slot token (`"official"`, `"community"`, `"own:<origin>"`). */
+    fun formatSlotLabel(slot: String, hostUi: HostUiState): String = when {
+        slot == "official" -> KettuStrings.t("Official relay")
+        slot == "community" -> KettuStrings.t("Community pool")
+        slot.startsWith("own:") -> {
+            val raw = slot.removePrefix("own:")
+            val norm = RelayRegions.normalizeOrigin(raw) ?: raw
+            val matched = hostUi.ownRelays.firstOrNull {
+                (RelayRegions.normalizeOrigin(it.url) ?: it.url) == norm || it.id == raw
+            }
+            matched?.name?.takeIf { it.isNotBlank() } ?: OwnRelay.name(matched?.url ?: raw)
+        }
+        else -> slot
+    }
+
+    /**
+     * Computes live active route, priority failover state, and Remote Desktop QoS path status
+     * for the Computer Detail route section.
+     */
+    fun computeHostDetailRouteStatus(
+        hostUi: HostUiState,
+        snapshot: RelayRegionService.Snapshot = RelayRegionService.Snapshot(),
+        main: String = Relay.MAIN,
+        languageTag: String = activeRegionLanguageTag(),
+    ): HostDetailRouteStatus {
+        val activeLabel = formatHostDetailCurrentRoute(hostUi, snapshot, main, languageTag)
+        val baseOrder = buildList {
+            for (slot in hostUi.relayPolicy?.order.orEmpty()) {
+                if (slot !in this) add(slot)
+            }
+            for (own in hostUi.ownRelays) {
+                val slot = "own:${own.url}"
+                if (slot !in this) add(slot)
+            }
+            val groups = hostUi.relayGroups
+            if (groups != null) {
+                if (RelayGroup.OFFICIAL in groups && "official" !in this) add("official")
+                if (RelayGroup.COMMUNITY in groups && "community" !in this) add("community")
+            } else if (hostUi.usesKettuRelay) {
+                if ("official" !in this) add("official")
+            }
+        }
+        val (effectiveMode, effectiveOrder) = when (val pref = hostUi.relayRoutePreference) {
+            HostRelayPreference.AUTO -> RelayRoutingMode.AUTO to baseOrder
+            HostRelayPreference.PREFER_OFFICIAL ->
+                RelayRoutingMode.PRIORITY to (listOf("official") + baseOrder.filter { it != "official" })
+            HostRelayPreference.PREFER_COMMUNITY ->
+                RelayRoutingMode.PRIORITY to (listOf("community") + baseOrder.filter { it != "community" })
+            is HostRelayPreference.PreferOwn -> {
+                val target = "own:${RelayRegions.normalizeOrigin(pref.origin) ?: pref.origin}"
+                RelayRoutingMode.PRIORITY to (listOf(target) + baseOrder.filter { it != target })
+            }
+            HostRelayPreference.OWN -> {
+                val owns = baseOrder.filter { it.startsWith("own:") }
+                RelayRoutingMode.PRIORITY to (owns + baseOrder.filter { !it.startsWith("own:") })
+            }
+            HostRelayPreference.OFFICIAL -> {
+                val cloud = baseOrder.filter { it == "official" || it == "community" }
+                RelayRoutingMode.PRIORITY to (cloud + baseOrder.filter { it != "official" && it != "community" })
+            }
+            HostRelayPreference.FOLLOW -> {
+                val mode = hostUi.relayPolicy?.mode ?: RelayRoutingMode.AUTO
+                mode to baseOrder
+            }
+        }
+
+        val activeSlot: String? = when (val r = hostUi.reach) {
+            is HostReach.Relay -> if (isOwnRelayRoute(r, hostUi, snapshot, main)) {
+                "own:${RelayRegions.normalizeOrigin(r.origin) ?: r.origin}"
+            } else {
+                val region = snapshot.findRegionByOrigin(r.origin)
+                if (isMainRelayOrigin(r.origin, main)) {
+                    "community"
+                } else if (region?.group == RelayGroup.OFFICIAL) {
+                    "official"
+                } else if (region?.group == RelayGroup.COMMUNITY) {
+                    "community"
+                } else if (hostUi.relayGroups == listOf(RelayGroup.OFFICIAL)) {
+                    "official"
+                } else {
+                    "community"
+                }
+            }
+            else -> null
+        }
+
+        val activeIdx = if (activeSlot != null) effectiveOrder.indexOf(activeSlot) else -1
+        val activeRank = if (effectiveMode == RelayRoutingMode.PRIORITY && activeIdx >= 0) activeIdx + 1 else null
+        val primarySlot = effectiveOrder.firstOrNull()
+        val primaryLabel = primarySlot?.let { formatSlotLabel(it, hostUi) }
+        val isFallback = hostUi.linkVisual == HostLinkVisual.Online &&
+            effectiveMode == RelayRoutingMode.PRIORITY &&
+            activeRank != null &&
+            activeRank > 1
+        val fallbackReason = if (isFallback && primaryLabel != null) {
+            KettuStrings.tf("%@ unreachable · auto-failback checks after 60s", primaryLabel)
+        } else {
+            null
+        }
+
+        val rdRelays = effectiveOrder.filter { it != "community" }
+        val isDirect = hostUi.reach is HostReach.Direct
+        val activeIsRdAllowed = isDirect || activeSlot == null || activeSlot != "community"
+        val rdAllowed = isDirect || rdRelays.isNotEmpty()
+        val normalPreviewText = if (effectiveOrder.isEmpty()) {
+            KettuStrings.t("Local network / VPN")
+        } else {
+            val sep = if (effectiveMode == RelayRoutingMode.PRIORITY) " → " else " · "
+            effectiveOrder.joinToString(sep) { formatSlotLabel(it, hostUi) }
+        }
+        val rdPreviewText = buildList {
+            add(KettuStrings.t("Direct / P2P"))
+            for (slot in rdRelays) add(formatSlotLabel(slot, hostUi))
+        }.joinToString(" → ")
+        val rdStatusText = when {
+            isDirect -> KettuStrings.t("Available via direct local network")
+            rdRelays.isNotEmpty() && activeIsRdAllowed -> KettuStrings.t("P2P first, then allowed relays (own / official)")
+            rdRelays.isNotEmpty() -> KettuStrings.t("Community pool excluded · uses P2P or allowed relays")
+            else -> KettuStrings.t("Direct LAN / P2P only · Community pool does not carry video")
+        }
+
+        return HostDetailRouteStatus(
+            activeLabel = activeLabel,
+            primaryLabel = primaryLabel,
+            activeRank = activeRank,
+            isFallback = isFallback,
+            fallbackReason = fallbackReason,
+            effectiveMode = effectiveMode,
+            rdAllowed = rdAllowed,
+            rdStatusText = rdStatusText,
+            normalPreviewText = normalPreviewText,
+            rdPreviewText = rdPreviewText,
+        )
     }
 
     /**

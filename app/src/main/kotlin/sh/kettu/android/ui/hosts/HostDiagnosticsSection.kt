@@ -38,6 +38,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import cn.sparkon.tutti.BuildConfig
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostManagePage
@@ -55,6 +57,7 @@ import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSectionHeader
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import sh.kettu.kit.client.clearVerboseRecords
 import sh.kettu.kit.client.restartNormally
@@ -89,6 +92,8 @@ internal fun HostDiagnosticsSection(
     onDiagnosticsUpdated: (HostDiagnosticsStatus) -> Unit,
     onError: (String) -> Unit,
     onNavigate: (AppRoute) -> Unit,
+    isOnline: Boolean = host.isOnline,
+    isCurrentHost: () -> Boolean = { true },
 ) {
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
@@ -99,7 +104,8 @@ internal fun HostDiagnosticsSection(
     if (!supported) return
 
     var recordingBusy by remember(host.id) { mutableStateOf(false) }
-    var verboseBusy by remember(host.id) { mutableStateOf(false) }
+    var verboseOverlay by remember(host.id) { mutableStateOf(OptimisticOverlayState<Double?>(null)) }
+    val verboseMutex = remember(host.id) { Mutex() }
     var clearingVerbose by remember(host.id) { mutableStateOf(false) }
     var restarting by remember(host.id) { mutableStateOf(false) }
     var confirmClearVerbose by remember(host.id) { mutableStateOf(false) }
@@ -139,43 +145,55 @@ internal fun HostDiagnosticsSection(
                     needsDivider = true
                     RecordStepsBlock(
                         recording = diagnostics.recording,
-                        nowMs = nowMs.toDouble(),
+                        nowMs = hostUi.hostNow(nowMs),
                         busy = recordingBusy,
-                        online = host.isOnline,
+                        online = isOnline,
                         onStart = {
-                            if (recordingBusy) return@RecordStepsBlock
+                            if (recordingBusy || !isOnline) return@RecordStepsBlock
+                            val targetHost = host
                             recordingBusy = true
                             scope.launch {
                                 runCatching {
-                                    val updated = host.client.startDiagnosticsRecording()
+                                    val updated = targetHost.client.startDiagnosticsRecording()
+                                    if (!isCurrentHost()) return@runCatching
                                     onDiagnosticsUpdated(updated)
-                                    host.applyDiagnosticsStatus(updated)
-                                }.onFailure { onError(it.message ?: KettuStrings.t("Could not start recording")) }
-                                recordingBusy = false
+                                    targetHost.applyDiagnosticsStatus(updated)
+                                }.onFailure {
+                                    if (isCurrentHost()) {
+                                        onError(it.message ?: KettuStrings.t("Could not start recording"))
+                                    }
+                                }
+                                if (isCurrentHost()) recordingBusy = false
                             }
                         },
                         onStopAndReport = {
-                            if (recordingBusy) return@RecordStepsBlock
+                            if (recordingBusy || !isOnline) return@RecordStepsBlock
+                            val targetHost = host
                             recordingBusy = true
                             scope.launch {
                                 runCatching {
-                                    val result = host.client.stopDiagnosticsRecording()
+                                    val result = targetHost.client.stopDiagnosticsRecording()
+                                    if (!isCurrentHost()) return@runCatching
                                     val updatedStatus = diagnostics.copy(recording = null)
                                     onDiagnosticsUpdated(updatedStatus)
-                                    host.applyDiagnosticsStatus(updatedStatus)
+                                    targetHost.applyDiagnosticsStatus(updatedStatus)
                                     val span = result.span
                                     if (span != null) {
                                         onNavigate(
                                             AppRoute.HostManage(
-                                                hostId = host.id,
+                                                hostId = targetHost.id,
                                                 page = HostManagePage.ReportProblem,
                                                 recordedFrom = span.from,
                                                 recordedTo = span.to,
                                             ),
                                         )
                                     }
-                                }.onFailure { onError(it.message ?: KettuStrings.t("Could not stop recording")) }
-                                recordingBusy = false
+                                }.onFailure {
+                                    if (isCurrentHost()) {
+                                        onError(it.message ?: KettuStrings.t("Could not stop recording"))
+                                    }
+                                }
+                                if (isCurrentHost()) recordingBusy = false
                             }
                         },
                     )
@@ -188,14 +206,53 @@ internal fun HostDiagnosticsSection(
                     Spacer(Modifier.height(12.dp))
                 }
                 needsDivider = true
-                val diagSettings = settings.diagnostics ?: HostSettings.Diagnostics()
-                val verboseOn = diagSettings.isVerboseActive(nowMs.toDouble())
-                val hoursLeft = diagSettings.verboseHoursLeft(nowMs.toDouble())
+                val rawDiagSettings = settings.diagnostics ?: HostSettings.Diagnostics()
+                val effectiveVerboseUntil = verboseOverlay.effectiveOver(rawDiagSettings.verboseUntil)
+                val diagSettings = rawDiagSettings.copy(verboseUntil = effectiveVerboseUntil)
+                val verboseOn = diagSettings.isVerboseActive(hostUi.hostNow(nowMs))
+                val hoursLeft = diagSettings.verboseHoursLeft(hostUi.hostNow(nowMs))
                 val canClearVerbose = diagnostics?.canClearVerbose == true
+
+                val onToggleVerbose: (Boolean) -> Unit = { enable ->
+                    if (isOnline) {
+                        val targetHost = host
+                        val until = if (enable) {
+                            floor(hostUi.hostNow()) + HostSettings.Diagnostics.VERBOSE_DURATION_MS
+                        } else {
+                            null
+                        }
+                        val (nextOverlay, token) = verboseOverlay.begin("verboseUntil") { until }
+                        verboseOverlay = nextOverlay
+                        scope.launch {
+                            verboseMutex.withLock {
+                                runCatching {
+                                    val updated = targetHost.client.updateHostSettings(HostSettingsPatch().verboseUntil(until))
+                                    if (!isCurrentHost()) return@runCatching
+                                    verboseOverlay = verboseOverlay.commit(
+                                        key = "verboseUntil",
+                                        token = token,
+                                        updatedServerValue = updated.diagnostics?.verboseUntil,
+                                    )
+                                    onSettingsUpdated(updated)
+                                }.onFailure { err ->
+                                    if (!isCurrentHost()) return@onFailure
+                                    verboseOverlay = verboseOverlay.rollback("verboseUntil", token)
+                                    onError(err.message ?: KettuStrings.t("Could not save setting"))
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .kettuSwitchRow(
+                                checked = verboseOn,
+                                enabled = isOnline,
+                                onCheckedChange = onToggleVerbose,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -215,33 +272,15 @@ internal fun HostDiagnosticsSection(
                         }
                         KettuSwitch(
                             checked = verboseOn,
-                            enabled = host.isOnline && !verboseBusy,
-                            onCheckedChange = { enable ->
-                                if (verboseBusy) return@KettuSwitch
-                                verboseBusy = true
-                                val until = if (enable) {
-                                    floor(System.currentTimeMillis().toDouble()) + HostSettings.Diagnostics.VERBOSE_DURATION_MS
-                                } else {
-                                    null
-                                }
-                                scope.launch {
-                                    runCatching {
-                                        val updated = host.client.updateHostSettings(HostSettingsPatch().verboseUntil(until))
-                                        onSettingsUpdated(updated)
-                                    }.onFailure { onError(it.message ?: KettuStrings.t("Could not save setting")) }
-                                    verboseBusy = false
-                                }
-                            },
+                            enabled = isOnline,
+                            onCheckedChange = onToggleVerbose,
+                            decorative = true,
                         )
                     }
 
                     if (verboseOn && hoursLeft != null) {
                         Text(
-                            text = if (hoursLeft == 1) {
-                                KettuStrings.t("1 hour left")
-                            } else {
-                                KettuStrings.tf("%lld hours left", hoursLeft)
-                            },
+                            text = KettuStrings.tf("%lld hours left", hoursLeft),
                             style = KettuType.facts,
                             color = colors.ink2,
                         )
@@ -250,7 +289,7 @@ internal fun HostDiagnosticsSection(
                             text = if (clearingVerbose) KettuStrings.t("Deleting…") else KettuStrings.t("Delete records"),
                             style = KettuButtonStyle.Subtle,
                             compact = true,
-                            enabled = host.isOnline && !clearingVerbose && !verboseBusy,
+                            enabled = isOnline && !clearingVerbose && !verboseOverlay.hasPending,
                             onClick = { confirmClearVerbose = true },
                         )
                     }
@@ -298,7 +337,7 @@ internal fun HostDiagnosticsSection(
                 HostNavRow(
                     title = KettuStrings.t("Report a problem"),
                     icon = KettuIcon.Bug,
-                    enabled = host.isOnline,
+                    enabled = isOnline,
                     onClick = { onNavigate(AppRoute.HostManage(host.id, HostManagePage.ReportProblem)) },
                 )
             }
@@ -360,7 +399,7 @@ internal fun HostDiagnosticsSection(
                                     text = if (restarting) KettuStrings.t("Restarting…") else KettuStrings.t("Restart normally"),
                                     style = KettuButtonStyle.Subtle,
                                     compact = true,
-                                    enabled = !restarting && host.isOnline,
+                                    enabled = !restarting && isOnline,
                                     onClick = { confirmRestartNormal = true },
                                 )
                             }
@@ -445,13 +484,21 @@ internal fun HostDiagnosticsSection(
                 TextButton(
                     onClick = {
                         confirmClearVerbose = false
+                        if (!isOnline) return@TextButton
+                        val targetHost = host
                         clearingVerbose = true
                         scope.launch {
                             runCatching {
-                                host.client.clearVerboseRecords()
-                                app.showToast(KettuStrings.t("Detailed records deleted"))
-                            }.onFailure { onError(it.message ?: KettuStrings.t("Could not delete records")) }
-                            clearingVerbose = false
+                                targetHost.client.clearVerboseRecords()
+                                if (isCurrentHost()) {
+                                    app.showToast(KettuStrings.t("Detailed records deleted"))
+                                }
+                            }.onFailure {
+                                if (isCurrentHost()) {
+                                    onError(it.message ?: KettuStrings.t("Could not delete records"))
+                                }
+                            }
+                            if (isCurrentHost()) clearingVerbose = false
                         }
                     },
                 ) { Text(KettuStrings.t("Delete"), color = colors.dangerStrong) }
@@ -480,13 +527,22 @@ internal fun HostDiagnosticsSection(
                 TextButton(
                     onClick = {
                         confirmRestartNormal = false
+                        if (!isOnline) return@TextButton
+                        val targetHost = host
+                        val targetName = hostUi.name
                         restarting = true
                         scope.launch {
                             runCatching {
-                                host.client.restartNormally()
-                                app.showToast(KettuStrings.tf("Restarting %@ normally…", hostUi.name))
-                            }.onFailure { onError(it.message ?: KettuStrings.t("Could not restart")) }
-                            restarting = false
+                                targetHost.client.restartNormally()
+                                if (isCurrentHost()) {
+                                    app.showToast(KettuStrings.tf("Restarting %@ normally…", targetName))
+                                }
+                            }.onFailure {
+                                if (isCurrentHost()) {
+                                    onError(it.message ?: KettuStrings.t("Could not restart"))
+                                }
+                            }
+                            if (isCurrentHost()) restarting = false
                         }
                     },
                 ) { Text(KettuStrings.t("Restart normally"), color = colors.control) }
@@ -549,7 +605,7 @@ internal fun HostDiagnosticsBanners(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = recording.elapsedText(nowMs.toDouble()),
+                        text = recording.elapsedText(hostUi.hostNow(nowMs)),
                         style = KettuType.code.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.dangerStrong,
                     )

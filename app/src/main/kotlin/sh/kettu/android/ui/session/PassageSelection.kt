@@ -21,10 +21,10 @@ import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import cn.sparkon.tutti.app.KettuStrings
 
-/** What a reply's text selection offers beside Copy: Reply and Side chat, each given the selected text. */
+/** What a reply's text selection offers beside Copy: Reply and, where there is one, Side chat, each given the selected text. */
 internal class PassageActions(
     val onReply: (String) -> Unit,
-    val onSideChat: (String) -> Unit,
+    val onSideChat: ((String) -> Unit)?,
 )
 
 /**
@@ -137,7 +137,7 @@ private class PassageToolbar(
             when (item.itemId) {
                 COPY -> copy?.invoke()
                 REPLY -> selectedText()?.let(actions().onReply)
-                SIDE_CHAT -> selectedText()?.let(actions().onSideChat)
+                SIDE_CHAT -> selectedText()?.let { actions().onSideChat?.invoke(it) }
                 SELECT_ALL -> selectAll?.invoke()
                 else -> return false
             }
@@ -159,7 +159,9 @@ private class PassageToolbar(
         if (copy != null) {
             menu.add(Menu.NONE, COPY, 0, KettuStrings.t("Copy")).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
             menu.add(Menu.NONE, REPLY, 1, KettuStrings.t("Reply")).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-            menu.add(Menu.NONE, SIDE_CHAT, 2, KettuStrings.t("Side chat")).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            if (actions().onSideChat != null) {
+                menu.add(Menu.NONE, SIDE_CHAT, 2, KettuStrings.t("Side chat")).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            }
         }
         if (selectAll != null) {
             menu.add(Menu.NONE, SELECT_ALL, 3, KettuStrings.t("Select all")).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)

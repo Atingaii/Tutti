@@ -1,7 +1,8 @@
 package cn.sparkon.tutti.ui.routines
+import cn.sparkon.tutti.app.CountForms
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
-
 import androidx.compose.animation.AnimatedVisibility
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -44,12 +45,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,18 +66,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.decodeFromJsonElement
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.RoutineRunRef
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.formatModelChoiceLabel
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -85,19 +92,24 @@ import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.ConnectionStatusDot
 import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuGlassIconButton
 import cn.sparkon.tutti.ui.common.KettuSectionHeader
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LocalTopBarOverlayPadding
 import cn.sparkon.tutti.ui.common.LocalTopBarScrollReporter
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.common.TypingDotsCapsule
+import cn.sparkon.tutti.ui.common.collectKeyedHostStates
+import cn.sparkon.tutti.ui.common.collectKeyedStates
 import cn.sparkon.tutti.ui.common.collectSliceAsState
 import cn.sparkon.tutti.ui.common.quantizedPingPongPhase
 import cn.sparkon.tutti.ui.common.remember30FpsTimeMsState
@@ -120,6 +132,7 @@ import sh.kettu.kit.model.ConfigOption
 import sh.kettu.kit.model.ConfigValue
 import sh.kettu.kit.model.PermissionScope
 import sh.kettu.kit.model.Project
+import sh.kettu.kit.model.ResolvedScheduleZone
 import sh.kettu.kit.model.Routine
 import sh.kettu.kit.model.RoutineChange
 import sh.kettu.kit.model.RoutineDraft
@@ -130,8 +143,10 @@ import sh.kettu.kit.model.RunStatus
 import sh.kettu.kit.model.RunTrigger
 import sh.kettu.kit.model.Schedule
 import sh.kettu.kit.model.ScheduleProblem
+import sh.kettu.kit.model.ScheduleZoneSource
 import sh.kettu.kit.model.ScheduledRun
 import sh.kettu.kit.model.menuAgents
+import sh.kettu.kit.model.resolveScheduleEvaluationZone
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -173,12 +188,151 @@ private enum class ScheduleMode {
 }
 
 /** 单台主机的定时任务加载快照。 */
-private data class HostRoutinesSnapshot(
+internal data class HostRoutinesSnapshot(
     val list: RoutineList = RoutineList(),
     val loading: Boolean = false,
     val loaded: Boolean = false,
     val error: String? = null,
 )
+
+internal fun HostUiState.isRoutineHostOnline(): Boolean =
+    linkVisual == HostLinkVisual.Online
+
+internal data class RoutinesHostSummary(
+    val onlineKey: String,
+    val totalRoutines: Int,
+    val anyOnline: Boolean,
+    val anyLoadingInitial: Boolean,
+)
+
+internal fun <H> computeRoutinesHostSummary(
+    targetHostStates: List<Pair<H, HostUiState>>,
+    hostIdOf: (H) -> String,
+    snapshots: Map<String, HostRoutinesSnapshot>,
+): RoutinesHostSummary {
+    val onlineKey = targetHostStates.joinToString(",") { (host, state) ->
+        "${hostIdOf(host)}:${state.isRoutineHostOnline()}"
+    }
+    var totalRoutines = 0
+    var anyOnline = false
+    var anyLoadingInitial = false
+    for ((host, state) in targetHostStates) {
+        val snap = snapshots[hostIdOf(host)]
+        totalRoutines += snap?.list?.routines?.size ?: 0
+        if (state.isRoutineHostOnline()) {
+            anyOnline = true
+            if (snap == null || !snap.loaded) {
+                anyLoadingInitial = true
+            }
+        }
+    }
+    return RoutinesHostSummary(
+        onlineKey = onlineKey,
+        totalRoutines = totalRoutines,
+        anyOnline = anyOnline,
+        anyLoadingInitial = anyLoadingInitial,
+    )
+}
+
+internal data class RoutinesHostLoadState<H>(
+    val targetHostStates: List<Pair<H, HostUiState>>,
+    val summary: RoutinesHostSummary,
+    val refreshing: Boolean,
+    val loadHost: suspend (H) -> Unit,
+    val reloadAll: suspend (List<H>) -> Unit,
+)
+
+/**
+ * Subscribes reactively to each target host's [HostUiState] using keyed per-host `collectAsState`
+ * slots, derives online/loading summary state from those live snapshots, and reloads routines
+ * automatically whenever target hosts or their online states change.
+ */
+@Composable
+internal fun <H> rememberRoutinesHostLoadState(
+    targetHosts: List<H>,
+    hostIdOf: (H) -> String,
+    stateFlowOf: (H) -> StateFlow<HostUiState>,
+    fetchRoutines: suspend (H) -> RoutineList,
+    snapshots: SnapshotStateMap<String, HostRoutinesSnapshot>,
+    fallbackErrorMessage: () -> String,
+): RoutinesHostLoadState<H> {
+    val targetHostStates = collectKeyedStates(
+        items = targetHosts,
+        keyOf = hostIdOf,
+        stateFlowOf = stateFlowOf,
+    )
+    var activeLoads by remember { mutableIntStateOf(0) }
+    val loadGeneration = remember { mutableMapOf<String, Long>() }
+
+    suspend fun loadHost(host: H) {
+        val id = hostIdOf(host)
+        val gen = (loadGeneration[id] ?: 0L) + 1L
+        loadGeneration[id] = gen
+        if (!stateFlowOf(host).value.isRoutineHostOnline()) {
+            val prev = snapshots[id]
+            if (prev != null && prev.loading) {
+                snapshots[id] = prev.copy(loading = false)
+            }
+            return
+        }
+        snapshots[id] = (snapshots[id] ?: HostRoutinesSnapshot()).copy(loading = true, error = null)
+        try {
+            val list = fetchRoutines(host)
+            if (loadGeneration[id] == gen) {
+                snapshots[id] = HostRoutinesSnapshot(list = list, loading = false, loaded = true, error = null)
+            }
+        } catch (e: CancellationException) {
+            if (loadGeneration[id] == gen) {
+                val prev = snapshots[id]
+                if (prev != null && prev.loading) {
+                    snapshots[id] = prev.copy(loading = false)
+                }
+            }
+            throw e
+        } catch (err: Throwable) {
+            if (loadGeneration[id] == gen) {
+                snapshots[id] = (snapshots[id] ?: HostRoutinesSnapshot()).copy(
+                    loading = false,
+                    loaded = true,
+                    error = err.message ?: fallbackErrorMessage(),
+                )
+            }
+        }
+    }
+
+    suspend fun reloadAll(hostsToLoad: List<H>) {
+        if (hostsToLoad.none { stateFlowOf(it).value.isRoutineHostOnline() }) {
+            hostsToLoad.forEach { loadHost(it) }
+            return
+        }
+        activeLoads += 1
+        try {
+            coroutineScope {
+                hostsToLoad.map { h -> async { loadHost(h) } }.awaitAll()
+            }
+        } finally {
+            activeLoads = (activeLoads - 1).coerceAtLeast(0)
+        }
+    }
+
+    val summary = computeRoutinesHostSummary(
+        targetHostStates = targetHostStates,
+        hostIdOf = hostIdOf,
+        snapshots = snapshots,
+    )
+
+    LaunchedEffect(targetHosts, summary.onlineKey) {
+        reloadAll(targetHosts)
+    }
+
+    return RoutinesHostLoadState(
+        targetHostStates = targetHostStates,
+        summary = summary,
+        refreshing = activeLoads > 0,
+        loadHost = ::loadHost,
+        reloadAll = ::reloadAll,
+    )
+}
 
 /** 单个模板示例（对照 iOS RoutinesEmpty.swift）。 */
 private data class RoutineExampleTemplate(
@@ -265,7 +419,6 @@ fun RoutinesTabScreen(
     // 主机定时任务状态映射
     val snapshots = remember { mutableStateMapOf<String, HostRoutinesSnapshot>() }
     val togglingIds = remember { mutableStateMapOf<String, Boolean>() }
-    var refreshing by remember { mutableStateOf(false) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis().toDouble()) }
 
     // 长按操作菜单与删除确认弹窗状态
@@ -280,80 +433,66 @@ fun RoutinesTabScreen(
         }
     }
 
-    suspend fun loadHost(host: HostModel) {
-        if (!host.isOnline) {
-            val prev = snapshots[host.id]
-            snapshots[host.id] = (prev ?: HostRoutinesSnapshot()).copy(loading = false)
-            return
-        }
-        snapshots[host.id] = (snapshots[host.id] ?: HostRoutinesSnapshot()).copy(loading = true, error = null)
-        runCatching { host.client.routines() }
-            .onSuccess { list ->
-                snapshots[host.id] = HostRoutinesSnapshot(list = list, loading = false, loaded = true, error = null)
-            }
-            .onFailure { err ->
-                snapshots[host.id] = (snapshots[host.id] ?: HostRoutinesSnapshot()).copy(
-                    loading = false,
-                    loaded = true,
-                    error = err.message ?: tr(isZh, "Failed to load routines", "加载定时任务失败"),
-                )
-            }
+    val hostLoadState = rememberRoutinesHostLoadState(
+        targetHosts = targetHosts,
+        hostIdOf = HostModel::id,
+        stateFlowOf = HostModel::state,
+        fetchRoutines = { host -> host.client.routines() },
+        snapshots = snapshots,
+        fallbackErrorMessage = {
+            tr(KettuStrings.isChinese(), "Failed to load routines", "加载定时任务失败")
+        },
+    )
+    val targetHostStates = hostLoadState.targetHostStates
+    val targetHostStateById = remember(targetHostStates) {
+        targetHostStates.associate { (host, state) -> host.id to state }
     }
-
-    suspend fun reloadAll(hostsToLoad: List<HostModel>) {
-        refreshing = true
-        coroutineScope {
-            hostsToLoad.map { h -> async { loadHost(h) } }.awaitAll()
-        }
-        refreshing = false
-    }
-
-    // 目标主机列表或在线状态变化时拉取数据
-    val onlineKey = targetHosts.joinToString(",") { "${it.id}:${it.isOnline}" }
-    LaunchedEffect(onlineKey) {
-        reloadAll(targetHosts)
-    }
+    val refreshing = hostLoadState.refreshing
+    val loadHost = hostLoadState.loadHost
+    val reloadAll = hostLoadState.reloadAll
 
     // 订阅每台目标主机的实时 Routine 推送事件（routine.changed / routine.removed / routine.run）
     targetHosts.forEach { host ->
-        LaunchedEffect(host.id) {
-            host.channel.events.collect { ev ->
-                when (ev.name) {
-                    "routine.changed" -> {
-                        val updated = ev.payload.obj("routine")?.let {
-                            runCatching { KettuJson.decodeFromJsonElement<Routine>(it) }.getOrNull()
-                        } ?: return@collect
-                        val cur = snapshots[host.id] ?: HostRoutinesSnapshot(loaded = true)
-                        val nextList = cur.list.routines.toMutableList()
-                        val idx = nextList.indexOfFirst { it.id == updated.id }
-                        if (idx >= 0) nextList[idx] = updated else nextList.add(0, updated)
-                        snapshots[host.id] = cur.copy(list = cur.list.copy(routines = nextList), loaded = true)
-                    }
-                    "routine.removed" -> {
-                        val removedId = ev.payload.str("routineId") ?: return@collect
-                        val cur = snapshots[host.id] ?: return@collect
-                        snapshots[host.id] = cur.copy(
-                            list = cur.list.copy(routines = cur.list.routines.filterNot { it.id == removedId }),
-                        )
-                    }
-                    "routine.run" -> {
-                        val run = ev.payload.obj("run")?.let {
-                            runCatching { KettuJson.decodeFromJsonElement<RoutineRun>(it) }.getOrNull()
-                        } ?: return@collect
-                        val cur = snapshots[host.id] ?: return@collect
-                        val nextRoutines = cur.list.routines.map { r ->
-                            if (r.id != run.routineId) {
-                                r
-                            } else if (run.status.isActive) {
-                                r.copy(activeRun = run)
-                            } else {
-                                r.copy(
-                                    activeRun = if (r.activeRun?.id == run.id) null else r.activeRun,
-                                    lastRun = run,
-                                )
-                            }
+        key(host.id, host.channel) {
+            LaunchedEffect(host.id, host.channel) {
+                host.channel.events.collect { ev ->
+                    when (ev.name) {
+                        "routine.changed" -> {
+                            val updated = ev.payload.obj("routine")?.let {
+                                runCatching { KettuJson.decodeFromJsonElement<Routine>(it) }.getOrNull()
+                            } ?: return@collect
+                            val cur = snapshots[host.id] ?: HostRoutinesSnapshot(loaded = true)
+                            val nextList = cur.list.routines.toMutableList()
+                            val idx = nextList.indexOfFirst { it.id == updated.id }
+                            if (idx >= 0) nextList[idx] = updated else nextList.add(0, updated)
+                            snapshots[host.id] = cur.copy(list = cur.list.copy(routines = nextList), loaded = true)
                         }
-                        snapshots[host.id] = cur.copy(list = cur.list.copy(routines = nextRoutines))
+                        "routine.removed" -> {
+                            val removedId = ev.payload.str("routineId") ?: return@collect
+                            val cur = snapshots[host.id] ?: return@collect
+                            snapshots[host.id] = cur.copy(
+                                list = cur.list.copy(routines = cur.list.routines.filterNot { it.id == removedId }),
+                            )
+                        }
+                        "routine.run" -> {
+                            val run = ev.payload.obj("run")?.let {
+                                runCatching { KettuJson.decodeFromJsonElement<RoutineRun>(it) }.getOrNull()
+                            } ?: return@collect
+                            val cur = snapshots[host.id] ?: return@collect
+                            val nextRoutines = cur.list.routines.map { r ->
+                                if (r.id != run.routineId) {
+                                    r
+                                } else if (run.status.isActive) {
+                                    r.copy(activeRun = run)
+                                } else {
+                                    r.copy(
+                                        activeRun = if (r.activeRun?.id == run.id) null else r.activeRun,
+                                        lastRun = run,
+                                    )
+                                }
+                            }
+                            snapshots[host.id] = cur.copy(list = cur.list.copy(routines = nextRoutines))
+                        }
                     }
                 }
             }
@@ -361,12 +500,9 @@ fun RoutinesTabScreen(
     }
 
     // 汇总状态判断
-    val totalRoutines = targetHosts.sumOf { snapshots[it.id]?.list?.routines?.size ?: 0 }
-    val anyOnline = targetHosts.any { it.isOnline }
-    val anyLoadingInitial = targetHosts.any {
-        val snap = snapshots[it.id]
-        it.isOnline && (snap == null || (snap.loading && !snap.loaded))
-    }
+    val totalRoutines = hostLoadState.summary.totalRoutines
+    val anyOnline = hostLoadState.summary.anyOnline
+    val anyLoadingInitial = hostLoadState.summary.anyLoadingInitial
 
     fun toggleRoutineEnabled(host: HostModel, routine: Routine, nextEnabled: Boolean) {
         val key = "${host.id}:${routine.id}"
@@ -465,7 +601,7 @@ fun RoutinesTabScreen(
     val headerBg = if (onBack != null) colors.app else Color.Transparent
     val headerBlock: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Top page header row (transparent on tab root so background matches colors.desk seamlessly)
+            // Top page header row (transparent on tab root so background matches colors.app seamlessly)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -495,7 +631,7 @@ fun RoutinesTabScreen(
                         color = colors.ink,
                     )
                     if (effectiveHostId != null) {
-                        val hName = allHosts.firstOrNull { it.id == effectiveHostId }?.state?.collectAsState()?.value?.name
+                        val hName = targetHostStateById[effectiveHostId]?.name
                         if (!hName.isNullOrBlank()) {
                             Text(
                                 text = hName,
@@ -567,8 +703,7 @@ fun RoutinesTabScreen(
                         selected = appState.hostFilter == null,
                         onClick = { app.setHostFilter(null) },
                     )
-                    allHosts.forEach { host ->
-                        val hState by host.state.collectAsState()
+                    collectKeyedHostStates(allHosts).forEach { (host, hState) ->
                         FilterChipPill(
                             label = hState.name,
                             selected = appState.hostFilter == host.id,
@@ -587,7 +722,7 @@ fun RoutinesTabScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.desk),
+            .background(colors.app),
     ) {
         if (onBack != null || !showingList) {
             if (onBack == null && topBarOverlayPad > 0.dp && !showingEmpty) {
@@ -669,8 +804,10 @@ fun RoutinesTabScreen(
                         embeddedInScroll = true,
                         onCreate = { onNavigate(AppRoute.NewRoutine(hostId = effectiveHostId)) },
                         onPickExample = { tpl ->
-                            val preferredHost = targetHosts.firstOrNull { it.isOnline } ?: targetHosts.firstOrNull()
-                            val defaultAgent = preferredHost?.state?.value?.agents?.menuAgents()?.firstOrNull()?.id
+                            val preferredPair = targetHostStates.firstOrNull { (_, st) -> st.isRoutineHostOnline() }
+                                ?: targetHostStates.firstOrNull()
+                            val preferredHost = preferredPair?.first
+                            val defaultAgent = preferredPair?.second?.agents?.menuAgents()?.firstOrNull()?.id
                                 ?: "claude-code"
                             RoutineDraftTransfer.stage(
                                 draft = RoutineDraft(
@@ -712,11 +849,12 @@ fun RoutinesTabScreen(
                         }
                     }
                     // 按电脑分组展示所有定时任务（每台电脑内将启用的任务置顶、停用/已完成排在后面）
-                    targetHosts.forEach { host ->
+                    targetHostStates.forEach { (host, hState) ->
+                        val hostOnline = hState.isRoutineHostOnline()
                         val snap = snapshots[host.id]
                         val list = snap?.list?.routines.orEmpty()
                         val ordered = Routine.on(list) + Routine.off(list)
-                        val showGroup = ordered.isNotEmpty() || snap?.error != null || snap?.list?.problem != null || !host.isOnline
+                        val showGroup = ordered.isNotEmpty() || snap?.error != null || snap?.list?.problem != null || !hostOnline
 
                         if (showGroup) {
                             item(key = "header_${host.id}", contentType = "routine_host_header") {
@@ -812,7 +950,7 @@ fun RoutinesTabScreen(
                                 }
                             }
 
-                            if (!host.isOnline && ordered.isEmpty()) {
+                            if (!hostOnline && ordered.isEmpty()) {
                                 item(key = "offline_${host.id}", contentType = "routine_notice_card") {
                                     KettuCard(
                                         modifier = Modifier
@@ -834,12 +972,12 @@ fun RoutinesTabScreen(
                             }
 
                             items(
-                                items = ordered,
-                                key = { r -> "${host.id}:${r.id}" },
+                                items = LazyListKeyUtils.deduplicateByKey(ordered) { it.id },
+                                key = { r -> "routine:${host.id}:${r.id}" },
                                 contentType = { "routine_row_card" },
                             ) { routine ->
                                 RoutineRowCard(
-                                    host = host,
+                                    hState = hState,
                                     routine = routine,
                                     nowMs = nowMs,
                                     isZh = isZh,
@@ -877,6 +1015,9 @@ fun RoutinesTabScreen(
     val menuPair = actionTarget
     if (menuPair != null) {
         val (host, routine) = menuPair
+        val menuHostState = targetHostStateById[host.id]
+            ?: key(host.id, host.state) { host.state.collectAsState().value }
+        val menuHostOnline = menuHostState.isRoutineHostOnline()
         ModalBottomSheet(
             onDismissRequest = { actionTarget = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -915,7 +1056,7 @@ fun RoutinesTabScreen(
                 SheetActionRow(
                     icon = KettuIcon.Play,
                     label = tr(isZh, "Run now", "立即运行"),
-                    enabled = host.isOnline,
+                    enabled = menuHostOnline,
                     tint = colors.control,
                     onClick = {
                         actionTarget = null
@@ -948,7 +1089,7 @@ fun RoutinesTabScreen(
                 SheetActionRow(
                     icon = KettuIcon.Power,
                     label = if (routine.enabled) tr(isZh, "Turn off", "暂停启用") else tr(isZh, "Turn on", "立即启用"),
-                    enabled = host.isOnline,
+                    enabled = menuHostOnline,
                     onClick = {
                         actionTarget = null
                         toggleRoutineEnabled(host, routine, !routine.enabled)
@@ -980,7 +1121,7 @@ fun RoutinesTabScreen(
                 SheetActionRow(
                     icon = KettuIcon.Trash,
                     label = tr(isZh, "Delete…", "删除…"),
-                    enabled = host.isOnline,
+                    enabled = menuHostOnline,
                     tint = colors.dangerStrong,
                     onClick = {
                         actionTarget = null
@@ -1038,7 +1179,7 @@ fun RoutinesTabScreen(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RoutineRowCard(
-    host: HostModel,
+    hState: HostUiState,
     routine: Routine,
     nowMs: Double,
     isZh: Boolean,
@@ -1049,7 +1190,7 @@ private fun RoutineRowCard(
     onOpenActiveSession: (String) -> Unit,
 ) {
     val colors = Palette.colors
-    val hState by host.state.collectAsState()
+    val hostOnline = hState.isRoutineHostOnline()
     val isActive = routine.activeRun?.status?.isActive == true
     val locale = if (isZh) Locale.SIMPLIFIED_CHINESE else Locale.ENGLISH
     val scheduleText = remember(routine.schedule, isZh) { routine.schedule.describe(locale) }
@@ -1091,7 +1232,7 @@ private fun RoutineRowCard(
                 AgentMark(agentId = routine.agentId, size = 26.dp)
                 if (isActive) {
                     TypingDotsCapsule(
-                        connected = host.isOnline,
+                        connected = hostOnline,
                         compact = true,
                         modifier = Modifier.align(Alignment.BottomEnd),
                     )
@@ -1142,7 +1283,8 @@ private fun RoutineRowCard(
             KettuSwitch(
                 checked = routine.enabled,
                 onCheckedChange = onToggleEnabled,
-                enabled = host.isOnline && !switchBusy,
+                enabled = hostOnline && !switchBusy,
+                label = routine.name,
             )
         }
 
@@ -1197,6 +1339,7 @@ private fun RoutineRowCard(
             RoutineRowStatusBadge(
                 routine = routine,
                 nowMs = nowMs,
+                clockOffsetMs = hState.clockOffsetMs,
                 isZh = isZh,
             )
 
@@ -1228,6 +1371,7 @@ private fun RoutineRowCard(
 private fun RoutineRowStatusBadge(
     routine: Routine,
     nowMs: Double,
+    clockOffsetMs: Long,
     isZh: Boolean,
 ) {
     val colors = Palette.colors
@@ -1254,7 +1398,7 @@ private fun RoutineRowStatusBadge(
             )
         }
         is Routine.RowStatus.Running -> {
-            val elapsed = st.since?.let { formatDurationMs(max(0.0, nowMs - it), isZh) }
+            val elapsed = st.since?.let { formatDurationMs(max(0.0, nowMs - clockOffsetMs - it), isZh) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 DotMatrix(size = 12.dp, color = colors.fox)
                 Text(
@@ -1526,9 +1670,21 @@ fun RoutineDetailScreen(
     val isZh = remember(langVersion) { KettuStrings.isChinese() }
     val colors = Palette.colors
     val hState by host.state.collectAsState()
+    val hostOnline = hState.linkVisual == HostLinkVisual.Online
     val scope = rememberCoroutineScope()
-
-    var routine by remember { mutableStateOf<Routine?>(null) }
+    val autoSave = remember(host.id, routineId) {
+        RoutineDetailAutoSaveCoordinator(
+            host = host,
+            routineId = routineId,
+            uiScope = scope,
+            fallbackErrorMessage = {
+                tr(KettuStrings.isChinese(), "Failed to save routine", "保存修改失败")
+            },
+        )
+    }
+    val formState by autoSave.state.collectAsState()
+    val routine = formState.routine
+    var hostTimeZone by remember(host.id) { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
 
@@ -1538,21 +1694,20 @@ fun RoutineDetailScreen(
     var loadingRuns by remember { mutableStateOf(false) }
     var loadingMoreRuns by remember { mutableStateOf(false) }
 
-    // 原地编辑表单状态
-    var editName by remember { mutableStateOf("") }
-    var editPrompt by remember { mutableStateOf("") }
-    var editEnabled by remember { mutableStateOf(true) }
-    var editSchedule by remember { mutableStateOf<Schedule>(Schedule.STANDARD) }
-    var editProjectPath by remember { mutableStateOf<String?>(null) }
-    var editAgentId by remember { mutableStateOf("claude-code") }
-    var editOptions by remember { mutableStateOf<List<RoutineOption>>(emptyList()) }
-    var editScope by remember { mutableStateOf(PermissionScope.STANDARD) }
-    var editTimeLimit by remember { mutableIntStateOf(60) }
-    var formInitialized by remember { mutableStateOf(false) }
+    // In-place editable form state managed by RoutineDetailAutoSaveCoordinator
+    val editName = formState.editName
+    val editPrompt = formState.editPrompt
+    val editEnabled = formState.editEnabled
+    val editSchedule = formState.editSchedule
+    val editProjectPath = formState.editProjectPath
+    val editAgentId = formState.editAgentId
+    val editOptions = formState.editOptions
+    val editScope = formState.editScope
+    val editTimeLimit = formState.editTimeLimit
+    val saving = formState.saving
 
     // 按钮执行状态与弹窗控制
     var runningNow by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
     var cancellingRunId by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var showProjectPicker by remember { mutableStateOf(false) }
@@ -1566,25 +1721,6 @@ fun RoutineDetailScreen(
         }
     }
 
-    fun syncFormFromRoutine(r: Routine) {
-        editName = r.name
-        editPrompt = r.prompt
-        editEnabled = r.enabled
-        editSchedule = r.schedule
-        editProjectPath = r.projectPath
-        editAgentId = r.agentId
-        editOptions = r.options
-        editScope = r.scope
-        editTimeLimit = r.timeLimitMinutes
-        formInitialized = true
-    }
-
-    // Check whether local text fields have unsubmitted edits
-    val currentRoutine = routine
-    val hasTextEdits = currentRoutine != null && formInitialized && (
-        editName.trim() != currentRoutine.name ||
-            editPrompt.trim() != currentRoutine.prompt
-        )
     var reloading by remember { mutableStateOf(false) }
 
     suspend fun loadRunsPreservingOlder() {
@@ -1611,16 +1747,17 @@ fun RoutineDetailScreen(
         reloading = true
         runCatching { host.client.routines() }
             .onSuccess { list ->
+                hostTimeZone = list.timeZone
                 val found = list.routines.firstOrNull { it.id == routineId }
                 if (found != null) {
-                    routine = found
-                    if (!hasTextEdits) syncFormFromRoutine(found)
+                    autoSave.onRoutineSnapshot(found)
                 } else {
+                    autoSave.markDeleted()
                     loadError = tr(isZh, "Routine no longer exists", "该定时任务已不存在")
                 }
             }
             .onFailure { err ->
-                if (routine == null) {
+                if (autoSave.state.value.routine == null) {
                     loadError = err.message ?: tr(isZh, "Failed to load routine", "加载定时任务失败")
                 }
             }
@@ -1628,62 +1765,13 @@ fun RoutineDetailScreen(
         reloading = false
     }
 
-    fun commitRoutineChanges(changes: List<RoutineChange>) {
-        if (changes.isEmpty() || !host.isOnline) return
-        saving = true
-        scope.launch {
-            runCatching { host.client.updateRoutine(routineId, changes) }
-                .onSuccess { updated ->
-                    routine = updated
-                    // Keep any ongoing typing untouched while syncing non-text fields
-                    editEnabled = updated.enabled
-                    editSchedule = updated.schedule
-                    editProjectPath = updated.projectPath
-                    editAgentId = updated.agentId
-                    editOptions = updated.options
-                    editScope = updated.scope
-                    editTimeLimit = updated.timeLimitMinutes
-                }
-                .onFailure { err ->
-                    routine?.let { syncFormFromRoutine(it) }
-                    app.showToast(err.message ?: tr(isZh, "Failed to save routine", "保存修改失败"))
-                }
-            saving = false
-        }
+    LaunchedEffect(autoSave, hostOnline) {
+        autoSave.onOnlineChanged(hostOnline)
     }
 
-    fun flushTextChanges() {
-        val base = routine ?: return
-        if (!formInitialized || !host.isOnline) return
-        val changes = mutableListOf<RoutineChange>()
-        val trimmedName = editName.trim()
-        val trimmedPrompt = editPrompt.trim()
-        if (trimmedName.isNotEmpty() && trimmedName != base.name) {
-            changes.add(RoutineChange.Name(trimmedName))
-        }
-        if (trimmedPrompt.isNotEmpty() && trimmedPrompt != base.prompt) {
-            changes.add(RoutineChange.Prompt(trimmedPrompt))
-        }
-        if (changes.isNotEmpty()) {
-            commitRoutineChanges(changes)
-        }
-    }
-
-    // Debounced in-place auto-save for Name and Prompt (no bottom Save bar)
-    LaunchedEffect(editName, editPrompt, formInitialized) {
-        if (!formInitialized || !host.isOnline) return@LaunchedEffect
-        val base = routine ?: return@LaunchedEffect
-        val trimmedName = editName.trim()
-        val trimmedPrompt = editPrompt.trim()
-        if (trimmedName == base.name && trimmedPrompt == base.prompt) return@LaunchedEffect
-        if (trimmedName.isEmpty() || trimmedPrompt.isEmpty()) return@LaunchedEffect
-        delay(700L)
-        flushTextChanges()
-    }
-
-    // Flush any pending text edits when leaving the screen
-    DisposableEffect(routineId) {
-        onDispose { flushTextChanges() }
+    // Flush any pending text edits on HostModel's persistent scope when leaving the screen
+    DisposableEffect(autoSave) {
+        onDispose { autoSave.flushOnDispose() }
     }
 
     // Initial load: clear unread badge, fetch routine metadata and first page of runs
@@ -1694,11 +1782,12 @@ fun RoutineDetailScreen(
 
         val listResult = runCatching { host.client.routines() }
         listResult.onSuccess { list ->
+            hostTimeZone = list.timeZone
             val found = list.routines.firstOrNull { it.id == routineId }
             if (found != null) {
-                routine = found
-                syncFormFromRoutine(found)
+                autoSave.onRoutineSnapshot(found, forceSyncForm = true)
             } else {
+                autoSave.markDeleted()
                 loadError = tr(isZh, "Routine no longer exists", "该定时任务已不存在")
             }
         }.onFailure { err ->
@@ -1718,13 +1807,12 @@ fun RoutineDetailScreen(
                         runCatching { KettuJson.decodeFromJsonElement<Routine>(it) }.getOrNull()
                     } ?: return@collect
                     if (updated.id == routineId) {
-                        val dirtyText = hasTextEdits
-                        routine = updated
-                        if (!dirtyText) syncFormFromRoutine(updated)
+                        autoSave.onRoutineSnapshot(updated)
                     }
                 }
                 "routine.removed" -> {
                     if (ev.payload.str("routineId") == routineId) {
+                        autoSave.markDeleted()
                         app.showToast(tr(isZh, "Routine was deleted", "定时任务已被删除"))
                         onBack()
                     }
@@ -1738,7 +1826,7 @@ fun RoutineDetailScreen(
                         val idx = next.indexOfFirst { it.id == run.id }
                         if (idx >= 0) next[idx] = run else next.add(0, run)
                         runs = next
-                        routine = routine?.let { r ->
+                        autoSave.updateRoutineRunMeta { r ->
                             if (run.status.isActive) {
                                 r.copy(activeRun = run)
                             } else {
@@ -1842,7 +1930,7 @@ fun RoutineDetailScreen(
                                     val next = runs.toMutableList()
                                     if (next.none { it.id == newRun.id }) next.add(0, newRun)
                                     runs = next
-                                    routine = routine?.copy(activeRun = newRun)
+                                    autoSave.updateRoutineRunMeta { it.copy(activeRun = newRun) }
                                     app.showToast(tr(isZh, "Run started", "已触发运行"))
                                 }
                                 .onFailure { err ->
@@ -1928,7 +2016,7 @@ fun RoutineDetailScreen(
                                         )
                                         activeRun.startedAt?.let { start ->
                                             Text(
-                                                text = formatDurationMs(max(0.0, nowMs - start), isZh),
+                                                text = formatDurationMs(max(0.0, nowMs - hState.phoneTime(start)), isZh),
                                                 style = KettuType.facts,
                                                 color = colors.ink2,
                                             )
@@ -1991,7 +2079,13 @@ fun RoutineDetailScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 // Enabled switch saves immediately
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .kettuSwitchRow(
+                                            checked = editEnabled,
+                                            enabled = host.isOnline,
+                                            onCheckedChange = { next -> autoSave.updateEnabled(next) },
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
@@ -2014,10 +2108,10 @@ fun RoutineDetailScreen(
                                     KettuSwitch(
                                         checked = editEnabled,
                                         onCheckedChange = { next ->
-                                            editEnabled = next
-                                            commitRoutineChanges(listOf(RoutineChange.Enabled(next)))
+                                            autoSave.updateEnabled(next)
                                         },
                                         enabled = host.isOnline,
+                                        decorative = true,
                                     )
                                 }
 
@@ -2027,7 +2121,7 @@ fun RoutineDetailScreen(
                                 LabeledTextField(
                                     label = KettuStrings.t("Name"),
                                     value = editName,
-                                    onValueChange = { editName = it },
+                                    onValueChange = { autoSave.onNameChanged(it) },
                                     placeholder = tr(isZh, "e.g. Morning triage", "例如：晨间巡检"),
                                     singleLine = true,
                                 )
@@ -2036,7 +2130,7 @@ fun RoutineDetailScreen(
                                 LabeledTextField(
                                     label = KettuStrings.t("Prompt"),
                                     value = editPrompt,
-                                    onValueChange = { editPrompt = it },
+                                    onValueChange = { autoSave.onPromptChanged(it) },
                                     placeholder = tr(
                                         isZh,
                                         "Describe what the agent should check or do on each run…",
@@ -2055,14 +2149,13 @@ fun RoutineDetailScreen(
                         ScheduleEditorCard(
                             schedule = editSchedule,
                             onChange = { nextSchedule ->
-                                editSchedule = nextSchedule
-                                if (nextSchedule.problem(nowMs) == null && nextSchedule != routine?.schedule) {
-                                    commitRoutineChanges(listOf(RoutineChange.ScheduleChange(nextSchedule)))
-                                }
+                                val nextZone = resolveScheduleEvaluationZone(nextSchedule.timeZone, hostTimeZone)
+                                autoSave.updateSchedule(nextSchedule, nowMs, nextZone.zoneId)
                             },
                             nowMs = nowMs,
                             isZh = isZh,
                             hostName = hState.name,
+                            hostTimeZone = hostTimeZone,
                             savedSchedule = routine?.schedule,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
@@ -2135,7 +2228,7 @@ fun RoutineDetailScreen(
                                         ) {
                                             agentConfig.choices.orEmpty().take(12).forEach { choice ->
                                                 FilterChipPill(
-                                                    label = choice.name,
+                                                    label = hState.formatModelChoiceLabel(editAgentId, choice.value) ?: choice.name,
                                                     selected = choice.value == chosenModelVal,
                                                     onClick = {
                                                         val nextEffort = agentEntry.effortOption(choice.value)
@@ -2147,8 +2240,7 @@ fun RoutineDetailScreen(
                                                                 )
                                                         }
                                                         val nextOpts = filtered + RoutineOption(agentConfig.id, ConfigValue.Text(choice.value))
-                                                        editOptions = nextOpts
-                                                        commitRoutineChanges(listOf(RoutineChange.Options(nextOpts)))
+                                                        autoSave.updateOptions(nextOpts)
                                                     },
                                                 )
                                             }
@@ -2180,8 +2272,7 @@ fun RoutineDetailScreen(
                                                         val thoughtIds = agentEntry.thoughtLevelIds
                                                         val nextOpts = editOptions.filterNot { it.id in thoughtIds } +
                                                             RoutineOption(effortConfig.id, ConfigValue.Text(choice.value))
-                                                        editOptions = nextOpts
-                                                        commitRoutineChanges(listOf(RoutineChange.Options(nextOpts)))
+                                                        autoSave.updateOptions(nextOpts)
                                                     },
                                                 )
                                             }
@@ -2195,8 +2286,7 @@ fun RoutineDetailScreen(
                                 PermissionScopeSelector(
                                     scope = editScope,
                                     onChange = { nextScope ->
-                                        editScope = nextScope
-                                        commitRoutineChanges(listOf(RoutineChange.Scope(nextScope)))
+                                        autoSave.updateScope(nextScope)
                                     },
                                     isZh = isZh,
                                 )
@@ -2207,8 +2297,7 @@ fun RoutineDetailScreen(
                                 TimeLimitSelector(
                                     minutes = editTimeLimit,
                                     onChange = { nextLimit ->
-                                        editTimeLimit = nextLimit
-                                        commitRoutineChanges(listOf(RoutineChange.TimeLimitMinutes(nextLimit)))
+                                        autoSave.updateTimeLimit(nextLimit)
                                     },
                                     isZh = isZh,
                                 )
@@ -2261,7 +2350,7 @@ fun RoutineDetailScreen(
                                         )
                                     }
                                     Text(
-                                        text = formatRelativeFuture(nextScheduledAt, nowMs, isZh),
+                                        text = formatRelativeFuture(hState.phoneTime(nextScheduledAt), nowMs, isZh),
                                         style = KettuType.facts,
                                         color = colors.ink3,
                                     )
@@ -2300,10 +2389,11 @@ fun RoutineDetailScreen(
                             }
                         }
                     } else {
-                        items(runs, key = { it.id }) { run ->
+                        items(LazyListKeyUtils.deduplicateByKey(runs) { it.id }, key = { "run:${it.id}" }) { run ->
                             RoutineRunRowCard(
                                 run = run,
                                 nowMs = nowMs,
+                                clockOffsetMs = hState.clockOffsetMs,
                                 isZh = isZh,
                                 stopping = cancellingRunId == run.id,
                                 canStop = host.isOnline,
@@ -2396,10 +2486,7 @@ fun RoutineDetailScreen(
             isZh = isZh,
             onSelect = { nextPath ->
                 showProjectPicker = false
-                if (nextPath != editProjectPath) {
-                    editProjectPath = nextPath
-                    commitRoutineChanges(listOf(RoutineChange.ProjectPath(nextPath)))
-                }
+                autoSave.updateProjectPath(nextPath)
             },
             onDismiss = { showProjectPicker = false },
         )
@@ -2413,11 +2500,7 @@ fun RoutineDetailScreen(
             isZh = isZh,
             onSelect = { picked ->
                 showAgentPicker = false
-                if (picked != editAgentId) {
-                    editAgentId = picked
-                    editOptions = emptyList()
-                    commitRoutineChanges(listOf(RoutineChange.Agent(picked, emptyList())))
-                }
+                autoSave.updateAgent(picked)
             },
             onDismiss = { showAgentPicker = false },
         )
@@ -2450,6 +2533,7 @@ fun RoutineDetailScreen(
                         scope.launch {
                             runCatching { host.client.deleteRoutine(routineId) }
                                 .onSuccess {
+                                    autoSave.markDeleted()
                                     app.showToast(tr(isZh, "Routine deleted", "已删除定时任务"))
                                     onBack()
                                 }
@@ -2476,6 +2560,7 @@ fun RoutineDetailScreen(
 private fun RoutineRunRowCard(
     run: RoutineRun,
     nowMs: Double,
+    clockOffsetMs: Long,
     isZh: Boolean,
     stopping: Boolean,
     canStop: Boolean,
@@ -2487,7 +2572,7 @@ private fun RoutineRunRowCard(
     val durationMs = when {
         run.workingMs > 0.0 -> run.workingMs
         run.startedAt != null && run.endedAt != null -> max(0.0, run.endedAt!! - run.startedAt!!)
-        run.status.isActive && run.startedAt != null -> max(0.0, nowMs - run.startedAt!!)
+        run.status.isActive && run.startedAt != null -> max(0.0, nowMs - clockOffsetMs - run.startedAt!!)
         else -> null
     }
     val triggerLabel = when (val trig = run.trigger) {
@@ -2555,7 +2640,11 @@ private fun RoutineRunRowCard(
             }
             if (run.changedFiles.isNotEmpty()) {
                 Text(
-                    text = tr(isZh, "${run.changedFiles.size} files", "${run.changedFiles.size} 个文件改动"),
+                    text = tr(
+                        isZh,
+                        CountForms.english("%lld {file|files}", run.changedFiles.size),
+                        "${run.changedFiles.size} 个文件改动",
+                    ),
                     style = KettuType.facts,
                     color = colors.ink3,
                 )
@@ -2664,7 +2753,10 @@ fun NewRoutineScreen(
 
     var selectedHostId by remember { mutableStateOf(defaultHost?.id) }
     val selectedHost = hosts.firstOrNull { it.id == selectedHostId } ?: defaultHost
-    val hState = selectedHost?.state?.collectAsState()?.value
+    val hState = selectedHost?.let { host ->
+        key(host.id, host.state) { host.state.collectAsState().value }
+    }
+    val selectedHostOnline = hState?.isRoutineHostOnline() == true
 
     var name by remember { mutableStateOf(stagedDraft?.name ?: "") }
     var prompt by remember { mutableStateOf(stagedDraft?.prompt ?: "") }
@@ -2708,9 +2800,23 @@ fun NewRoutineScreen(
         }
     }
 
-    val scheduleProblem = remember(schedule, nowMs) { schedule.problem(nowMs) }
+    var hostTimeZone by remember(selectedHost?.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedHost?.id, selectedHostOnline) {
+        val target = selectedHost
+        if (target == null || !selectedHostOnline) return@LaunchedEffect
+        runCatching { target.client.routines().timeZone }
+            .onSuccess { hostTimeZone = it }
+    }
+
+    val resolvedScheduleZone = remember(schedule.timeZone, hostTimeZone) {
+        resolveScheduleEvaluationZone(schedule.timeZone, hostTimeZone)
+    }
+    val scheduleProblem = remember(schedule, nowMs, resolvedScheduleZone.zoneId) {
+        schedule.problem(nowMs, resolvedScheduleZone.zoneId)
+    }
     val canSubmit = selectedHost != null &&
-        selectedHost.isOnline &&
+        selectedHostOnline &&
         name.trim().isNotEmpty() &&
         prompt.trim().isNotEmpty() &&
         scheduleProblem == null &&
@@ -2836,7 +2942,7 @@ fun NewRoutineScreen(
                         },
                         onClick = { showHostPicker = true },
                     )
-                    if (selectedHost != null && !selectedHost.isOnline) {
+                    if (selectedHost != null && !selectedHostOnline) {
                         SelectionContainer {
                             Text(
                                 text = tr(isZh, "This computer is offline. Choose an online computer to create a routine.", "当前电脑离线，请切换至在线电脑。"),
@@ -2898,7 +3004,7 @@ fun NewRoutineScreen(
                             ) {
                                 modelOpt.choices.orEmpty().take(12).forEach { c ->
                                     FilterChipPill(
-                                        label = c.name,
+                                        label = hState.formatModelChoiceLabel(agentId, c.value) ?: c.name,
                                         selected = c.value == pickedVal,
                                         onClick = {
                                             val nextEffort = newAgentEntry.effortOption(c.value)
@@ -2987,6 +3093,7 @@ fun NewRoutineScreen(
                 nowMs = nowMs,
                 isZh = isZh,
                 hostName = hState?.name,
+                hostTimeZone = hostTimeZone,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
 
@@ -3085,11 +3192,15 @@ private fun ScheduleEditorCard(
     nowMs: Double,
     isZh: Boolean,
     hostName: String? = null,
+    hostTimeZone: String? = null,
     savedSchedule: Schedule? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
-    val zoneId = remember { ZoneId.systemDefault() }
+    val resolvedZone = remember(schedule.timeZone, hostTimeZone) {
+        resolveScheduleEvaluationZone(schedule.timeZone, hostTimeZone)
+    }
+    val zoneId = resolvedZone.zoneId
     val locale = if (isZh) Locale.SIMPLIFIED_CHINESE else Locale.ENGLISH
 
     fun inferMode(s: Schedule): ScheduleMode = when (s) {
@@ -3111,8 +3222,8 @@ private fun ScheduleEditorCard(
         }
     }
 
-    val defaultTomorrow = remember {
-        LocalDateTime.now().plusDays(1).withHour(9).withMinute(0)
+    val defaultTomorrow = remember(zoneId) {
+        LocalDateTime.now(zoneId).plusDays(1).withHour(9).withMinute(0)
     }
     var onceDateText by remember {
         mutableStateOf(
@@ -3147,7 +3258,7 @@ private fun ScheduleEditorCard(
     var intervalMinutes by remember {
         mutableIntStateOf((schedule as? Schedule.Every)?.minutes ?: 60)
     }
-    val initialEveryFrom = remember(schedule) {
+    val initialEveryFrom = remember(schedule, zoneId) {
         val fromMs = (schedule as? Schedule.Every)?.from ?: nowMs
         Instant.ofEpochMilli(fromMs.toLong()).atZone(zoneId)
     }
@@ -3170,21 +3281,22 @@ private fun ScheduleEditorCard(
 
     fun emitForMode(targetMode: ScheduleMode) {
         val hhmm = formatHHmm(clockHour, clockMinute)
+        val explicitTz = schedule.timeZone
         val next: Schedule = when (targetMode) {
-            ScheduleMode.ONCE -> Schedule.Once("${onceDateText.trim()}T$hhmm")
-            ScheduleMode.DAILY -> Schedule.Weekly(days = listOf(0, 1, 2, 3, 4, 5, 6), time = hhmm)
-            ScheduleMode.WEEKLY -> Schedule.Weekly(days = weeklyDays.sorted(), time = hhmm)
+            ScheduleMode.ONCE -> Schedule.Once("${onceDateText.trim()}T$hhmm", timeZone = explicitTz)
+            ScheduleMode.DAILY -> Schedule.Weekly(days = listOf(0, 1, 2, 3, 4, 5, 6), time = hhmm, timeZone = explicitTz)
+            ScheduleMode.WEEKLY -> Schedule.Weekly(days = weeklyDays.sorted(), time = hhmm, timeZone = explicitTz)
             ScheduleMode.INTERVAL -> Schedule.Every(
                 minutes = intervalMinutes.coerceIn(Schedule.EVERY_RANGE.first, Schedule.EVERY_RANGE.last),
                 from = everyFromEpochMs(everyFromHour, everyFromMinute),
             )
-            ScheduleMode.CRON -> Schedule.CronExpr(cronText)
+            ScheduleMode.CRON -> Schedule.CronExpr(cronText, timeZone = explicitTz)
         }
         onChange(next)
     }
 
-    val problem = remember(schedule, nowMs) { schedule.problem(nowMs, zoneId) }
-    val nextThree = remember(schedule, nowMs) {
+    val problem = remember(schedule, nowMs, zoneId) { schedule.problem(nowMs, zoneId) }
+    val nextThree = remember(schedule, nowMs, zoneId) {
         if (problem == null) schedule.nextThreeRuns(nowMs, zoneId) else emptyList()
     }
 
@@ -3343,7 +3455,7 @@ private fun ScheduleEditorCard(
                                 everyChoices.forEach { mins ->
                                     val label = if (mins >= 60 && mins % 60 == 0) {
                                         val h = mins / 60
-                                        if (isZh) "${h}小时" else if (h == 1) "1 hour" else "$h hours"
+                                        if (isZh) "${h}小时" else CountForms.english("%lld {hour|hours}", h)
                                     } else {
                                         if (isZh) "${mins}分钟" else "$mins min"
                                     }
@@ -3464,7 +3576,7 @@ private fun ScheduleEditorCard(
                                     )
                                 }
                                 Text(
-                                    text = formatFullDateTime(item.at, isZh),
+                                    text = formatFullDateTime(item.at, isZh, zoneId),
                                     style = KettuType.facts,
                                     color = colors.ink,
                                     modifier = Modifier.weight(1f),
@@ -3485,11 +3597,7 @@ private fun ScheduleEditorCard(
         }
 
         // Footnote: timezone note + "Not saved..." note when edited schedule is invalid
-        val zoneNote = if (!hostName.isNullOrBlank()) {
-            KettuStrings.tf("In %@’s time zone.", hostName)
-        } else {
-            KettuStrings.t("In local time.")
-        }
+        val zoneNote = scheduleZoneFootnote(hostName, resolvedZone)
         val wakeNote = KettuStrings.t("A run missed while the computer sleeps starts when it wakes.")
         Text(
             text = "$zoneNote $wakeNote",
@@ -3597,7 +3705,12 @@ private fun PermissionScopeSelector(
             onSelect = { onChange(scope.copy(level = it)) },
         )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .kettuSwitchRow(
+                    checked = scope.web,
+                    onCheckedChange = { onChange(scope.copy(web = it)) },
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -3609,6 +3722,7 @@ private fun PermissionScopeSelector(
             KettuSwitch(
                 checked = scope.web,
                 onCheckedChange = { onChange(scope.copy(web = it)) },
+                decorative = true,
             )
         }
     }
@@ -3681,8 +3795,7 @@ private fun HostPickerSheet(
                 color = colors.ink,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             )
-            hosts.forEach { host ->
-                val hState by host.state.collectAsState()
+            collectKeyedHostStates(hosts).forEach { (host, hState) ->
                 val selected = host.id == selectedHostId
                 Row(
                     modifier = Modifier
@@ -4130,8 +4243,32 @@ private fun formatShortDateTime(atMs: Double, nowMs: Double, isZh: Boolean): Str
     }
 }
 
-private fun formatFullDateTime(atMs: Double, isZh: Boolean): String {
-    val zone = ZoneId.systemDefault()
+internal fun scheduleZoneFootnote(
+    hostName: String?,
+    resolvedZone: ResolvedScheduleZone,
+): String = when (resolvedZone.source) {
+    ScheduleZoneSource.SCHEDULE -> KettuStrings.tf("In %@ time zone.", resolvedZone.zoneId.id)
+    ScheduleZoneSource.HOST -> if (!hostName.isNullOrBlank()) {
+        KettuStrings.tf("In %@’s time zone (%@).", hostName, resolvedZone.zoneId.id)
+    } else {
+        KettuStrings.tf("In %@ time zone.", resolvedZone.zoneId.id)
+    }
+    ScheduleZoneSource.PHONE_FALLBACK -> if (!hostName.isNullOrBlank()) {
+        KettuStrings.tf(
+            "Preview uses this phone's time zone (%@); %@ didn't report its time zone.",
+            resolvedZone.zoneId.id,
+            hostName,
+        )
+    } else {
+        KettuStrings.tf("Preview uses this phone's time zone (%@).", resolvedZone.zoneId.id)
+    }
+}
+
+private fun formatFullDateTime(
+    atMs: Double,
+    isZh: Boolean,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
     val target = Instant.ofEpochMilli(atMs.toLong()).atZone(zone)
     val pattern = if (isZh) "M月d日 E HH:mm" else "EEE, MMM d · HH:mm"
     return target.format(DateTimeFormatter.ofPattern(pattern, if (isZh) Locale.SIMPLIFIED_CHINESE else Locale.ENGLISH))

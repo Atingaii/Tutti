@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.system.BackgroundWords
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuBrandIcon
@@ -42,10 +43,12 @@ import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.AttentionDot
+import cn.sparkon.tutti.ui.common.BackgroundTasksMark
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.home.displayTitle
 import cn.sparkon.tutti.ui.home.formatShortAgo
 import cn.sparkon.tutti.ui.home.projectDisplayName
@@ -56,6 +59,7 @@ import sh.kettu.kit.model.SessionAttention
 import sh.kettu.kit.model.SessionOrigin
 import sh.kettu.kit.model.SessionStatus
 import sh.kettu.kit.model.SessionSummary
+import sh.kettu.kit.model.waitsForTasks
 import sh.kettu.kit.remote.Relay
 import sh.kettu.kit.remote.RelayRegionService
 import kotlin.random.Random
@@ -131,14 +135,14 @@ internal fun NewSessionPickUpRow(
 ) {
     val colors = Palette.colors
     val items = remember(hosts, hostStates) {
-        hosts.flatMap { host ->
-            val st = hostStates[host.id] ?: return@flatMap emptyList()
-            st.visibleSessions
-                .filter { it.origin == SessionOrigin.USER && it.parentId == null && !st.isSessionArchived(it.id) }
-                .map { Triple(host, st, it) }
-        }
-            .sortedByDescending { it.third.updatedAt }
-            .take(3)
+        LazyListKeyUtils.deduplicateByKey(
+            hosts.flatMap { host ->
+                val st = hostStates[host.id] ?: return@flatMap emptyList()
+                st.visibleSessions
+                    .filter { it.origin == SessionOrigin.USER && it.parentId == null && !st.isSessionArchived(it.id) }
+                    .map { Triple(host, st, it) }
+            }.sortedByDescending { it.third.updatedAt },
+        ) { "${it.first.id}/${it.third.id}" }.take(3)
     }
     if (items.isEmpty()) return
     val several = hosts.size > 1
@@ -159,7 +163,7 @@ internal fun NewSessionPickUpRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(items, key = { "${it.first.id}/${it.third.id}" }) { (host, st, summary) ->
+            items(items, key = { "pickup/${it.first.id}/${it.third.id}" }) { (host, st, summary) ->
                 PickUpSessionCard(
                     hostState = st,
                     summary = summary,
@@ -227,6 +231,21 @@ private fun PickUpSessionCard(
                         text = KettuStrings.tf("Waiting · %@", projectLabel),
                         style = KettuType.tag.copy(fontSize = 12.sp),
                         color = colors.att,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            summary.waitsForTasks -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    BackgroundTasksMark(session = summary, size = 10.dp)
+                    Text(
+                        text = BackgroundWords.of(summary).orEmpty(),
+                        style = KettuType.tag.copy(fontSize = 12.sp),
+                        color = colors.ink3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -339,6 +358,12 @@ internal fun NewSessionLatestArtifactsRow(
                     ArtifactKind.WEB -> Triple(KettuIcon.Browser, colors.control, colors.controlTint)
                     ArtifactKind.DOCUMENT -> Triple(KettuIcon.Doc, colors.ink2, colors.subtle)
                     ArtifactKind.SLIDES -> Triple(KettuIcon.Slides, colors.warning, colors.warningTint)
+                    ArtifactKind.SHEET -> Triple(KettuIcon.Table, colors.ok, colors.successTint)
+                    ArtifactKind.DIAGRAM -> {
+                        val pal = cn.sparkon.tutti.ui.artifacts.artifactKindPalette(ArtifactKind.DIAGRAM)
+                        Triple(KettuIcon.Flowchart, pal.color, pal.tint)
+                    }
+                    ArtifactKind.UNKNOWN -> Triple(KettuIcon.Artifacts, colors.ink2, colors.subtle)
                 }
                 val projectLabel = if (item.artifact.scratch) {
                     KettuStrings.t("No project")

@@ -66,6 +66,8 @@ import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.failureWords
+import cn.sparkon.tutti.app.formatModelChoiceLabel
+import cn.sparkon.tutti.app.selectableModels
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -84,7 +86,9 @@ import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.collectKeyedHostStates
 import sh.kettu.kit.model.AgentOptions
 import sh.kettu.kit.model.AgentStatus
 import sh.kettu.kit.model.BotAvatar
@@ -123,7 +127,7 @@ internal fun BotEditorSheet(
     val isEditing = editingBot != null
 
     val appState by app.state.collectAsState()
-    val allHostPairs = appState.hosts.map { it to it.state.collectAsState().value }
+    val allHostPairs = collectKeyedHostStates(appState.hosts)
     val availableHosts = remember(allHostPairs) {
         val online = allHostPairs.filter { it.second.linkVisual == HostLinkVisual.Online }
         if (online.isNotEmpty()) online else allHostPairs
@@ -265,24 +269,11 @@ internal fun BotEditorSheet(
         }
     }
 
-    val currentModelChoices = remember(targetHostState.agentOptions, agentId) {
-        targetHostState.agentOptions
-            .firstOrNull { it.agentId == agentId }
-            ?.config
-            ?.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
-            ?.choices
-            .orEmpty()
-    }
     val agentDisplayName = remember(targetHostState.agents, agentId) {
         targetHostState.agents.firstOrNull { it.id == agentId }?.name ?: agentId
     }
-    val harnessModelLabel = remember(agentDisplayName, model, currentModelChoices) {
-        val picked = model?.takeIf { it.isNotBlank() }
-        if (picked != null) {
-            currentModelChoices.firstOrNull { it.value == picked }?.name ?: picked
-        } else {
-            agentDisplayName
-        }
+    val harnessModelLabel = remember(agentDisplayName, model, agentId, targetHostState.agentOptions, targetHostState.providers) {
+        targetHostState.formatModelChoiceLabel(agentId, model) ?: agentDisplayName
     }
     val projectsSummary = remember(editingBot, projectsModified, anyProject, targets, langVersion) {
         if (editingBot != null && !projectsModified) {
@@ -859,7 +850,14 @@ internal fun BotEditorSheet(
                         }
 
                         // Web access toggle
-                        EditorKvRow(first = false, onClick = null) {
+                        EditorKvRow(
+                            first = false,
+                            onClick = null,
+                            rowModifier = Modifier.kettuSwitchRow(
+                                checked = webAllowed,
+                                onCheckedChange = { webAllowed = it },
+                            ),
+                        ) {
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -878,6 +876,7 @@ internal fun BotEditorSheet(
                             KettuSwitch(
                                 checked = webAllowed,
                                 onCheckedChange = { webAllowed = it },
+                                decorative = true,
                             )
                         }
                     }
@@ -954,7 +953,7 @@ internal fun BotEditorSheet(
     if (harnessSheetOpen) {
         BotHarnessModelPickerSheet(
             agents = availableAgents,
-            agentOptions = targetHostState.agentOptions,
+            hostState = targetHostState,
             selectedAgentId = agentId,
             selectedModel = model,
             onSelect = { nextAgentId, nextModel ->
@@ -1130,7 +1129,7 @@ internal fun BotDeleteConfirmDialog(
 @Composable
 private fun BotHarnessModelPickerSheet(
     agents: List<AgentStatus>,
-    agentOptions: List<AgentOptions>,
+    hostState: cn.sparkon.tutti.app.HostUiState,
     selectedAgentId: String,
     selectedModel: String?,
     onSelect: (agentId: String, model: String?) -> Unit,
@@ -1139,13 +1138,9 @@ private fun BotHarnessModelPickerSheet(
     val colors = Palette.colors
     var activeAgentId by remember(selectedAgentId) { mutableStateOf(selectedAgentId) }
 
-    val modelChoices = remember(agentOptions, activeAgentId) {
-        agentOptions
-            .firstOrNull { it.agentId == activeAgentId }
-            ?.config
-            ?.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
-            ?.choices
-            .orEmpty()
+    val activeOfficialDisabled = hostState.isOfficialDisabled(activeAgentId)
+    val modelChoices = remember(hostState.agentOptions, hostState.providers, hostState.agentProviders, activeAgentId) {
+        hostState.selectableModels(activeAgentId)
     }
 
     ModalBottomSheet(
@@ -1231,12 +1226,8 @@ private fun BotHarnessModelPickerSheet(
                                     )
                                 }
                                 val isChosenAgent = activeAgentId == agent.id
-                                val hasModels = agentOptions
-                                    .firstOrNull { it.agentId == agent.id }
-                                    ?.config
-                                    ?.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
-                                    ?.choices
-                                    ?.isNotEmpty() == true
+                                val hasModels = hostState.selectableModels(agent.id).isNotEmpty() ||
+                                    hostState.isOfficialDisabled(agent.id)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1271,7 +1262,7 @@ private fun BotHarnessModelPickerSheet(
                 }
 
                 // Model selection card for active agent
-                if (modelChoices.isNotEmpty()) {
+                if (modelChoices.isNotEmpty() || activeOfficialDisabled) {
                     item(key = "models-list") {
                         Text(
                             text = KettuStrings.t("Model"),
@@ -1284,25 +1275,47 @@ private fun BotHarnessModelPickerSheet(
                             cornerRadius = 16.dp,
                             padding = PaddingValues(0.dp),
                         ) {
-                            val isDefaultSelected = activeAgentId == selectedAgentId && selectedModel == null
-                            ModelChoiceRow(
-                                label = KettuStrings.t("Default"),
-                                subtitle = KettuStrings.t("Use harness default model"),
-                                selected = isDefaultSelected,
-                                onClick = { onSelect(activeAgentId, null) },
-                            )
-                            modelChoices.forEach { choice ->
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = colors.lineSubtle,
-                                    modifier = Modifier.padding(start = 14.dp),
-                                )
+                            if (activeOfficialDisabled && modelChoices.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = KettuStrings.t("No model sources enabled"),
+                                        style = KettuType.body.copy(fontWeight = FontWeight.Medium),
+                                        color = colors.ink,
+                                    )
+                                    Text(
+                                        text = KettuStrings.t(
+                                            "Official models are turned off and no Model API is enabled. Enable one in Agent Settings on your computer.",
+                                        ),
+                                        style = KettuType.facts,
+                                        color = colors.ink3,
+                                    )
+                                }
+                            } else {
+                                val isDefaultSelected = activeAgentId == selectedAgentId && selectedModel == null
                                 ModelChoiceRow(
-                                    label = choice.name,
-                                    subtitle = choice.description,
-                                    selected = activeAgentId == selectedAgentId && selectedModel == choice.value,
-                                    onClick = { onSelect(activeAgentId, choice.value) },
+                                    label = KettuStrings.t("Default"),
+                                    subtitle = KettuStrings.t("Use harness default model"),
+                                    selected = isDefaultSelected,
+                                    onClick = { onSelect(activeAgentId, null) },
                                 )
+                                modelChoices.forEach { choice ->
+                                    HorizontalDivider(
+                                        thickness = 0.5.dp,
+                                        color = colors.lineSubtle,
+                                        modifier = Modifier.padding(start = 14.dp),
+                                    )
+                                    ModelChoiceRow(
+                                        label = choice.name,
+                                        subtitle = choice.line,
+                                        selected = activeAgentId == selectedAgentId && selectedModel == choice.value,
+                                        onClick = { onSelect(activeAgentId, choice.value) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -1537,6 +1550,7 @@ private fun EditorTextInput(
 private fun EditorKvRow(
     first: Boolean,
     onClick: (() -> Unit)?,
+    rowModifier: Modifier = Modifier,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     val colors = Palette.colors
@@ -1553,6 +1567,7 @@ private fun EditorKvRow(
                 .fillMaxWidth()
                 .heightIn(min = 46.dp)
                 .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .then(rowModifier)
                 .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),

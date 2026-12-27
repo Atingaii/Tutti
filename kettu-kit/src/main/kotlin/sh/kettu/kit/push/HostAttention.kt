@@ -2,8 +2,10 @@ package sh.kettu.kit.push
 
 import kotlinx.serialization.json.JsonElement
 import sh.kettu.kit.core.bool
+import sh.kettu.kit.core.int
 import sh.kettu.kit.core.obj
 import sh.kettu.kit.core.str
+import sh.kettu.kit.model.KettuNotificationSoundScenario
 import sh.kettu.kit.model.PermissionRisk
 
 /**
@@ -21,6 +23,12 @@ data class HostAttention(
     val risk: PermissionRisk? = null,
     /** Request id used for Deny actions even when Allow once is withheld (e.g. destructive). */
     val denyRequestId: String? = allowOnce?.requestId,
+    /** Optional notification sound scenario override reported by the host (`approval`, `turnEnded`, `bot`, `subtask`, `error`). */
+    val soundScenario: KettuNotificationSoundScenario? = null,
+    /** How many background tasks still run after the turn that ended. */
+    val backgroundTasks: Int = 0,
+    /** What [title] and [body] are made of; null where only they are known. */
+    val parts: AttentionParts? = null,
 ) {
     val isDestructive: Boolean
         get() = risk == PermissionRisk.DESTRUCTIVE
@@ -29,6 +37,7 @@ data class HostAttention(
         PERMISSION("permission"),
         TURN_ENDED("turn-ended"),
         ERROR("error"),
+        ROUTINE_ENDED("routine-ended"),
     }
 
     data class AllowOnce(val requestId: String, val optionId: String)
@@ -64,6 +73,13 @@ data class HostAttention(
             val resolvedDenyId = parsedAllowOnce?.requestId
                 ?: reqObj.str("id")?.takeIf(::isId)
                 ?: attention.str("requestId")?.takeIf(::isId)
+            val parsedSoundScenario = KettuNotificationSoundScenario.fromWire(attention.str("soundScenario"))
+            val parsedParts = AttentionParts.fromJson(attention["parts"])?.takeIf {
+                when (it) {
+                    is AttentionParts.Request -> kind == Kind.PERMISSION
+                    is AttentionParts.TurnEnded -> kind == Kind.TURN_ENDED
+                }
+            }
             return HostAttention(
                 kind = kind,
                 sessionId = sessionId,
@@ -72,6 +88,15 @@ data class HostAttention(
                 allowOnce = parsedAllowOnce,
                 risk = parsedRisk,
                 denyRequestId = resolvedDenyId,
+                soundScenario = parsedSoundScenario,
+                backgroundTasks = if (kind == Kind.TURN_ENDED) {
+                    attention.int("backgroundTasks")?.coerceAtLeast(0)
+                        ?: (parsedParts as? AttentionParts.TurnEnded)?.backgroundTasks
+                        ?: 0
+                } else {
+                    0
+                },
+                parts = parsedParts,
             )
         }
 

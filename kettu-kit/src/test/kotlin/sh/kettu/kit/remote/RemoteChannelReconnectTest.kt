@@ -5,7 +5,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -458,7 +460,7 @@ class RemoteChannelReconnectTest {
     }
 
     @Test
-    fun `Doze clock advance closes stale socket on foreground and probes half-open socket`(): Unit = runBlocking {
+    fun `Doze clock advance probes live socket without teardown and replaces half-open sockets on foreground`(): Unit = runBlocking {
         val hostKey = NoiseKeyPair.generate()
         val deviceKey = NoiseKeyPair.generate()
         val directAddr = DirectAddress("192.168.1.52", 42420)
@@ -467,7 +469,9 @@ class RemoteChannelReconnectTest {
         val connectionCount = AtomicInteger(0)
         val answerPings = AtomicBoolean(true)
         val secondSessionReady = CompletableDeferred<Unit>()
-        val firstPingReceived = CompletableDeferred<Unit>()
+        val healthyProbeAnswered = CompletableDeferred<Unit>()
+        val staleDozePingReceived = CompletableDeferred<Unit>()
+        val briefPingReceived = CompletableDeferred<Unit>()
         val serverJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
 
         val channel = RemoteChannel(
@@ -497,9 +501,30 @@ class RemoteChannelReconnectTest {
                         while (true) {
                             val msg = ch.open(sMem.receive()) as NoiseChannel.Message.Json
                             if (idx == 2 && msg.value.str("type") == "pace") secondSessionReady.complete(Unit)
-                            if (msg.value.str("type") == "ping") {
-                                if (idx == 2) firstPingReceived.complete(Unit)
-                                if (answerPings.get()) sendJson(sMem, ch, pongMessage())
+                            when (msg.value.str("type")) {
+                                "ping" -> {
+                                    if (idx == 1 && answerPings.get()) {
+                                        sendJson(sMem, ch, pongMessage())
+                                        healthyProbeAnswered.complete(Unit)
+                                    } else if (idx == 1 && !answerPings.get()) {
+                                        staleDozePingReceived.complete(Unit)
+                                    } else {
+                                        if (idx == 2) briefPingReceived.complete(Unit)
+                                        if (answerPings.get()) sendJson(sMem, ch, pongMessage())
+                                    }
+                                }
+                                "request" -> {
+                                    val wireId = msg.value.int("id")!!
+                                    sendJson(
+                                        sMem,
+                                        ch,
+                                        jsonObj(
+                                            "type" to "response",
+                                            "id" to wireId,
+                                            "result" to jsonObj("conn" to idx),
+                                        ),
+                                    )
+                                }
                             }
                         }
                     } catch (_: Throwable) {
@@ -513,17 +538,37 @@ class RemoteChannelReconnectTest {
         try {
             channel.start()
             withTimeout(15_000L) { channel.connectionState.first { it is ConnectionState.Online } }
+            assertEquals(1, withTimeout(5_000L) { channel.request("probe", jsonObj()).int("conn") })
             assertEquals(1, connectionCount.get())
 
-            // Case A: Doze sleep exceeds hostSilenceMs (20s) -> returning to foreground closes
-            // stale socket immediately and reconnects (connection #2).
+            // Case A1: Silence exceeds hostSilenceMs (20s), but the peer is healthy and answers
+            // the fast foreground ping -> returning to foreground must NOT tear down connection #1.
             channel.setForeground(false)
             monoClock.addAndGet(25_000L)
             channel.setForeground(true)
 
+            withTimeout(15_000L) { healthyProbeAnswered.await() }
+            // Round-trip an RPC to guarantee serveLoop() processed the pong on connection #1.
+            assertEquals(1, withTimeout(5_000L) { channel.request("probe", jsonObj()).int("conn") })
+            assertEquals(1, connectionCount.get())
+            assertEquals(ConnectionState.Online, channel.connectionState.value)
+
+            // Case A2: Silence exceeds hostSilenceMs (20s) on a silent/half-open peer -> fast ping
+            // probe times out in waitingAnswerMs (150ms) and opens connection #2.
+            answerPings.set(false)
+            channel.setForeground(false)
+            monoClock.addAndGet(25_000L)
+            channel.setForeground(true)
+
+            withTimeout(15_000L) { staleDozePingReceived.await() }
+            monoClock.addAndGet(200L)
+            answerPings.set(true)
             withTimeout(15_000L) {
                 // A quiet resume can stay Online until the new handshake finishes.
                 secondSessionReady.await()
+                while (connectionCount.get() < 2) delay(15L)
+                // Verify connection #2 completed welcome & installed session (not quiet-Online from #1).
+                assertEquals(2, channel.request("probe", jsonObj()).int("conn"))
                 channel.connectionState.first { it is ConnectionState.Online }
             }
 
@@ -535,11 +580,12 @@ class RemoteChannelReconnectTest {
             monoClock.addAndGet(5_000L)
             channel.setForeground(true)
 
-            withTimeout(15_000L) { firstPingReceived.await() }
-            monoClock.addAndGet(300L)
+            withTimeout(15_000L) { briefPingReceived.await() }
+            monoClock.addAndGet(200L)
             answerPings.set(true)
             withTimeout(15_000L) {
                 while (connectionCount.get() < 3) delay(15L)
+                assertEquals(3, channel.request("probe", jsonObj()).int("conn"))
                 channel.connectionState.first { it is ConnectionState.Online }
             }
         } finally {
@@ -1076,6 +1122,341 @@ class RemoteChannelReconnectTest {
                 "Protocol 4 welcome omitting account must clear a previously stored accountId",
             )
             assertNull(channel.hostState.value.accountId)
+        } finally {
+            channel.stop()
+            serverJobs.forEach { it.cancel() }
+        }
+    }
+
+    @Test
+    fun `background keepalive keeps heartbeat active, reconnects on transient drop, and avoids foreground teardown`(): Unit = runBlocking {
+        val hostKey = NoiseKeyPair.generate()
+        val deviceKey = NoiseKeyPair.generate()
+        val directAddr = DirectAddress("192.168.1.58", 42420)
+        val host = testHost(hostKey = hostKey, addresses = listOf(directAddr))
+        val connectionCount = AtomicInteger(0)
+        val resumedCount = AtomicInteger(0)
+        val backgroundPingsOnFirst = AtomicInteger(0)
+        val backgroundPingsOnSecond = AtomicInteger(0)
+        val firstBgPingSeen = CompletableDeferred<Unit>()
+        val secondBgPingSeen = CompletableDeferred<Unit>()
+        val firstServerTransport = java.util.concurrent.atomic.AtomicReference<MemoryTransport?>(null)
+        val serverJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
+        val statesSeen = Collections.synchronizedList(mutableListOf<ConnectionState>())
+
+        val channel = RemoteChannel(
+            host = host,
+            client = testClient,
+            deviceKey = { deviceKey },
+            timing = RemoteChannel.Timing(
+                attemptMs = 1_500L,
+                backoffMs = 20L,
+                maxBackoffMs = 60L,
+                quietMs = 80L,
+                answerMs = 2_000L,
+                waitingQuietMs = 60L,
+                waitingAnswerMs = 1_000L,
+                hostSilenceMs = 500L,
+            ),
+            connect = {
+                val idx = connectionCount.incrementAndGet()
+                val (cMem, sMem) = MemoryTransport.pair()
+                if (idx == 1) firstServerTransport.set(sMem)
+                val job = launch(Dispatchers.Default) {
+                    try {
+                        val ch = acceptHostHandshake(sMem, hostKey)
+                        val hello = ch.open(sMem.receive()) as NoiseChannel.Message.Json
+                        val isResume = hello.value.obj("resume") != null
+                        if (isResume) resumedCount.incrementAndGet()
+                        sendJson(
+                            sMem,
+                            ch,
+                            welcomeJson(
+                                resumeToken = "tok_bg_$idx",
+                                resumedRequest = if (isResume) 0 else null,
+                            ),
+                        )
+                        while (true) {
+                            val msg = ch.open(sMem.receive()) as NoiseChannel.Message.Json
+                            when (msg.value.str("type")) {
+                                "ping" -> {
+                                    sendJson(sMem, ch, pongMessage())
+                                    if (idx == 1 && backgroundPingsOnFirst.incrementAndGet() >= 1) {
+                                        firstBgPingSeen.complete(Unit)
+                                    } else if (idx == 2 && backgroundPingsOnSecond.incrementAndGet() >= 1) {
+                                        secondBgPingSeen.complete(Unit)
+                                    }
+                                }
+                                "request" -> {
+                                    val wireId = msg.value.int("id")!!
+                                    sendJson(
+                                        sMem,
+                                        ch,
+                                        jsonObj(
+                                            "type" to "response",
+                                            "id" to wireId,
+                                            "result" to jsonObj("conn" to idx),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                serverJobs.add(job)
+                cMem
+            },
+        )
+        val subscribed = CompletableDeferred<Unit>()
+        val stateCollector = launch(Dispatchers.Default) {
+            (channel.messages as SharedFlow<ChannelMessage>)
+                .onSubscription { subscribed.complete(Unit) }
+                .collect { msg ->
+                    if (msg is ChannelMessage.State) statesSeen.add(msg.state)
+                }
+        }
+
+        try {
+            withTimeout(5_000L) { subscribed.await() }
+            channel.start()
+            withTimeout(10_000L) { channel.connectionState.first { it is ConnectionState.Online } }
+            assertEquals(1, connectionCount.get())
+
+            // Enable background keepalive before entering background.
+            channel.setBackgroundKeepAlive(true)
+            channel.setForeground(false)
+
+            // 1. Background heartbeat keeps firing while backgrounded.
+            withTimeout(5_000L) { firstBgPingSeen.await() }
+            assertEquals(1, connectionCount.get())
+
+            // 2. Simulate a transient drop in background -> channel reconnects and resumes in the
+            // background without waiting for setForeground(true).
+            statesSeen.clear()
+            firstServerTransport.get()?.close()
+
+            withTimeout(10_000L) {
+                while (connectionCount.get() < 2) delay(15L)
+                secondBgPingSeen.await()
+            }
+            assertEquals(1, resumedCount.get())
+            assertEquals(ConnectionState.Online, channel.connectionState.value)
+            assertFalse(
+                statesSeen.any { it is ConnectionState.Reconnecting || it is ConnectionState.Failed || it is ConnectionState.Offline },
+                "Quiet background resume must not surface Reconnecting/Failed states: $statesSeen",
+            )
+
+            // 3. Returning to foreground reuses the already-live socket without reconnecting.
+            channel.setForeground(true)
+            val reply = withTimeout(5_000L) { channel.request("ping.check", jsonObj()) }
+            assertEquals(2, reply.int("conn"))
+            assertEquals(2, connectionCount.get())
+            assertEquals(ConnectionState.Online, channel.connectionState.value)
+        } finally {
+            stateCollector.cancel()
+            channel.stop()
+            serverJobs.forEach { it.cancel() }
+        }
+    }
+
+    @Test
+    fun `background without keepalive parks after drop until keepalive or foreground wakes it`(): Unit = runBlocking {
+        val hostKey = NoiseKeyPair.generate()
+        val deviceKey = NoiseKeyPair.generate()
+        val directAddr = DirectAddress("192.168.1.59", 42420)
+        val host = testHost(hostKey = hostKey, addresses = listOf(directAddr))
+        val connectionCount = AtomicInteger(0)
+        val allowConnect = AtomicBoolean(true)
+        val firstServerTransport = java.util.concurrent.atomic.AtomicReference<MemoryTransport?>(null)
+        val secondServerTransport = java.util.concurrent.atomic.AtomicReference<MemoryTransport?>(null)
+        val serverJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
+
+        val channel = RemoteChannel(
+            host = host,
+            client = testClient,
+            deviceKey = { deviceKey },
+            timing = RemoteChannel.Timing(
+                attemptMs = 1_500L,
+                backoffMs = 30L,
+                maxBackoffMs = 60L,
+                quietMs = 10_000L,
+                answerMs = 2_000L,
+            ),
+            connect = {
+                val idx = connectionCount.incrementAndGet()
+                if (!allowConnect.get()) throw IOException("offline")
+                val (cMem, sMem) = MemoryTransport.pair()
+                if (idx == 1) firstServerTransport.set(sMem)
+                if (idx == 2) secondServerTransport.set(sMem)
+                val job = launch(Dispatchers.Default) {
+                    try {
+                        val ch = acceptHostHandshake(sMem, hostKey)
+                        val hello = ch.open(sMem.receive()) as NoiseChannel.Message.Json
+                        val resumed = if (hello.value.obj("resume") != null) 0 else null
+                        sendJson(sMem, ch, welcomeJson(resumeToken = "tok_park_$idx", resumedRequest = resumed))
+                        while (true) {
+                            val msg = ch.open(sMem.receive()) as NoiseChannel.Message.Json
+                            when (msg.value.str("type")) {
+                                "ping" -> sendJson(sMem, ch, pongMessage())
+                                "request" -> {
+                                    val wireId = msg.value.int("id")!!
+                                    sendJson(
+                                        sMem,
+                                        ch,
+                                        jsonObj(
+                                            "type" to "response",
+                                            "id" to wireId,
+                                            "result" to jsonObj("conn" to idx),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                serverJobs.add(job)
+                cMem
+            },
+        )
+
+        try {
+            channel.start()
+            withTimeout(10_000L) { channel.connectionState.first { it is ConnectionState.Online } }
+            assertEquals(1, withTimeout(5_000L) { channel.request("probe", jsonObj()).int("conn") })
+            assertEquals(1, connectionCount.get())
+
+            // Background WITHOUT keepalive: dropping the socket must park runLoop cleanly.
+            channel.setBackgroundKeepAlive(false)
+            channel.setForeground(false)
+            firstServerTransport.get()?.close()
+            delay(250L)
+            assertEquals(1, connectionCount.get(), "Channel must stay parked in background when keepalive is disabled")
+
+            // Enabling background keepalive while already parked immediately wakes and reconnects.
+            channel.setBackgroundKeepAlive(true)
+            withTimeout(10_000L) {
+                while (connectionCount.get() < 2) delay(15L)
+                assertEquals(2, channel.request("probe", jsonObj()).int("conn"))
+                channel.connectionState.first { it is ConnectionState.Online }
+            }
+
+            // Disabling keepalive while offline/retrying in background stops further dials.
+            allowConnect.set(false)
+            secondServerTransport.get()?.close()
+            withTimeout(5_000L) {
+                while (connectionCount.get() < 3) delay(15L)
+            }
+            channel.setBackgroundKeepAlive(false)
+            delay(150L)
+            val parkedCount = connectionCount.get()
+            delay(250L)
+            assertEquals(parkedCount, connectionCount.get(), "Disabling background keepalive must stop background retries")
+
+            // Returning to foreground resumes dialing and reconnects.
+            allowConnect.set(true)
+            channel.setForeground(true)
+            withTimeout(10_000L) {
+                channel.connectionState.first { it is ConnectionState.Online }
+            }
+        } finally {
+            channel.stop()
+            serverJobs.forEach { it.cancel() }
+        }
+    }
+
+    @Test
+    fun `foreground resume past hostSilenceMs preserves healthy socket when prior ping timestamp elapsed during sleep`(): Unit = runBlocking {
+        val hostKey = NoiseKeyPair.generate()
+        val deviceKey = NoiseKeyPair.generate()
+        val directAddr = DirectAddress("192.168.1.60", 42420)
+        val host = testHost(hostKey = hostKey, addresses = listOf(directAddr))
+        val monoClock = AtomicLong(1_000L)
+        val connectionCount = AtomicInteger(0)
+        val pingCount = AtomicInteger(0)
+        val firstPingSeen = CompletableDeferred<Unit>()
+        val secondPingAnswered = CompletableDeferred<Unit>()
+        val answerPings = AtomicBoolean(false)
+        val serverJobs = Collections.synchronizedList(mutableListOf<kotlinx.coroutines.Job>())
+
+        val channel = RemoteChannel(
+            host = host,
+            client = testClient,
+            deviceKey = { deviceKey },
+            timing = RemoteChannel.Timing(
+                attemptMs = 1_500L,
+                backoffMs = 30L,
+                maxBackoffMs = 60L,
+                hostSilenceMs = 20_000L,
+                waitingQuietMs = 2_000L,
+                quietMs = 80L,
+                answerMs = 5_000L,
+                waitingAnswerMs = 1_000L,
+            ),
+            nowMonotonicMs = { monoClock.get() },
+            connect = {
+                val idx = connectionCount.incrementAndGet()
+                val (cMem, sMem) = MemoryTransport.pair()
+                val job = launch(Dispatchers.Default) {
+                    try {
+                        val ch = acceptHostHandshake(sMem, hostKey)
+                        ch.open(sMem.receive())
+                        sendJson(sMem, ch, welcomeJson(resumeToken = "tok_stale_ping_$idx"))
+                        while (true) {
+                            val msg = ch.open(sMem.receive()) as NoiseChannel.Message.Json
+                            when (msg.value.str("type")) {
+                                "ping" -> {
+                                    val n = pingCount.incrementAndGet()
+                                    if (n == 1) {
+                                        firstPingSeen.complete(Unit)
+                                    }
+                                    if (answerPings.get()) {
+                                        sendJson(sMem, ch, pongMessage())
+                                        if (n >= 2) secondPingAnswered.complete(Unit)
+                                    }
+                                }
+                                "request" -> {
+                                    val wireId = msg.value.int("id")!!
+                                    sendJson(
+                                        sMem,
+                                        ch,
+                                        jsonObj(
+                                            "type" to "response",
+                                            "id" to wireId,
+                                            "result" to jsonObj("conn" to idx),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                serverJobs.add(job)
+                cMem
+            },
+        )
+
+        try {
+            channel.start()
+            withTimeout(10_000L) { channel.connectionState.first { it is ConnectionState.Online } }
+            assertEquals(1, withTimeout(5_000L) { channel.request("probe", jsonObj()).int("conn") })
+            channel.setForeground(false)
+
+            // Wait for keepAliveJob to send ping #1 without answering yet (simulating suspend right after ping).
+            monoClock.addAndGet(100L)
+            withTimeout(5_000L) { firstPingSeen.await() }
+
+            // Simulate 25s Doze advance (> hostSilenceMs and >> waitingAnswerMs), then peer responds on wake.
+            answerPings.set(true)
+            monoClock.addAndGet(25_000L)
+            channel.setForeground(true)
+
+            withTimeout(5_000L) { secondPingAnswered.await() }
+            assertEquals(1, withTimeout(5_000L) { channel.request("probe", jsonObj()).int("conn") })
+            assertEquals(1, connectionCount.get(), "Fresh foreground probe must preserve healthy live socket")
+            assertEquals(ConnectionState.Online, channel.connectionState.value)
         } finally {
             channel.stop()
             serverJobs.forEach { it.cancel() }

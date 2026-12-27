@@ -12,8 +12,15 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import sh.kettu.kit.core.KettuJson
+import sh.kettu.kit.core.arr
+import sh.kettu.kit.core.str
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Base64
@@ -144,19 +151,63 @@ data class KnownHost(
     val accountId: String? = null,
     /** Per-host relay route override (`follow`, `auto`, `prefer:*`, or legacy `own`/`official`); defaults to `follow`. */
     val relayRoutePreference: HostRelayPreference = HostRelayPreference.FOLLOW,
+    /** Optional device-local display name (alias) overriding [name] in UI and surviving reconnects/re-pairing. */
+    val displayName: String? = null,
 ) {
     /** 主机唯一标识：公钥 SHA-256 前 16 字节小写十六进制（与主机端设备 ID 算法一致）。 */
     val id: String
         get() = deviceId(publicKey)
 
+    /** Effective display name: user-chosen local [displayName] alias if non-blank, otherwise canonical [name]. */
+    val effectiveName: String
+        get() = normalizeHostDisplayName(displayName) ?: name
+
     /** 推送通知中标识该主机的 ID（Ed25519 签名公钥的 Relay hostId）。 */
     val signingId: String?
         get() = signingKey?.let { Relay.hostId(it) }
+
+    /**
+     * Merges device-local metadata from [existing] (custom [displayName], [relayRoutePreference],
+     * push [signingKey], fallback [deviceName], and optionally self-hosted relay endpoints) so
+     * re-pairing or signing in never wipes prior local configuration for the same host.
+     */
+    fun preservingLocalStateFrom(
+        existing: KnownHost,
+        preserveExistingOwnRelays: Boolean = false,
+        mainOrigin: String = Relay.MAIN,
+        isOfficialOrigin: (String) -> Boolean = { Relay.isTrusted(it, mainOrigin) },
+    ): KnownHost {
+        val mergedDisplayName = normalizeHostDisplayName(displayName)
+            ?: normalizeHostDisplayName(existing.displayName)
+        val mergedPreference = if (relayRoutePreference != HostRelayPreference.FOLLOW) {
+            relayRoutePreference
+        } else {
+            existing.relayRoutePreference
+        }
+        val mergedRelay = if (preserveExistingOwnRelays) {
+            mergeOwnRelays(
+                incoming = relay,
+                existing = existing.relay,
+                mainOrigin = mainOrigin,
+                isOfficialOrigin = isOfficialOrigin,
+            )
+        } else {
+            relay
+        }
+        return copy(
+            displayName = mergedDisplayName,
+            deviceName = deviceName ?: existing.deviceName,
+            relay = mergedRelay,
+            signingKey = signingKey ?: existing.signingKey,
+            relayRoutePreference = mergedPreference,
+        )
+    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is KnownHost) return false
         return name == other.name &&
+            displayName == other.displayName &&
             publicKey.contentEquals(other.publicKey) &&
             addresses == other.addresses &&
             platform == other.platform &&
@@ -173,6 +224,7 @@ data class KnownHost(
 
     override fun hashCode(): Int {
         var result = name.hashCode()
+        result = 31 * result + (displayName?.hashCode() ?: 0)
         result = 31 * result + publicKey.contentHashCode()
         result = 31 * result + addresses.hashCode()
         result = 31 * result + (platform?.hashCode() ?: 0)
@@ -187,10 +239,55 @@ data class KnownHost(
         return result
     }
 
+    /**
+     * Whether this host belongs to a different Kettu account than [signedInAccountId], so it
+     * should be folded away while that account is signed in. A signed-out device
+     * (`signedInAccountId == null`) lists and may dial every paired host over direct or
+     * self-hosted relay routes, matching desktop (`foldedHost`), iOS (`belongsElsewhere`), and
+     * host-side acceptance of unsigned devices.
+     */
+    fun belongsToOtherAccount(signedInAccountId: String?): Boolean =
+        signedInAccountId != null && accountId != null && accountId != signedInAccountId
+
     companion object {
         /** 派生密钥对应的主机/设备 ID（SHA-256 前 16 字节小写 hex）。 */
         fun deviceId(publicKey: ByteArray): String =
             HexCodec.encode(CryptoPrimitives.sha256(publicKey).copyOfRange(0, 16))
+
+        /** Normalizes a device-local custom host alias (trimmed, control chars stripped, max 64 code points). */
+        fun normalizeHostDisplayName(raw: String?): String? =
+            raw?.let { normalizedDeviceName(it) }
+
+        /**
+         * Preserves self-hosted relay endpoints (including SPKI pins) from [existing] when
+         * [incoming] is null or omits them (e.g., fallback relay construction on re-pair/reconnect).
+         */
+        internal fun mergeOwnRelays(
+            incoming: HostRelay?,
+            existing: HostRelay?,
+            mainOrigin: String = Relay.MAIN,
+            isOfficialOrigin: (String) -> Boolean = { Relay.isTrusted(it, mainOrigin) },
+        ): HostRelay? {
+            if (existing == null) return incoming
+            val existingOwns = existing.ownEndpoints(mainOrigin, isOfficialOrigin)
+            if (existingOwns.isEmpty()) return incoming
+            if (incoming == null) return existing
+
+            val incomingOwns = incoming.ownEndpoints(mainOrigin, isOfficialOrigin)
+            val existingPinByUrl = existingOwns.associate { it.url to it.pin }
+            val merged = LinkedHashMap<String, OwnRelayEndpoint>()
+            for (ep in incomingOwns) {
+                merged[ep.url] = if (ep.pin == null) ep.copy(pin = existingPinByUrl[ep.url]) else ep
+            }
+            for (ep in existingOwns) {
+                merged.putIfAbsent(ep.url, ep)
+            }
+            val list = merged.values.toList()
+            return incoming.copy(
+                own = list.firstOrNull(),
+                owns = list.takeIf { it.isNotEmpty() },
+            )
+        }
     }
 }
 
@@ -202,18 +299,45 @@ data class AccountHostGroups(
     val otherAccounts: Map<String, List<KnownHost>>,
 )
 
+/** What this device got out of the file of its paired computers. */
+data class PairingsReadout(
+    /** False until the file was read once. Nothing is saved before. */
+    val opened: Boolean,
+    /** How many entries of the file do not describe a computer. They stay in the file. */
+    val damaged: Int = 0,
+    /** The file as a whole makes no sense. False for one that is only out of reach for now. */
+    val fileDamaged: Boolean = false,
+    /** The copy of a damaged file. */
+    val copy: File? = null,
+    /** Why there is no copy of a damaged file. */
+    val copyProblem: String? = null,
+) {
+    val complete: Boolean get() = opened && damaged == 0
+
+    /** Whether the damaged file may be given up for an empty list. */
+    val canStartOver: Boolean get() = !opened && fileDamaged && copy != null
+}
+
+/** The file of paired computers was not read yet, so a change to it was not made. */
+class PairingsNotOpenedException(file: File) : IOException("${file.name} has not been read")
+
 /**
  * 已知主机持久化仓库：线程安全、原子落盘、支持 [StateFlow] 观察以及按账号折叠隔离。
+ *
+ * The file's own list is what the store works on: a change touches the entry of one computer and
+ * leaves every other as it stands in the file, also one that this version of the app cannot read.
  */
 class KnownHostStore(val file: File) {
-    @Serializable
-    private data class StoredFile(
-        val version: Int = 1,
-        val hosts: List<KnownHost> = emptyList(),
-    )
-
     private val lock = Any()
-    private val _hostsFlow: MutableStateFlow<List<KnownHost>>
+
+    /** The file's list; null as long as the file was not read. */
+    private var entries: List<JsonElement>? = null
+    private val _hostsFlow = MutableStateFlow<List<KnownHost>>(emptyList())
+    private val _readout = MutableStateFlow(PairingsReadout(opened = false))
+
+    init {
+        open()
+    }
 
     /** 当前全部已知主机列表（实时响应变更）。 */
     val hostsFlow: StateFlow<List<KnownHost>>
@@ -223,57 +347,77 @@ class KnownHostStore(val file: File) {
     val hosts: List<KnownHost>
         get() = synchronized(lock) { _hostsFlow.value }
 
-    init {
-        val loaded = loadFromDisk()
-        _hostsFlow = MutableStateFlow(loaded)
+    val readout: StateFlow<PairingsReadout>
+        get() = _readout.asStateFlow()
+
+    /** Reads the file unless that was done before. False when it did not work. */
+    fun open(): Boolean = synchronized(lock) {
+        if (entries == null) readFile()
+        entries != null
     }
 
-    /** 新增或按公钥 ID 覆盖已有主机。 */
     fun syncWorkspace(owner: String, roster: List<KnownHost>) {
-        val current = hosts.filter { it.accountId == owner }.associateBy { it.id }
-        val desired = roster.map { machine ->
-            val known = current[machine.id]
-            known?.copy(name = machine.name, relay = machine.relay, wasRemoved = false)
-                ?: machine
-        }
-        if (current.keys.toList() == desired.map { it.id } && desired.all { row ->
-                current[row.id]?.let { it.name == row.name && it.relay == row.relay && !it.wasRemoved } == true
-            }) return
-        update { list ->
-            val ids = desired.map { it.id }.toSet()
-            list.removeAll { it.accountId == owner || it.id in ids }
-            list.addAll(desired)
+        val ids = roster.map { it.id }.toSet()
+        require(ids.size == roster.size && roster.all { it.accountId == owner })
+        synchronized(lock) {
+            if (!open()) throw PairingsNotOpenedException(file)
+            val current = _hostsFlow.value.filter { it.accountId == owner }
+            val byId = current.associateBy { it.id }
+            val desired = roster.map { machine ->
+                byId[machine.id]?.copy(name = machine.name, relay = machine.relay, wasRemoved = false)
+                    ?: machine
+            }
+            if (current == desired) return
+            val kept = entries.orEmpty().filterNot { hostOf(it)?.accountId == owner || computerOf(it) in ids }
+            write(kept + desired.map { KettuJson.encodeToJsonElement(KnownHost.serializer(), it) })
         }
     }
 
-    fun save(host: KnownHost) {
-        update { list ->
-            val index = list.indexOfFirst { it.id == host.id }
-            if (index >= 0) {
-                list[index] = host
-            } else {
-                list.add(host)
-            }
+    /** Returns the stored [KnownHost] matching [id], or null if not found. */
+    fun find(id: String): KnownHost? = synchronized(lock) {
+        _hostsFlow.value.firstOrNull { it.id == id }
+    }
+
+    /** Updates the device-local [KnownHost.displayName] alias for [id], or clears it when null/blank. */
+    fun setDisplayName(id: String, displayName: String?): KnownHost? = synchronized(lock) {
+        find(id)?.copy(displayName = KnownHost.normalizeHostDisplayName(displayName))?.also(::save)
+    }
+
+    /** 新增或按公钥 ID 覆盖已有主机。A damaged entry of the same computer gives way too. */
+    fun save(host: KnownHost) = edit { list ->
+        val written = KettuJson.encodeToJsonElement(KnownHost.serializer(), host)
+        val place = list.indexOfFirst { computerOf(it) == host.id }
+        if (place < 0) {
+            list + written
+        } else {
+            list.take(place) + written + list.drop(place + 1).filter { computerOf(it) != host.id }
         }
     }
 
     /** 按主机 ID 删除已知主机。 */
-    fun remove(id: String) {
-        update { list ->
-            list.removeAll { it.id == id }
-        }
-    }
+    fun remove(id: String) = edit { list -> list.filterNot { hostOf(it)?.id == id } }
 
     /** 移除某个账号下的全部主机（例如清除旧账号本地缓存时使用）。 */
-    fun removeAccount(accountId: String) {
-        update { list ->
-            list.removeAll { it.accountId == accountId }
+    fun removeAccount(accountId: String) = edit { list -> list.filterNot { hostOf(it)?.accountId == accountId } }
+
+    /** Takes the damaged entries out of the file. */
+    fun discardDamaged() = edit { list -> list.filter { hostOf(it) != null } }
+
+    /**
+     * Gives up a damaged file, of which there is a copy, for an empty list. A file that can be read
+     * by now is kept.
+     */
+    fun startOver() {
+        synchronized(lock) {
+            if (open()) return
+            if (!_readout.value.canStartOver) throw PairingsNotOpenedException(file)
+            write(emptyList())
         }
     }
 
-    /** 返回属于指定账号（或无账号绑定）的可见主机列表。 */
+    /** 返回对指定账号可见的主机列表（未登录时返回全部已配对主机，已登录时排除属于其他账号的主机）。 */
     fun hostsForAccount(accountId: String?): List<KnownHost> = hosts.filter { host ->
-        host.accountId == null || (accountId != null && host.accountId == accountId)
+        !host.belongsToOtherAccount(accountId)
     }
 
     /** 将全部主机按 `accountId` 分组（`null` 键表示本地/无账号绑定主机）。 */
@@ -281,52 +425,88 @@ class KnownHostStore(val file: File) {
 
     /**
      * 按当前登录账号生成折叠隔离分组：
-     * - [AccountHostGroups.current]：当前账号主机 + 本地直连/自建中继主机（`accountId == null`）
-     * - [AccountHostGroups.otherAccounts]：其他非当前账号的主机，按账号 ID 折叠隔离
+     * - 未登录（`currentAccountId == null`）时，所有已配对主机均保留在 [AccountHostGroups.current]
+     *   （主机侧允许未登录设备通过局域网直连或自建中继接入，避免桌面端登录账号后手机端被误隐藏断连）；
+     * - 已登录时，仅将绑定了其他账号的主机折叠进 [AccountHostGroups.otherAccounts]。
      */
     fun accountGroups(currentAccountId: String?): AccountHostGroups {
         val current = ArrayList<KnownHost>()
         val others = LinkedHashMap<String, MutableList<KnownHost>>()
         for (host in hosts) {
             val owner = host.accountId
-            if (owner == null || owner == currentAccountId) {
+            if (!host.belongsToOtherAccount(currentAccountId)) {
                 current.add(host)
-            } else {
+            } else if (owner != null) {
                 others.getOrPut(owner) { ArrayList() }.add(host)
             }
         }
         return AccountHostGroups(current = current, otherAccounts = others)
     }
 
-    private fun update(change: (MutableList<KnownHost>) -> Unit) {
+    private fun edit(change: (List<JsonElement>) -> List<JsonElement>) {
         synchronized(lock) {
-            val next = _hostsFlow.value.toMutableList()
-            change(next)
-            writeToDisk(next)
-            _hostsFlow.value = next.toList()
+            if (!open()) throw PairingsNotOpenedException(file)
+            write(change(entries.orEmpty()))
         }
     }
 
-    private fun loadFromDisk(): List<KnownHost> {
-        if (!file.exists()) return emptyList()
-        return try {
-            val text = file.readText(Charsets.UTF_8)
-            KettuJson.decodeFromString(StoredFile.serializer(), text).hosts
-        } catch (_: Exception) {
-            // 文件损坏时退回空列表，不阻塞应用启动（与 iOS 行为一致）。
-            emptyList()
+    private fun write(list: List<JsonElement>) {
+        val document = JsonObject(mapOf("version" to JsonPrimitive(1), "hosts" to JsonArray(list)))
+        replace(file, document.toString().toByteArray(Charsets.UTF_8))
+        show(list)
+    }
+
+    private fun show(list: List<JsonElement>) {
+        val readable = list.mapNotNull(::hostOf)
+        entries = list
+        _hostsFlow.value = readable
+        _readout.value = PairingsReadout(opened = true, damaged = list.size - readable.size)
+    }
+
+    private fun readFile() {
+        // Only a file known to be missing is an empty list; one that is out of reach is not.
+        if (Files.notExists(file.toPath())) return show(emptyList())
+        val content = runCatching { file.readBytes() }.getOrNull()
+        val list = content?.let {
+            runCatching { KettuJson.parseToJsonElement(it.toString(Charsets.UTF_8)).arr("hosts") }.getOrNull()
+        }
+        if (list != null) {
+            show(list)
+        } else {
+            val copy = content?.let { runCatching { copyOf(it) } }
+            _readout.value = PairingsReadout(
+                opened = false,
+                fileDamaged = content != null,
+                copy = copy?.getOrNull(),
+                copyProblem = copy?.exceptionOrNull()?.let { it.localizedMessage ?: it.toString() },
+            )
         }
     }
 
-    private fun writeToDisk(list: List<KnownHost>) {
-        file.parentFile?.mkdirs()
-        val encoded = KettuJson.encodeToString(StoredFile.serializer(), StoredFile(version = 1, hosts = list))
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(encoded, Charsets.UTF_8)
+    /** The computer an entry describes; null for a damaged one. */
+    private fun hostOf(entry: JsonElement): KnownHost? =
+        runCatching { KettuJson.decodeFromJsonElement(KnownHost.serializer(), entry) }.getOrNull()
+
+    /** Whose entry it is, which a damaged one can still say. */
+    private fun computerOf(entry: JsonElement): String? =
+        runCatching { KnownHost.deviceId(Base64.getDecoder().decode(entry.str("publicKey"))) }.getOrNull()
+
+    /** Puts [content] beside the file as `known_hosts.damaged-1.json` and so on, once for the same content. */
+    private fun copyOf(content: ByteArray): File = generateSequence(1) { it + 1 }
+        .map { File(file.parentFile, "${file.nameWithoutExtension}.damaged-$it.${file.extension}") }
+        .first { copy ->
+            if (!copy.exists()) replace(copy, content)
+            copy.readBytes().contentEquals(content)
+        }
+
+    private fun replace(target: File, content: ByteArray) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeBytes(content)
         try {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (_: Exception) {
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 }

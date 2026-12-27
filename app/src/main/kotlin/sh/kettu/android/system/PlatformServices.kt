@@ -1,17 +1,28 @@
 package cn.sparkon.tutti.system
 
+import android.app.Activity
+import android.app.ActivityOptions
+import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.window.SplashScreen
+import androidx.annotation.StyleRes
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +34,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import cn.sparkon.tutti.BuildConfig
+import cn.sparkon.tutti.R
+import cn.sparkon.tutti.app.KettuApplication
 import cn.sparkon.tutti.app.KettuStrings
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -71,7 +84,7 @@ class AndroidSecureStore(private val context: Context) {
             if (recreateIfPermanentlyBroken) {
                 resetBrokenMasterKey(ks)
             } else {
-                throw IllegalStateException("AndroidKeyStore alias $alias exists but returned null key")
+                throw IllegalStateException("AndroidKeyStore alias $alias exists but returned null key") // not a count: a name
             }
         }
         return generateMasterKey()
@@ -215,6 +228,121 @@ class AndroidSecureStore(private val context: Context) {
     }
 }
 
+/** Device authentication readiness for app lock and sensitive-action verification. */
+enum class BiometricAvailability {
+    READY_BIOMETRIC_OR_CREDENTIAL,
+    READY_DEVICE_CREDENTIAL_ONLY,
+    NOT_ENROLLED,
+    UNAVAILABLE,
+}
+
+/** Result of a device owner authentication request, distinguishing cancellation from unavailable/failed checks. */
+sealed interface BiometricAuthOutcome {
+    data object Confirmed : BiometricAuthOutcome
+    data object Cancelled : BiometricAuthOutcome
+    data class Unavailable(val needsDeviceSetup: Boolean) : BiometricAuthOutcome
+    data class Failed(val errorCode: Int, val message: String) : BiometricAuthOutcome
+}
+
+/** User-visible explanation when device authentication cannot complete. */
+data class AppLockFailure(
+    val message: String,
+    val needsDeviceSetup: Boolean = false,
+)
+
+/** Classifies [BiometricManager.canAuthenticate] statuses and keyguard state into an actionable availability state. */
+internal fun classifyBiometricAvailability(
+    combinedStatus: Int,
+    credentialStatus: Int,
+    isDeviceSecure: Boolean,
+): BiometricAvailability = when {
+    combinedStatus == BiometricManager.BIOMETRIC_SUCCESS ->
+        BiometricAvailability.READY_BIOMETRIC_OR_CREDENTIAL
+    credentialStatus == BiometricManager.BIOMETRIC_SUCCESS ->
+        BiometricAvailability.READY_DEVICE_CREDENTIAL_ONLY
+    !isDeviceSecure ||
+        combinedStatus == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ||
+        credentialStatus == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+        BiometricAvailability.NOT_ENROLLED
+    else ->
+        BiometricAvailability.UNAVAILABLE
+}
+
+/** Maps a [BiometricPrompt] error callback into a typed [BiometricAuthOutcome]. */
+internal fun classifyBiometricError(errorCode: Int, message: String): BiometricAuthOutcome = when (errorCode) {
+    BiometricPrompt.ERROR_USER_CANCELED,
+    BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+    BiometricPrompt.ERROR_CANCELED,
+    -> BiometricAuthOutcome.Cancelled
+    BiometricPrompt.ERROR_NO_BIOMETRICS,
+    BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL,
+    BiometricPrompt.ERROR_HW_NOT_PRESENT,
+    -> BiometricAuthOutcome.Unavailable(needsDeviceSetup = true)
+    else -> BiometricAuthOutcome.Failed(errorCode = errorCode, message = message.trim())
+}
+
+/**
+ * Shared rule across notifications, Live Updates, widgets, and broadcast receivers:
+ * allowing a request from outside Kettu is disabled whenever app lock or approval verification is enabled.
+ */
+internal fun requiresUnlockToAllowExternally(lockApp: Boolean, confirmApprovals: Boolean): Boolean =
+    lockApp || confirmApprovals
+
+/** Formats a user-facing notice for a non-confirmed authentication outcome on the app lock cover. */
+internal fun failureForUnlockOutcome(outcome: BiometricAuthOutcome): AppLockFailure? = when (outcome) {
+    BiometricAuthOutcome.Confirmed,
+    BiometricAuthOutcome.Cancelled,
+    -> null
+    is BiometricAuthOutcome.Unavailable -> if (outcome.needsDeviceSetup) {
+        AppLockFailure(
+            message = KettuStrings.t(
+                "Screen lock or biometrics are turned off. Set up a screen lock in Android settings to unlock Kettu.",
+            ),
+            needsDeviceSetup = true,
+        )
+    } else {
+        AppLockFailure(
+            message = KettuStrings.t("Device verification is unavailable right now. Try again in a moment."),
+            needsDeviceSetup = false,
+        )
+    }
+    is BiometricAuthOutcome.Failed -> AppLockFailure(
+        message = outcome.message.ifBlank { KettuStrings.t("Verification failed. Try again.") },
+        needsDeviceSetup = false,
+    )
+}
+
+/** Formats a user-facing notice for a non-confirmed sensitive-action authentication outcome. */
+internal fun failureForAuthOutcome(outcome: BiometricAuthOutcome): AppLockFailure? = when (outcome) {
+    BiometricAuthOutcome.Confirmed,
+    BiometricAuthOutcome.Cancelled,
+    -> null
+    is BiometricAuthOutcome.Unavailable -> if (outcome.needsDeviceSetup) {
+        AppLockFailure(
+            message = KettuStrings.t("Set up biometrics or a screen lock in Android settings first"),
+            needsDeviceSetup = true,
+        )
+    } else {
+        AppLockFailure(
+            message = KettuStrings.t("Device verification is unavailable right now. Try again in a moment."),
+            needsDeviceSetup = false,
+        )
+    }
+    is BiometricAuthOutcome.Failed -> AppLockFailure(
+        message = outcome.message.ifBlank { KettuStrings.t("Verification failed. Try again.") },
+        needsDeviceSetup = false,
+    )
+}
+
+/** Opens Android's security settings screen (falling back to top-level Settings) so the user can configure a screen lock. */
+internal fun openDeviceSecuritySettings(context: Context): Boolean {
+    val flags = if (context is Activity) 0 else Intent.FLAG_ACTIVITY_NEW_TASK
+    val securityIntent = Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(flags)
+    if (runCatching { context.startActivity(securityIntent) }.isSuccess) return true
+    val fallbackIntent = Intent(Settings.ACTION_SETTINGS).addFlags(flags)
+    return runCatching { context.startActivity(fallbackIntent) }.isSuccess
+}
+
 /** 生物识别与锁屏凭据辅助封装（支持指纹、人脸与设备锁屏密码回退）。 */
 object BiometricHelper {
     private const val ALLOWED =
@@ -222,9 +350,83 @@ object BiometricHelper {
             BiometricManager.Authenticators.BIOMETRIC_WEAK or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
-    fun isAvailable(context: Context): Boolean {
-        val status = BiometricManager.from(context).canAuthenticate(ALLOWED)
-        return status == BiometricManager.BIOMETRIC_SUCCESS
+    private const val CREDENTIAL_ONLY = BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+    fun availability(context: Context): BiometricAvailability {
+        val mgr = BiometricManager.from(context)
+        val combined = mgr.canAuthenticate(ALLOWED)
+        val credential = mgr.canAuthenticate(CREDENTIAL_ONLY)
+        val keyguardSecure = context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+        return classifyBiometricAvailability(
+            combinedStatus = combined,
+            credentialStatus = credential,
+            isDeviceSecure = keyguardSecure,
+        )
+    }
+
+    fun isAvailable(context: Context): Boolean = when (availability(context)) {
+        BiometricAvailability.READY_BIOMETRIC_OR_CREDENTIAL,
+        BiometricAvailability.READY_DEVICE_CREDENTIAL_ONLY,
+        -> true
+        BiometricAvailability.NOT_ENROLLED,
+        BiometricAvailability.UNAVAILABLE,
+        -> false
+    }
+
+    /**
+     * Prompts biometric or device-credential verification and reports a typed [BiometricAuthOutcome].
+     * Never confirms automatically when no screen lock or authenticator is available.
+     */
+    fun authenticateOutcome(
+        activity: FragmentActivity,
+        title: String,
+        subtitle: String? = null,
+        onResult: (BiometricAuthOutcome) -> Unit,
+    ) {
+        val allowedAuthenticators = when (availability(activity)) {
+            BiometricAvailability.READY_BIOMETRIC_OR_CREDENTIAL -> ALLOWED
+            BiometricAvailability.READY_DEVICE_CREDENTIAL_ONLY -> CREDENTIAL_ONLY
+            BiometricAvailability.NOT_ENROLLED -> {
+                onResult(BiometricAuthOutcome.Unavailable(needsDeviceSetup = true))
+                return
+            }
+            BiometricAvailability.UNAVAILABLE -> {
+                onResult(BiometricAuthOutcome.Unavailable(needsDeviceSetup = false))
+                return
+            }
+        }
+        var settled = false
+        fun finish(outcome: BiometricAuthOutcome) {
+            if (settled) return
+            settled = true
+            onResult(outcome)
+        }
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    finish(BiometricAuthOutcome.Confirmed)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    finish(classifyBiometricError(errorCode, errString.toString()))
+                }
+
+                override fun onAuthenticationFailed() {
+                    // Single recognition mismatch lets the system prompt keep retrying.
+                }
+            },
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .apply { if (!subtitle.isNullOrBlank()) setSubtitle(subtitle) }
+            .setAllowedAuthenticators(allowedAuthenticators)
+            .build()
+        runCatching { prompt.authenticate(info) }.onFailure { err ->
+            finish(BiometricAuthOutcome.Failed(BiometricPrompt.ERROR_VENDOR, err.message.orEmpty()))
+        }
     }
 
     fun authenticate(
@@ -233,43 +435,19 @@ object BiometricHelper {
         subtitle: String? = null,
         onResult: (Boolean) -> Unit,
     ) {
-        if (!isAvailable(activity)) {
-            onResult(true)
-            return
+        authenticateOutcome(activity, title, subtitle) { outcome ->
+            onResult(outcome is BiometricAuthOutcome.Confirmed)
         }
-        val executor = ContextCompat.getMainExecutor(activity)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    onResult(true)
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    onResult(false)
-                }
-
-                override fun onAuthenticationFailed() {
-                    // 单次识别失败由系统弹窗继续提示重试，不立即结束流程
-                }
-            },
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .apply { if (!subtitle.isNullOrBlank()) setSubtitle(subtitle) }
-            .setAllowedAuthenticators(ALLOWED)
-            .build()
-        prompt.authenticate(info)
     }
 }
 
-/** Selectable launcher app icon variants across the Classic and Origami sets. */
+/** Selectable launcher app icon variants across the Classic, Origami and Curled Fox sets. */
 enum class KettuAppIcon(
     val key: String,
     val label: String,
     val aliasName: String,
     val isOrigami: Boolean = false,
+    val isCurled: Boolean = false,
 ) {
     Default("kettu", "Tutti", "cn.sparkon.tutti.launcher.DefaultIcon"),
     Ink("ink", "Ink", "cn.sparkon.tutti.launcher.InkIcon"),
@@ -285,42 +463,179 @@ enum class KettuAppIcon(
     OrigamiNight("origami-night", "Origami Night", "cn.sparkon.tutti.launcher.OrigamiNightIcon", true),
     OrigamiSage("origami-sage", "Origami Sage", "cn.sparkon.tutti.launcher.OrigamiSageIcon", true),
     OrigamiIndigo("origami-indigo", "Origami Indigo", "cn.sparkon.tutti.launcher.OrigamiIndigoIcon", true),
-    OrigamiRose("origami-rose", "Origami Rose", "cn.sparkon.tutti.launcher.OrigamiRoseIcon", true);
+    OrigamiRose("origami-rose", "Origami Rose", "cn.sparkon.tutti.launcher.OrigamiRoseIcon", true),
+    CurledWarm("curled-warm", "Curled Warm", "cn.sparkon.tutti.launcher.CurledWarmIcon", isCurled = true),
+    CurledNight("curled-night", "Curled Night", "cn.sparkon.tutti.launcher.CurledNightIcon", isCurled = true),
+    CurledSnow("curled-snow", "Curled Snow", "cn.sparkon.tutti.launcher.CurledSnowIcon", isCurled = true),
+    CurledInk("curled-ink", "Curled Ink", "cn.sparkon.tutti.launcher.CurledInkIcon", isCurled = true);
 
     companion object {
-        val classicEntries: List<KettuAppIcon> = entries.filterNot { it.isOrigami }
+        val classicEntries: List<KettuAppIcon> = entries.filterNot { it.isOrigami || it.isCurled }
         val origamiEntries: List<KettuAppIcon> = entries.filter { it.isOrigami }
+        val curledEntries: List<KettuAppIcon> = entries.filter { it.isCurled }
 
         fun fromKey(key: String?): KettuAppIcon = entries.firstOrNull { it.key == key } ?: Default
     }
 }
 
-object AppIconSwitcher {
-    fun current(context: Context): KettuAppIcon {
-        val pm = context.packageManager
-        return KettuAppIcon.entries.firstOrNull { icon ->
-            val state = pm.getComponentEnabledSetting(ComponentName(context, icon.aliasName))
-            state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-                (icon == KettuAppIcon.Default && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        } ?: KettuAppIcon.Default
+/** The app's entries in the launcher, one for each icon, and the icon that was chosen last. */
+internal interface LauncherEntries {
+    var chosen: KettuAppIcon?
+    fun isOn(icon: KettuAppIcon): Boolean
+    fun turn(icon: KettuAppIcon, on: Boolean)
+}
+
+/** The icon in use: the chosen one, and for an install from before the choice was kept, the entry that is on. */
+internal fun LauncherEntries.current(): KettuAppIcon =
+    chosen?.takeIf(::isOn) ?: KettuAppIcon.entries.firstOrNull(::isOn) ?: KettuAppIcon.Default
+
+/** Shows [icon] in the launcher. The entry before it stays on until [turnOffOthers]. */
+internal fun LauncherEntries.choose(icon: KettuAppIcon) {
+    chosen = icon
+    if (!isOn(icon)) turn(icon, true)
+}
+
+/**
+ * Leaves the icon in use as the only entry; when none is on, turns it on. [except] stays: the entry
+ * the app on screen was started from, as the system closes the app that goes with an entry turned
+ * off. True when no other entry is left on.
+ */
+internal fun LauncherEntries.turnOffOthers(except: KettuAppIcon? = null): Boolean {
+    val current = current()
+    if (!isOn(current)) turn(current, true)
+    val others = KettuAppIcon.entries.filter { it != current && isOn(it) }
+    others.filter { it != except }.forEach { turn(it, false) }
+    return except == null || except !in others
+}
+
+private class PackageLauncherEntries(private val context: Context) : LauncherEntries {
+    private val prefs = context.getSharedPreferences("kettu_app_icon_prefs", Context.MODE_PRIVATE)
+
+    override var chosen: KettuAppIcon?
+        get() = prefs.getString(KEY_CHOSEN, null)?.let { key -> KettuAppIcon.entries.firstOrNull { it.key == key } }
+        set(value) {
+            prefs.edit().putString(KEY_CHOSEN, value?.key).commit()
+        }
+
+    override fun isOn(icon: KettuAppIcon): Boolean {
+        val state = context.packageManager.getComponentEnabledSetting(ComponentName(context, icon.aliasName))
+        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (icon == KettuAppIcon.Default && state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
     }
 
+    override fun turn(icon: KettuAppIcon, on: Boolean) {
+        context.packageManager.setComponentEnabledSetting(
+            ComponentName(context, icon.aliasName),
+            if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+    }
+
+    private companion object {
+        const val KEY_CHOSEN = "chosen"
+    }
+}
+
+/**
+ * Changes the launcher icon. Turning off the entry the app was started from closes the app, so the
+ * old one goes once the app is no longer on screen, or at its next start.
+ */
+object AppIconSwitcher {
+    @Volatile
+    private var othersLeft = false
+
+    fun current(context: Context): KettuAppIcon = PackageLauncherEntries(context).current()
+
     fun apply(context: Context, target: KettuAppIcon) {
-        val pm = context.packageManager
-        KettuAppIcon.entries.forEach { icon ->
-            val nextState = if (icon == target) {
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            } else {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            }
-            pm.setComponentEnabledSetting(
-                ComponentName(context, icon.aliasName),
-                nextState,
-                PackageManager.DONT_KILL_APP,
-            )
-        }
+        PackageLauncherEntries(context).choose(target)
+        othersLeft = true
         AppShortcutsController.refreshForActiveLauncherIcon(context)
     }
+
+    /** At a start, [launchedFrom] being the entry or the activity that was opened. */
+    fun onStart(context: Context, launchedFrom: ComponentName?) {
+        val from = KettuAppIcon.entries.firstOrNull { it.aliasName == launchedFrom?.className }
+        othersLeft = !PackageLauncherEntries(context).turnOffOthers(except = from)
+    }
+
+    fun onLeftScreen(context: Context) {
+        if (!othersLeft) return
+        othersLeft = !PackageLauncherEntries(context).turnOffOthers()
+        // The shortcuts belong to an entry, so they are published again for the one that stays.
+        AppShortcutsController.refreshForActiveLauncherIcon(context)
+    }
+}
+
+/** The splash theme that draws this launcher icon. */
+@StyleRes
+internal fun KettuAppIcon.splashThemeRes(): Int = when (this) {
+    KettuAppIcon.Default -> R.style.Theme_Kettu_Splash
+    KettuAppIcon.Ink -> R.style.Theme_Kettu_Splash_Ink
+    KettuAppIcon.Paper -> R.style.Theme_Kettu_Splash_Paper
+    KettuAppIcon.OrangeFlat -> R.style.Theme_Kettu_Splash_OrangeFlat
+    KettuAppIcon.InkSheets -> R.style.Theme_Kettu_Splash_InkSheets
+    KettuAppIcon.PaperSheets -> R.style.Theme_Kettu_Splash_PaperSheets
+    KettuAppIcon.OrigamiKettu -> R.style.Theme_Kettu_Splash_OrigamiKettu
+    KettuAppIcon.OrigamiWarm -> R.style.Theme_Kettu_Splash_OrigamiWarm
+    KettuAppIcon.OrigamiOrange -> R.style.Theme_Kettu_Splash_OrigamiOrange
+    KettuAppIcon.OrigamiInk -> R.style.Theme_Kettu_Splash_OrigamiInk
+    KettuAppIcon.OrigamiPaper -> R.style.Theme_Kettu_Splash_OrigamiPaper
+    KettuAppIcon.OrigamiNight -> R.style.Theme_Kettu_Splash_OrigamiNight
+    KettuAppIcon.OrigamiSage -> R.style.Theme_Kettu_Splash_OrigamiSage
+    KettuAppIcon.OrigamiIndigo -> R.style.Theme_Kettu_Splash_OrigamiIndigo
+    KettuAppIcon.OrigamiRose -> R.style.Theme_Kettu_Splash_OrigamiRose
+    KettuAppIcon.CurledWarm -> R.style.Theme_Kettu_Splash_CurledWarm
+    KettuAppIcon.CurledNight -> R.style.Theme_Kettu_Splash_CurledNight
+    KettuAppIcon.CurledSnow -> R.style.Theme_Kettu_Splash_CurledSnow
+    KettuAppIcon.CurledInk -> R.style.Theme_Kettu_Splash_CurledInk
+}
+
+/**
+ * Keeps the system splash screen on the chosen launcher icon.
+ *
+ * The system reads the splash theme from the activity an alias targets, never from the alias, so
+ * the chosen theme is handed to the platform, which keeps it for every later cold start of the app:
+ * from the launcher, a notification, a shortcut, a widget or a link. It is not used for a task that
+ * outlived its process; `Theme.Kettu.Splash.Launch` covers that. Android 11 and earlier have no such
+ * call and keep the manifest theme.
+ */
+object SplashThemeSync {
+    private const val PREFS = "kettu_splash_prefs"
+    private const val KEY_APPLIED_THEME = "appliedTheme"
+
+    fun sync(activity: Activity, icon: KettuAppIcon) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val theme = icon.splashThemeRes()
+        // By name, as the platform stores it: resource ids change between builds.
+        val name = activity.resources.getResourceEntryName(theme)
+        val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(KEY_APPLIED_THEME, null) == name) return
+        activity.splashScreen.setSplashScreenTheme(theme)
+        prefs.edit().putString(KEY_APPLIED_THEME, name).apply()
+    }
+}
+
+/**
+ * Opens the app from a notification.
+ *
+ * System UI asks for a splash screen without an icon when a notification is tapped, whatever the
+ * theme says. The style set here by the intent's creator takes its place, so a cold start shows the
+ * chosen icon as a start from the launcher does.
+ */
+internal fun openAppPendingIntent(context: Context, requestCode: Int, intent: Intent): PendingIntent {
+    InternalIntentAuth.sign(context, intent)
+    val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        ActivityOptions.makeBasic().setSplashScreenStyle(SplashScreen.SPLASH_SCREEN_STYLE_ICON).toBundle()
+    } else {
+        null
+    }
+    return PendingIntent.getActivity(
+        context,
+        requestCode,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        options,
+    )
 }
 
 /** Visual privacy cover state matching iOS `AppLock.Cover`. */
@@ -330,25 +645,121 @@ enum class AppLockCover {
     LOCKED,
 }
 
+/** Persistence abstraction for [AppLockController] so lock state transitions stay JVM-testable. */
+internal interface AppLockPrefs {
+    fun getBoolean(key: String, defaultValue: Boolean): Boolean
+    fun getInt(key: String, defaultValue: Int): Int
+    fun putBoolean(key: String, value: Boolean)
+    fun putInt(key: String, value: Int)
+}
+
+private class SharedPrefsAppLockPrefs(context: Context) : AppLockPrefs {
+    private val prefs = context.getSharedPreferences(AppLockController.PREFS_NAME, Context.MODE_PRIVATE)
+    override fun getBoolean(key: String, defaultValue: Boolean): Boolean = prefs.getBoolean(key, defaultValue)
+    override fun getInt(key: String, defaultValue: Int): Int = prefs.getInt(key, defaultValue)
+    override fun putBoolean(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+    override fun putInt(key: String, value: Int) {
+        prefs.edit().putInt(key, value).apply()
+    }
+}
+
+/** Lifecycle handle for the activity currently presenting an authentication prompt. */
+internal interface PromptHost {
+    val activity: FragmentActivity?
+    fun isAlive(): Boolean
+    fun observeDestroy(onDestroy: () -> Unit): () -> Unit
+}
+
+private class ActivityPromptHost(activity: FragmentActivity) : PromptHost {
+    private val ref = WeakReference(activity)
+
+    override val activity: FragmentActivity?
+        get() = ref.get()
+
+    override fun isAlive(): Boolean {
+        val act = ref.get() ?: return false
+        return !act.isDestroyed && !act.isFinishing && act.lifecycle.currentState != Lifecycle.State.DESTROYED
+    }
+
+    override fun observeDestroy(onDestroy: () -> Unit): () -> Unit {
+        val act = ref.get() ?: return {}
+        val lifecycle = act.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) {
+                onDestroy()
+            }
+        }
+        lifecycle.addObserver(observer)
+        return {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                lifecycle.removeObserver(observer)
+            } else {
+                Handler(Looper.getMainLooper()).post { lifecycle.removeObserver(observer) }
+            }
+        }
+    }
+}
+
 /**
  * 应用生物识别锁控制器，1:1 复刻 iOS AppLock.swift 规则：
  * - 打开 App 锁定、多久后锁定（立即/1分/5分/15分）、允许授权前验证、完全访问前验证
  * - 切后台/进入最近任务前 0.2s 平滑模糊遮罩，自身弹生物识别时不模糊
  * - 离开终端超过 5 分钟再回来需要重新解锁
  */
-class AppLockController(context: Context) {
-    private val prefs = context.getSharedPreferences("kettu_lock_prefs", Context.MODE_PRIVATE)
+class AppLockController internal constructor(
+    private val prefs: AppLockPrefs,
+    private val authenticateOutcome: (
+        activity: FragmentActivity?,
+        title: String,
+        subtitle: String?,
+        onResult: (BiometricAuthOutcome) -> Unit,
+    ) -> Unit = { activity, title, subtitle, onResult ->
+        if (activity == null) {
+            onResult(BiometricAuthOutcome.Unavailable(needsDeviceSetup = false))
+        } else {
+            BiometricHelper.authenticateOutcome(activity, title, subtitle, onResult)
+        }
+    },
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val resolvePromptHost: (() -> PromptHost?)? = null,
+) {
+    constructor(context: Context) : this(prefs = SharedPrefsAppLockPrefs(context))
 
-    private val _lockApp = MutableStateFlow(prefs.getBoolean("lockApp", false))
+    companion object {
+        internal const val PREFS_NAME = "kettu_lock_prefs"
+        internal const val KEY_LOCK_APP = "lockApp"
+        internal const val KEY_LOCK_DELAY_SECONDS = "lockDelaySeconds"
+        internal const val KEY_CONFIRM_APPROVALS = "confirmApprovals"
+        internal const val KEY_CONFIRM_FULL_ACCESS = "confirmFullAccess"
+
+        /**
+         * Reads whether external allow actions (notifications, Live Updates, widgets) must open
+         * and unlock Kettu first, using the live [AppLockController] when initialized and falling
+         * back to persisted preferences in background/widget contexts.
+         */
+        fun requiresUnlockToAllowExternally(context: Context): Boolean {
+            val live = (context.applicationContext as? KettuApplication)?.appModel?.lock
+            if (live != null) return live.requiresUnlockToAllowExternally
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return requiresUnlockToAllowExternally(
+                lockApp = prefs.getBoolean(KEY_LOCK_APP, false),
+                confirmApprovals = prefs.getBoolean(KEY_CONFIRM_APPROVALS, false),
+            )
+        }
+    }
+
+    private val _lockApp = MutableStateFlow(prefs.getBoolean(KEY_LOCK_APP, false))
     val lockApp: StateFlow<Boolean> = _lockApp.asStateFlow()
 
-    private val _lockDelaySeconds = MutableStateFlow(prefs.getInt("lockDelaySeconds", 60))
+    private val _lockDelaySeconds = MutableStateFlow(prefs.getInt(KEY_LOCK_DELAY_SECONDS, 60))
     val lockDelaySeconds: StateFlow<Int> = _lockDelaySeconds.asStateFlow()
 
-    private val _confirmApprovals = MutableStateFlow(prefs.getBoolean("confirmApprovals", false))
+    private val _confirmApprovals = MutableStateFlow(prefs.getBoolean(KEY_CONFIRM_APPROVALS, false))
     val confirmApprovals: StateFlow<Boolean> = _confirmApprovals.asStateFlow()
 
-    private val _confirmFullAccess = MutableStateFlow(prefs.getBoolean("confirmFullAccess", false))
+    private val _confirmFullAccess = MutableStateFlow(prefs.getBoolean(KEY_CONFIRM_FULL_ACCESS, false))
     val confirmFullAccess: StateFlow<Boolean> = _confirmFullAccess.asStateFlow()
 
     private val _locked = MutableStateFlow(_lockApp.value)
@@ -356,6 +767,17 @@ class AppLockController(context: Context) {
 
     private val _obscured = MutableStateFlow(false)
     val obscured: StateFlow<Boolean> = _obscured.asStateFlow()
+
+    private val _lockFailure = MutableStateFlow<AppLockFailure?>(null)
+    val lockFailure: StateFlow<AppLockFailure?> = _lockFailure.asStateFlow()
+
+    /** Optional hook invoked when a sensitive action verification cannot proceed due to an unavailable or failed check. */
+    @Volatile
+    var onAuthFailure: ((AppLockFailure) -> Unit)? = null
+
+    /** Whether allowing a request from outside the app requires opening and unlocking Kettu first. */
+    val requiresUnlockToAllowExternally: Boolean
+        get() = requiresUnlockToAllowExternally(_lockApp.value, _confirmApprovals.value)
 
     /** Current visual cover state (`LOCKED` takes precedence over multitasking `BLURRED`). */
     val cover: AppLockCover
@@ -365,65 +787,225 @@ class AppLockController(context: Context) {
             else -> AppLockCover.CLEAR
         }
 
-    private var leftForegroundAtMs: Long = 0L
-    private var authenticatingInternal = false
+    private class PendingPrompt(
+        val id: Long,
+        val host: PromptHost?,
+        val onAbandoned: () -> Unit,
+    ) {
+        var removeDestroyObserver: (() -> Unit)? = null
+        var armed: Boolean = false
+        var settled: Boolean = false
+    }
+
+    private val promptStateLock = Any()
+    private var nextPromptId: Long = 0L
+    private var activePrompt: PendingPrompt? = null
+
+    private var leftForegroundAtMs: Long? = null
     private var terminalLeftAtMs: Long = 0L
     private var terminalUnlocked = true
     private var promptActivity: WeakReference<FragmentActivity>? = null
     private val verifying = Mutex()
 
+    private fun pruneStalePrompt() {
+        val stale = synchronized(promptStateLock) {
+            val current = activePrompt
+            if (current != null && current.host != null && !current.host.isAlive() && !current.settled) {
+                activePrompt = null
+                current.settled = true
+                current
+            } else {
+                null
+            }
+        } ?: return
+        stale.removeDestroyObserver?.invoke()
+        stale.removeDestroyObserver = null
+        if (stale.armed) stale.onAbandoned()
+    }
+
+    /**
+     * Registers a new prompt bound to [host] if no live prompt is already showing.
+     * Returns the assigned prompt token, or null if a live prompt is already active or [host] is destroyed.
+     */
+    private fun beginPrompt(host: PromptHost?, onAbandoned: () -> Unit): Long? {
+        pruneStalePrompt()
+        if (host != null && !host.isAlive()) return null
+        val prompt = synchronized(promptStateLock) {
+            if (activePrompt != null) return null
+            val created = PendingPrompt(id = ++nextPromptId, host = host, onAbandoned = onAbandoned)
+            if (host == null) created.armed = true
+            activePrompt = created
+            created
+        }
+        if (host != null) {
+            val removeObserver = host.observeDestroy { abandonPrompt(prompt.id) }
+            val stillValid = synchronized(promptStateLock) {
+                if (prompt.settled || !host.isAlive()) {
+                    if (activePrompt?.id == prompt.id) activePrompt = null
+                    prompt.settled = true
+                    false
+                } else {
+                    prompt.removeDestroyObserver = removeObserver
+                    prompt.armed = true
+                    true
+                }
+            }
+            if (!stillValid) {
+                removeObserver()
+                return null
+            }
+        }
+        return prompt.id
+    }
+
+    /** Marks [promptId] finished if it is still the active prompt; returns false for stale or late callbacks. */
+    private fun completePrompt(promptId: Long): Boolean {
+        val finished = synchronized(promptStateLock) {
+            val current = activePrompt
+            if (current != null && current.id == promptId && !current.settled) {
+                activePrompt = null
+                current.settled = true
+                current
+            } else {
+                null
+            }
+        } ?: return false
+        finished.removeDestroyObserver?.invoke()
+        finished.removeDestroyObserver = null
+        return true
+    }
+
+    /** Clears [promptId] without invoking its abandonment callback (for coroutine cancellation or throw). */
+    private fun clearPrompt(promptId: Long) {
+        completePrompt(promptId)
+    }
+
+    /** Clears [promptId] when its host activity is destroyed and notifies its caller. */
+    private fun abandonPrompt(promptId: Long) {
+        val abandoned = synchronized(promptStateLock) {
+            val current = activePrompt
+            if (current != null && current.id == promptId && !current.settled) {
+                activePrompt = null
+                current.settled = true
+                current
+            } else {
+                null
+            }
+        } ?: return
+        abandoned.removeDestroyObserver?.invoke()
+        abandoned.removeDestroyObserver = null
+        if (abandoned.armed) abandoned.onAbandoned()
+    }
+
     fun setLockApp(on: Boolean) {
         _lockApp.value = on
-        prefs.edit().putBoolean("lockApp", on).apply()
-        if (!on) _locked.value = false
+        prefs.putBoolean(KEY_LOCK_APP, on)
+        if (!on) {
+            _locked.value = false
+            _lockFailure.value = null
+        }
     }
 
     fun setLockDelaySeconds(seconds: Int) {
         _lockDelaySeconds.value = seconds
-        prefs.edit().putInt("lockDelaySeconds", seconds).apply()
+        prefs.putInt(KEY_LOCK_DELAY_SECONDS, seconds)
     }
 
     fun setConfirmApprovals(on: Boolean) {
         _confirmApprovals.value = on
-        prefs.edit().putBoolean("confirmApprovals", on).apply()
+        prefs.putBoolean(KEY_CONFIRM_APPROVALS, on)
     }
 
     fun setConfirmFullAccess(on: Boolean) {
         _confirmFullAccess.value = on
-        prefs.edit().putBoolean("confirmFullAccess", on).apply()
+        prefs.putBoolean(KEY_CONFIRM_FULL_ACCESS, on)
+    }
+
+    fun clearLockFailure() {
+        _lockFailure.value = null
     }
 
     fun onEnterBackground() {
-        if (authenticatingInternal) return
-        leftForegroundAtMs = System.currentTimeMillis()
-        if (_lockApp.value) _obscured.value = true
+        if (leftForegroundAtMs == null) leftForegroundAtMs = nowMs()
+        if (!_lockApp.value) return
+        pruneStalePrompt()
+        val pending = synchronized(promptStateLock) { activePrompt?.id }
+        // The lock screen already covers a device-credential unlock. An approval does not.
+        if (_locked.value && pending != null) return
+        _obscured.value = true
+        if (pending != null) abandonPrompt(pending)
     }
 
     fun onEnterForeground() {
-        _obscured.value = false
-        if (!_lockApp.value) return
-        if (leftForegroundAtMs > 0L) {
-            val elapsedSec = (System.currentTimeMillis() - leftForegroundAtMs) / 1000L
-            if (elapsedSec >= _lockDelaySeconds.value) {
-                _locked.value = true
-            }
+        val leftAt = leftForegroundAtMs
+        leftForegroundAtMs = null
+        if (_lockApp.value && leftAt != null) {
+            val elapsed = nowMs() - leftAt
+            if (elapsed < 0 || elapsed >= _lockDelaySeconds.value * 1000L) _locked.value = true
         }
+        _obscured.value = false
     }
 
     fun unlock(activity: FragmentActivity, title: String, onUnlocked: () -> Unit = {}) {
-        authenticatingInternal = true
-        BiometricHelper.authenticate(activity, title) { ok ->
-            authenticatingInternal = false
-            if (ok) {
-                _locked.value = false
-                onUnlocked()
+        unlockInternal(ActivityPromptHost(activity), title, onUnlocked)
+    }
+
+    internal fun unlockInternal(host: PromptHost?, title: String, onUnlocked: () -> Unit = {}) {
+        val promptId = beginPrompt(host = host, onAbandoned = {}) ?: return
+        try {
+            authenticateOutcome(host?.activity, title, null) { outcome ->
+                if (!completePrompt(promptId)) return@authenticateOutcome
+                when (outcome) {
+                    BiometricAuthOutcome.Confirmed -> {
+                        _lockFailure.value = null
+                        if (_lockApp.value && leftForegroundAtMs != null) _obscured.value = true
+                        _locked.value = false
+                        onUnlocked()
+                    }
+                    BiometricAuthOutcome.Cancelled -> {
+                        _lockFailure.value = null
+                    }
+                    is BiometricAuthOutcome.Unavailable,
+                    is BiometricAuthOutcome.Failed,
+                    -> {
+                        _lockFailure.value = failureForUnlockOutcome(outcome)
+                    }
+                }
             }
+        } catch (t: Throwable) {
+            clearPrompt(promptId)
+            throw t
         }
     }
 
-    fun verifySensitiveAction(activity: FragmentActivity, title: String, onVerified: () -> Unit) {
-        confirmSensitiveAction(activity = activity, title = title) { ok ->
-            if (ok) onVerified()
+    fun verifySensitiveAction(
+        activity: FragmentActivity,
+        title: String,
+        onFailure: (AppLockFailure) -> Unit = {},
+        onVerified: () -> Unit,
+    ) {
+        verifySensitiveActionInternal(ActivityPromptHost(activity), title, onFailure, onVerified)
+    }
+
+    internal fun verifySensitiveActionInternal(
+        host: PromptHost?,
+        title: String,
+        onFailure: (AppLockFailure) -> Unit = {},
+        onVerified: () -> Unit,
+    ) {
+        confirmSensitiveActionOutcomeInternal(host = host, title = title) { outcome ->
+            when (outcome) {
+                BiometricAuthOutcome.Confirmed -> onVerified()
+                BiometricAuthOutcome.Cancelled -> Unit
+                is BiometricAuthOutcome.Unavailable,
+                is BiometricAuthOutcome.Failed,
+                -> {
+                    failureForAuthOutcome(outcome)?.let { failure ->
+                        onFailure(failure)
+                        onAuthFailure?.invoke(failure)
+                    }
+                }
+            }
         }
     }
 
@@ -434,10 +1016,40 @@ class AppLockController(context: Context) {
         subtitle: String? = null,
         onResult: (Boolean) -> Unit,
     ) {
-        authenticatingInternal = true
-        BiometricHelper.authenticate(activity, title, subtitle) { ok ->
-            authenticatingInternal = false
-            onResult(ok)
+        confirmSensitiveActionOutcomeInternal(ActivityPromptHost(activity), title, subtitle) { outcome ->
+            onResult(outcome is BiometricAuthOutcome.Confirmed)
+        }
+    }
+
+    /** Prompts biometric or device credential authentication and delivers the full [BiometricAuthOutcome]. */
+    fun confirmSensitiveActionOutcome(
+        activity: FragmentActivity,
+        title: String,
+        subtitle: String? = null,
+        onResult: (BiometricAuthOutcome) -> Unit,
+    ) {
+        confirmSensitiveActionOutcomeInternal(ActivityPromptHost(activity), title, subtitle, onResult)
+    }
+
+    internal fun confirmSensitiveActionOutcomeInternal(
+        host: PromptHost?,
+        title: String,
+        subtitle: String? = null,
+        onResult: (BiometricAuthOutcome) -> Unit,
+    ) {
+        val promptId = beginPrompt(host = host, onAbandoned = { onResult(BiometricAuthOutcome.Cancelled) })
+        if (promptId == null) {
+            onResult(BiometricAuthOutcome.Cancelled)
+            return
+        }
+        try {
+            authenticateOutcome(host?.activity, title, subtitle) { outcome ->
+                if (!completePrompt(promptId)) return@authenticateOutcome
+                onResult(outcome)
+            }
+        } catch (t: Throwable) {
+            clearPrompt(promptId)
+            throw t
         }
     }
 
@@ -448,6 +1060,7 @@ class AppLockController(context: Context) {
 
     fun detach(activity: FragmentActivity) {
         if (promptActivity?.get() === activity) promptActivity = null
+        pruneStalePrompt()
     }
 
     /** Whether an answer that allows a request may go: at once, unless the user asked to verify first. */
@@ -463,34 +1076,73 @@ class AppLockController(context: Context) {
     private suspend fun verify(title: String): Boolean = withContext(Dispatchers.Main.immediate) {
         verifying.withLock {
             // Without Kettu on screen there is no prompt to show, so nothing that needs one goes.
-            val activity = promptActivity?.get()
+            val host = resolvePromptHost?.invoke() ?: promptActivity?.get()
                 ?.takeIf { it.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
+                ?.let(::ActivityPromptHost)
                 ?: return@withLock false
-            suspendCancellableCoroutine { cont ->
-                authenticatingInternal = true
-                BiometricHelper.authenticate(activity, title) { ok ->
-                    authenticatingInternal = false
-                    if (cont.isActive) cont.resume(ok)
+            if (!host.isAlive()) return@withLock false
+            val outcome = suspendCancellableCoroutine { cont ->
+                val promptId = beginPrompt(
+                    host = host,
+                    onAbandoned = { if (cont.isActive) cont.resume(BiometricAuthOutcome.Cancelled) },
+                )
+                if (promptId == null) {
+                    if (cont.isActive) cont.resume(BiometricAuthOutcome.Cancelled)
+                    return@suspendCancellableCoroutine
+                }
+                cont.invokeOnCancellation { clearPrompt(promptId) }
+                try {
+                    authenticateOutcome(host.activity, title, null) { res ->
+                        if (!completePrompt(promptId)) return@authenticateOutcome
+                        if (cont.isActive) cont.resume(res)
+                    }
+                } catch (t: Throwable) {
+                    clearPrompt(promptId)
+                    throw t
+                }
+            }
+            when (outcome) {
+                BiometricAuthOutcome.Confirmed -> true
+                BiometricAuthOutcome.Cancelled -> false
+                is BiometricAuthOutcome.Unavailable,
+                is BiometricAuthOutcome.Failed,
+                -> {
+                    failureForAuthOutcome(outcome)?.let { onAuthFailure?.invoke(it) }
+                    false
                 }
             }
         }
     }
 
     fun onLeaveTerminal() {
-        terminalLeftAtMs = System.currentTimeMillis()
+        terminalLeftAtMs = nowMs()
     }
 
     fun isTerminalLocked(): Boolean {
         if (!terminalUnlocked) return true
-        if (terminalLeftAtMs > 0L && System.currentTimeMillis() - terminalLeftAtMs > 5 * 60_000L) {
+        if (terminalLeftAtMs > 0L && nowMs() - terminalLeftAtMs > 5 * 60_000L) {
             terminalUnlocked = false
             return true
         }
         return false
     }
 
-    fun unlockTerminal(activity: FragmentActivity, title: String, onDone: () -> Unit) {
-        verifySensitiveAction(activity, title) {
+    fun unlockTerminal(
+        activity: FragmentActivity,
+        title: String,
+        onFailure: (AppLockFailure) -> Unit = {},
+        onDone: () -> Unit,
+    ) {
+        unlockTerminalInternal(ActivityPromptHost(activity), title, onFailure, onDone)
+    }
+
+    internal fun unlockTerminalInternal(
+        host: PromptHost?,
+        title: String,
+        onFailure: (AppLockFailure) -> Unit = {},
+        onDone: () -> Unit,
+    ) {
+        verifySensitiveActionInternal(host, title, onFailure = onFailure) {
             terminalUnlocked = true
             terminalLeftAtMs = 0L
             onDone()
@@ -591,7 +1243,7 @@ internal fun packDiagnosticBundle(
         .take(MAX_REPORT_SCREENSHOTS)
     for (shot in validScreenshots) {
         require(shot.bytes.size <= MAX_REPORT_SCREENSHOT_BYTES) {
-            "Screenshot attachment exceeds $MAX_REPORT_SCREENSHOT_BYTES bytes (${shot.bytes.size})"
+            "Screenshot attachment exceeds $MAX_REPORT_SCREENSHOT_BYTES bytes (${shot.bytes.size})" // not a count: a limit
         }
     }
 

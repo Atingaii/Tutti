@@ -3,7 +3,6 @@ package sh.kettu.kit.client
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
@@ -15,9 +14,10 @@ import sh.kettu.kit.model.SessionSwarmState
 import sh.kettu.kit.model.SwarmBadgeSummary
 import sh.kettu.kit.model.SwarmMemberInfo
 import sh.kettu.kit.model.SwarmSnapshot
+import sh.kettu.kit.model.UserContent
 
 /**
- * Swarm RPC helpers reading from `sessions.snapshot`, `sessions.list`, and `sessions.send`
+ * Swarm RPC helpers built on `sessions.snapshot`, `sessions.list`, and `sessions.queue`
  * (1:1 parity with iOS `HostClient+Swarm.swift`).
  */
 
@@ -89,13 +89,15 @@ suspend fun HostClient.sessionSwarmBadges(): Map<String, SwarmBadgeSummary> {
         val obj = el as? JsonObject ?: continue
         val id = obj.str("id") ?: continue
         val swarmEl = obj["swarm"] as? JsonObject ?: continue
-        val active = swarmEl.int("active")
-        val total = swarmEl.int("total")
+        val active = swarmEl.int("activeCount") ?: swarmEl.int("active")
+        val total = swarmEl.int("totalCount") ?: swarmEl.int("total")
         if (active != null && total != null) {
             badges[id] = SwarmBadgeSummary(
                 active = active,
                 total = total,
                 title = swarmEl.str("title"),
+                postCount = swarmEl.int("postCount") ?: 0,
+                waitingApprovalCount = swarmEl.int("waitingApprovalCount") ?: 0,
             )
         } else {
             val snap = runCatching { ModelJson.decodeFromJsonElement<SwarmSnapshot>(swarmEl) }.getOrNull()
@@ -107,29 +109,19 @@ suspend fun HostClient.sessionSwarmBadges(): Map<String, SwarmBadgeSummary> {
     return badges
 }
 
-/** Sends a direct message into a swarm member's own session via `sessions.send`. */
+/**
+ * Sends a direct message into a swarm member's own session via `sessions.queue`
+ * (sends immediately when idle, or queues safely behind a running turn without busy conflicts).
+ */
 suspend fun HostClient.sendSwarmDirectMessage(
     memberSessionId: String,
     text: String,
 ) {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return
-    send(
-        "sessions.send",
-        buildJsonObject {
-            put("sessionId", memberSessionId)
-            put(
-                "content",
-                JsonArray(
-                    listOf(
-                        buildJsonObject {
-                            put("type", "text")
-                            put("text", trimmed)
-                        },
-                    ),
-                ),
-            )
-        },
+    queue(
+        sessionId = memberSessionId,
+        content = listOf(UserContent.Text(trimmed)),
     )
 }
 

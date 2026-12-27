@@ -1,18 +1,75 @@
 package cn.sparkon.tutti.ui.artifacts
 
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebStorage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
+import cn.sparkon.tutti.ui.common.DISABLE_WEBRTC_INLINE_SCRIPT
+import cn.sparkon.tutti.ui.common.injectSandboxedHtmlHead
+import cn.sparkon.tutti.ui.common.isSafeInlinePreviewScheme
+import cn.sparkon.tutti.ui.common.sandboxSecurityHeaders
 import sh.kettu.kit.model.ArtifactPaths
 import sh.kettu.kit.model.ArtifactRuntime
 import sh.kettu.kit.model.ArtifactSource
 import sh.kettu.kit.model.Artifacts
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** Artifact 本地沙箱虚拟域名（不走外网 DNS，所有请求均由 WebViewClient 拦截）。 */
-internal const val ARTIFACT_SANDBOX_HOST: String = "kettu-artifact.local"
+/** Prefix for per-artifact virtual HTTPS origins (`kettu-art-<26hex>.local`). */
+internal const val ARTIFACT_SANDBOX_HOST_PREFIX: String = "kettu-art-"
+
+private const val ARTIFACT_HEX_CHARS = "0123456789abcdef"
+
+/** Allowlisted HTTPS CDN hosts matching desktop `ARTIFACT_CDNS` and iOS `ArtifactWeb.ruleList()`. */
+internal val ALLOWED_ARTIFACT_CDN_HOSTS: Set<String> = Artifacts.CDNS
+    .mapNotNull { origin ->
+        origin.removePrefix("https://").substringBefore('/').lowercase(Locale.ROOT).takeIf { it.isNotEmpty() }
+    }
+    .toSet()
+
+/**
+ * Derives a deterministic, per-(hostId, artifactId) virtual HTTPS hostname (`kettu-art-<26hex>.local`).
+ *
+ * Distinct artifacts (and identical artifact IDs on different computers) receive distinct origins
+ * under the single-label `.local` TLD, isolating `localStorage`, `IndexedDB`, caches, and cookies
+ * across artifacts while keeping an artifact's own storage intact when reopened or updated.
+ */
+internal fun artifactSandboxHost(hostId: String, artifactId: String): String {
+    val scope = if (hostId.isBlank()) artifactId else "$hostId:$artifactId"
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(scope.toByteArray(StandardCharsets.UTF_8))
+    val hex = buildString(26) {
+        for (i in 0 until 13) {
+            val b = digest[i].toInt() and 0xFF
+            append(ARTIFACT_HEX_CHARS[b ushr 4])
+            append(ARTIFACT_HEX_CHARS[b and 0x0F])
+        }
+    }
+    return "$ARTIFACT_SANDBOX_HOST_PREFIX$hex.local"
+}
+
+/** Returns the virtual HTTPS origin (`https://kettu-art-<26hex>.local`) for an artifact. */
+internal fun artifactSandboxOrigin(hostId: String, artifactId: String): String =
+    "https://${artifactSandboxHost(hostId, artifactId)}"
+
+/** Deletes WebView DOM storage persisted for a single artifact origin without affecting others. */
+internal fun clearArtifactWebStorage(hostId: String, artifactId: String) {
+    val origin = artifactSandboxOrigin(hostId, artifactId)
+    val task = Runnable {
+        runCatching { WebStorage.getInstance().deleteOrigin(origin) }
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) {
+        task.run()
+    } else {
+        Handler(Looper.getMainLooper()).post(task)
+    }
+}
 
 /**
  * 具备并发去重（in-flight coalescing）能力的同 Artifact 文件加载缓存。
@@ -76,22 +133,27 @@ internal fun artifactResponseEncoding(mimeType: String): String? {
     }
 }
 
-/** 构造 Artifact 虚拟 HTTPS URL。 */
-internal fun buildArtifactSandboxUrl(version: Int, entryPath: String): String {
+/** Builds the virtual HTTPS sandbox URL for an artifact version and entry path on [sandboxHost]. */
+internal fun buildArtifactSandboxUrl(
+    sandboxHost: String,
+    version: Int,
+    entryPath: String,
+): String {
     val clean = entryPath.trimStart('/').ifEmpty { ArtifactPaths.ENTRY }
-    return "https://$ARTIFACT_SANDBOX_HOST${ArtifactPaths.urlPath(version, clean)}"
+    return "https://$sandboxHost${ArtifactPaths.urlPath(version, clean)}"
 }
 
-/** Artifact 主文档与静态资源的标准安全响应头。 */
-internal fun artifactSecurityHeaders(isHtml: Boolean): Map<String, String> = buildMap {
-    put("Referrer-Policy", "no-referrer")
-    put("Cache-Control", "no-store")
-    put("X-Content-Type-Options", "nosniff")
-    put("Cross-Origin-Resource-Policy", "same-origin")
-    if (isHtml) {
-        put("Content-Security-Policy", Artifacts.contentSecurityPolicy)
-    }
-}
+/** Builds the per-artifact virtual HTTPS sandbox URL for `(hostId, artifactId, version, entryPath)`. */
+internal fun buildArtifactSandboxUrl(
+    hostId: String,
+    artifactId: String,
+    version: Int,
+    entryPath: String,
+): String = buildArtifactSandboxUrl(artifactSandboxHost(hostId, artifactId), version, entryPath)
+
+/** Standard security response headers for artifact HTML documents and static resources. */
+internal fun artifactSecurityHeaders(isHtml: Boolean): Map<String, String> =
+    sandboxSecurityHeaders(csp = if (isHtml) Artifacts.contentSecurityPolicy else null)
 
 private val VIEWPORT_META_REGEX = Regex(
     """<meta\b[^>]*\bname\s*=\s*["']?viewport["']?[^>]*>""",
@@ -160,7 +222,12 @@ internal fun prepareSandboxedArtifactHtml(
         })();</script>
     """.trimIndent()
 
-    val withBridge = Artifacts.withHeadStart(marked, bridgeShim)
+    val headStartMarkup = """<meta http-equiv="x-dns-prefetch-control" content="off">$DISABLE_WEBRTC_INLINE_SCRIPT$bridgeShim"""
+    val withBridge = injectSandboxedHtmlHead(
+        html = marked,
+        headContent = headStartMarkup,
+        fragmentHeadPrefix = """<meta charset="utf-8">""",
+    )
     return if (targetViewportWidth != null && targetViewportWidth > 0) {
         applyArtifactViewportMeta(
             html = withBridge,
@@ -341,30 +408,126 @@ internal sealed interface ArtifactInterceptPlan {
     data object PassThrough : ArtifactInterceptPlan
 }
 
-/** 解析 WebView 请求对应的沙箱拦截计划。 */
+/** Resolves the WebView request interception plan for an artifact on [expectedHost]. */
 internal fun planArtifactIntercept(
     scheme: String?,
     host: String?,
     encodedPath: String?,
+    expectedHost: String,
     expectedVersion: Int,
     expectedEntryPath: String,
+    port: Int = -1,
+    userInfo: String? = null,
 ): ArtifactInterceptPlan {
-    val lowerScheme = scheme?.lowercase()
-    if (lowerScheme == "file" || lowerScheme == "content") {
-        return ArtifactInterceptPlan.Forbidden
-    }
-    if (host != ARTIFACT_SANDBOX_HOST) {
+    val lowerScheme = scheme?.lowercase(Locale.ROOT) ?: return ArtifactInterceptPlan.Forbidden
+    if (isSafeInlinePreviewScheme(lowerScheme)) {
         return ArtifactInterceptPlan.PassThrough
     }
-    val rawPath = encodedPath.orEmpty()
-    if (rawPath == "/favicon.ico") {
-        return ArtifactInterceptPlan.LocalEmpty(204, "No Content")
+    if (lowerScheme != "https") {
+        return ArtifactInterceptPlan.Forbidden
     }
-    val served = ArtifactPaths.served(rawPath)
-        ?: return ArtifactInterceptPlan.LocalEmpty(404, "Not Found")
-    val cleanEntry = expectedEntryPath.trimStart('/').ifEmpty { ArtifactPaths.ENTRY }
-    if (served.version == expectedVersion && served.path == cleanEntry) {
-        return ArtifactInterceptPlan.MainDocument
+    val lowerHost = host?.lowercase(Locale.ROOT) ?: return ArtifactInterceptPlan.Forbidden
+    val standardHttpsPort = port == -1 || port == 443
+    if (!standardHttpsPort || !userInfo.isNullOrEmpty()) {
+        return ArtifactInterceptPlan.Forbidden
     }
-    return ArtifactInterceptPlan.StaticFile(served.version, served.path)
+    if (lowerHost == expectedHost.lowercase(Locale.ROOT)) {
+        val rawPath = encodedPath.orEmpty()
+        if (rawPath == "/favicon.ico") {
+            return ArtifactInterceptPlan.LocalEmpty(204, "No Content")
+        }
+        val served = ArtifactPaths.served(rawPath)
+            ?: return ArtifactInterceptPlan.LocalEmpty(404, "Not Found")
+        val cleanEntry = expectedEntryPath.trimStart('/').ifEmpty { ArtifactPaths.ENTRY }
+        if (served.version == expectedVersion && served.path == cleanEntry) {
+            return ArtifactInterceptPlan.MainDocument
+        }
+        return ArtifactInterceptPlan.StaticFile(served.version, served.path)
+    }
+    return if (lowerHost in ALLOWED_ARTIFACT_CDN_HOSTS) {
+        ArtifactInterceptPlan.PassThrough
+    } else {
+        ArtifactInterceptPlan.Forbidden
+    }
+}
+
+/** Returns true when a navigation URI stays on the artifact's own virtual origin. */
+internal fun isSameArtifactOriginUri(
+    scheme: String?,
+    host: String?,
+    port: Int,
+    userInfo: String?,
+    expectedHost: String,
+): Boolean =
+    scheme.equals("https", ignoreCase = true) &&
+        host.equals(expectedHost, ignoreCase = true) &&
+        (port == -1 || port == 443) &&
+        userInfo.isNullOrEmpty()
+
+/**
+ * Document load identity for a sandboxed artifact WebView.
+ * Excludes container width so rotation, fold state changes, and split-screen resizing only update
+ * zoom/scale instead of reloading the page and losing scroll or JavaScript state.
+ */
+internal data class SandboxedArtifactLoadKey(
+    val renderRecoveryNonce: Int,
+    val sandboxHost: String,
+    val version: Int,
+    val entryPath: String,
+    val targetViewportWidth: Int?,
+    val preparedHtml: String,
+)
+
+/** Action plan for an incremental WebView `update` pass in `SandboxedArtifactWebView`. */
+internal data class SandboxedArtifactWebUpdate(
+    val shouldReload: Boolean,
+    val shouldUpdateScale: Boolean,
+)
+
+/** Builds the reload key for a sandboxed artifact page independently of container width. */
+internal fun buildSandboxedArtifactLoadKey(
+    renderRecoveryNonce: Int,
+    sandboxHost: String,
+    version: Int,
+    entryPath: String,
+    targetViewportWidth: Int?,
+    preparedHtml: String,
+): SandboxedArtifactLoadKey = SandboxedArtifactLoadKey(
+    renderRecoveryNonce = renderRecoveryNonce,
+    sandboxHost = sandboxHost,
+    version = version,
+    entryPath = entryPath.trimStart('/').ifEmpty { ArtifactPaths.ENTRY },
+    targetViewportWidth = targetViewportWidth?.takeIf { it > 0 },
+    preparedHtml = preparedHtml,
+)
+
+/**
+ * Computes the WebView `setInitialScale` percentage for a sandboxed artifact page.
+ * Returns `0` when [targetViewportWidth] is unset (responsive mobile viewport), otherwise scales
+ * [targetViewportWidth] into [containerWidthPx], clamped to `[10, 400]`.
+ */
+internal fun computeSandboxedArtifactInitialScale(
+    containerWidthPx: Int,
+    targetViewportWidth: Int?,
+): Int {
+    val target = targetViewportWidth?.takeIf { it > 0 } ?: return 0
+    val safeWidth = containerWidthPx.coerceAtLeast(1)
+    return ((safeWidth * 100f) / target.toFloat())
+        .roundToInt()
+        .coerceIn(10, 400)
+}
+
+/** Decides whether a sandboxed artifact WebView update should reload the URL and/or update scale. */
+internal fun planSandboxedArtifactWebUpdate(
+    lastLoadedKey: SandboxedArtifactLoadKey?,
+    lastAppliedScale: Int?,
+    nextLoadKey: SandboxedArtifactLoadKey,
+    nextScalePct: Int,
+): SandboxedArtifactWebUpdate {
+    val shouldReload = lastLoadedKey != nextLoadKey
+    val shouldUpdateScale = shouldReload || lastAppliedScale != nextScalePct
+    return SandboxedArtifactWebUpdate(
+        shouldReload = shouldReload,
+        shouldUpdateScale = shouldUpdateScale,
+    )
 }

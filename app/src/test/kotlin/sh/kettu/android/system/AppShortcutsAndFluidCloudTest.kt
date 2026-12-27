@@ -93,6 +93,40 @@ class AppShortcutsAndFluidCloudTest {
     }
 
     @Test
+    fun `Fluid Cloud RUNNING preview aligns collapsed capsule step ratio with expanded card step copy`() {
+        val runningEn = resolveFluidCloudPreviewSpec(
+            tab = FluidCloudPreviewTab.RUNNING,
+            redacted = false,
+            requireBiometricForAllow = false,
+            isChinese = false,
+        )
+        assertEquals("3/5", runningEn.capsuleText)
+        assertTrue(runningEn.body.startsWith("Step 3/5 · "))
+        assertTrue(runningEn.showSegmentedBar)
+
+        val runningZh = resolveFluidCloudPreviewSpec(
+            tab = FluidCloudPreviewTab.RUNNING,
+            redacted = false,
+            requireBiometricForAllow = false,
+            isChinese = true,
+        )
+        assertEquals("3/5", runningZh.capsuleText)
+        assertTrue(runningZh.body.startsWith("第 3/5 步 · "))
+        assertTrue(runningZh.showSegmentedBar)
+
+        val runningRedacted = resolveFluidCloudPreviewSpec(
+            tab = FluidCloudPreviewTab.RUNNING,
+            redacted = true,
+            requireBiometricForAllow = false,
+            isChinese = true,
+        )
+        assertEquals("01:42", runningRedacted.capsuleText)
+        assertFalse(runningRedacted.body.contains("3/5"))
+        assertFalse(runningRedacted.showSegmentedBar)
+        assertFalse(runningRedacted.showIndeterminateBar)
+    }
+
+    @Test
     fun `Live Updates multi-waiting state exposes Deny and Allow once plus View all requests`() {
         val state = LiveUpdateState(
             phase = LiveUpdatePhase.WAITING,
@@ -109,6 +143,7 @@ class AppShortcutsAndFluidCloudTest {
                 requestId = "req-1",
                 optionId = "allow_once",
             ),
+            leadApprovalSummary = "pnpm test",
             leadApprovalIsDestructive = false,
             redacted = false,
             requireBiometricForAllow = false,
@@ -157,12 +192,43 @@ class AppShortcutsAndFluidCloudTest {
         assertEquals("blog.example.com/streaks-midnight", preview.subtitle)
 
         assertEquals(
-            "Use this for the midnight case\nhttps://blog.example.com/streaks-midnight/",
+            "Use this for the midnight case\nWhy streaks break at midnight\nhttps://blog.example.com/streaks-midnight/",
             buildSharedDraftText("Use this for the midnight case", preview),
         )
         assertEquals(
-            "https://blog.example.com/streaks-midnight/",
+            "Why streaks break at midnight\nhttps://blog.example.com/streaks-midnight/",
             buildSharedDraftText("   ", preview),
+        )
+        assertEquals(
+            "Why streaks break at midnight — check this\nhttps://blog.example.com/streaks-midnight/",
+            buildSharedDraftText("Why streaks break at midnight — check this", preview),
+        )
+        assertEquals(
+            "Why streaks break at midnight\nSee https://blog.example.com/streaks-midnight/",
+            buildSharedDraftText("See https://blog.example.com/streaks-midnight/", preview),
+        )
+        val noSubjectPreview = extractSharedLinkPreview(
+            rawText = "https://blog.example.com/streaks-midnight/",
+            subject = "   ",
+        )
+        assertNotNull(noSubjectPreview)
+        assertEquals("blog.example.com", noSubjectPreview!!.title)
+        assertEquals(
+            "https://blog.example.com/streaks-midnight/",
+            buildSharedDraftText("   ", noSubjectPreview),
+        )
+        assertEquals(
+            "Use this for the midnight case\nhttps://blog.example.com/streaks-midnight/",
+            buildSharedDraftText("Use this for the midnight case", noSubjectPreview),
+        )
+        val urlAsSubjectPreview = extractSharedLinkPreview(
+            rawText = "https://blog.example.com/streaks-midnight/",
+            subject = "https://blog.example.com/streaks-midnight/",
+        )
+        assertNotNull(urlAsSubjectPreview)
+        assertEquals(
+            "https://blog.example.com/streaks-midnight/",
+            buildSharedDraftText("", urlAsSubjectPreview),
         )
         assertNull(extractSharedLinkPreview("Some plain note text", "Subject"))
         assertEquals(

@@ -770,8 +770,6 @@ class OfficialBareIpRelayFixTest {
                             regions = service,
                             allowed = { true },
                             isSignedIn = { true },
-                            // Keep relay stagger well above Noise handshake latency on slower CI runners
-                            // so the direct route deterministically wins and opens the standby relay.
                             staggerMs = 2_000L,
                             open = { _, _ ->
                                 openCount.incrementAndGet()
@@ -825,6 +823,7 @@ class OfficialBareIpRelayFixTest {
                         relay = hostRelay,
                     )
                     service.seedHostRegions(directHost.id, listOf(shOrigin))
+                    val directOnline = CompletableDeferred<Unit>()
                     val standbyJoined = CompletableDeferred<Unit>()
                     val directHostEndRef = AtomicReference<MemoryTransport?>(null)
                     val allowDirect = AtomicBoolean(true)
@@ -845,6 +844,8 @@ class OfficialBareIpRelayFixTest {
                                 val (devEnd, hostEnd) = makePair()
                                 hostScope.launch {
                                     directReady.await()
+                                    // The first relay races the direct handshake regardless of relay stagger.
+                                    directOnline.await()
                                     serveHost(
                                         hostKey = hostKey,
                                         hostEnd = hostEnd,
@@ -872,6 +873,7 @@ class OfficialBareIpRelayFixTest {
                         withTimeout(10_000L) { channelStandby.connectionState.first { it is ConnectionState.Online } }
                         directReady.complete(Unit)
                         assertTrue(channelStandby.reachState.value is HostReach.Direct)
+                        directOnline.complete(Unit)
                         withTimeout(10_000L) { standbyJoined.await() }
 
                         // Upgrade region metadata to serial 3 while standby is idle, then drop direct transport to promote standby.

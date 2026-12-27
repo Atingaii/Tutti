@@ -29,6 +29,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,6 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +57,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import java.util.concurrent.atomic.AtomicBoolean
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
@@ -62,6 +68,7 @@ import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuRaise
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.common.ProjectIconPickerSheet
 import cn.sparkon.tutti.ui.common.kettuRaised
@@ -70,6 +77,65 @@ import sh.kettu.kit.model.FieldPatch
 import sh.kettu.kit.model.Project
 import sh.kettu.kit.model.ProjectIcon
 import sh.kettu.kit.model.ProjectRepository
+
+/** Normalized `projects.update` payload produced by [EditProjectSheet]. */
+internal data class EditProjectPatch(
+    val name: FieldPatch<String?>,
+    val folders: List<String>,
+    val icon: FieldPatch<ProjectIcon?>,
+    val ignoreRepositories: List<String>?,
+)
+
+/**
+ * Pure diff/patch helpers for [EditProjectSheet] (unit-tested directly on JVM).
+ * Sends `FieldPatch.Unchanged` for `icon` whenever the draft matches the project's current icon
+ * (via [ProjectIcon.equalsNormalized]) so editing name, folders, or ignored repositories never
+ * overwrites a desktop `kind: "image"` icon or re-uploads inline base64 `dataUrl` payloads.
+ */
+internal object EditProjectPatchLogic {
+    fun hasChanges(
+        initialName: String,
+        draftName: String,
+        initialIcon: ProjectIcon?,
+        draftIcon: ProjectIcon?,
+        iconEdited: Boolean,
+        initialFolders: List<String>,
+        draftFolders: List<String>,
+        initialIgnored: List<String>,
+        draftIgnored: List<String>,
+    ): Boolean {
+        val iconChanged = iconEdited && !ProjectIcon.equalsNormalized(initialIcon, draftIcon)
+        return draftName.trim() != initialName ||
+            iconChanged ||
+            draftFolders != initialFolders ||
+            draftIgnored != initialIgnored
+    }
+
+    fun buildPatch(
+        initialIcon: ProjectIcon?,
+        draftIcon: ProjectIcon?,
+        iconEdited: Boolean,
+        draftName: String,
+        draftFolders: List<String>,
+        initialIgnored: List<String>,
+        draftIgnored: List<String>,
+    ): EditProjectPatch {
+        val trimmed = draftName.trim()
+        val ignoredChanged = draftIgnored != initialIgnored
+        val iconPatch: FieldPatch<ProjectIcon?> =
+            if (!iconEdited || ProjectIcon.equalsNormalized(initialIcon, draftIcon)) {
+                FieldPatch.Unchanged
+            } else {
+                FieldPatch.Set(draftIcon)
+            }
+        return EditProjectPatch(
+            name = FieldPatch.Set(trimmed.ifEmpty { null }),
+            folders = draftFolders,
+            icon = iconPatch,
+            ignoreRepositories = if (ignoredChanged || draftIgnored.isNotEmpty()) draftIgnored else null,
+        )
+    }
+}
 
 /**
  * Desktop & iOS parity Edit project sheet (`g1-shell-edit-project` / `EditProjectSheet.swift`):
@@ -86,10 +152,15 @@ fun EditProjectSheet(
     host: HostModel,
     project: Project,
     onDismiss: () -> Unit,
+    isParentPageStillShowing: (() -> Boolean)? = null,
     onRemoved: (() -> Unit)? = null,
 ) {
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
+    val sheetActive = remember { AtomicBoolean(true) }
+    DisposableEffect(Unit) {
+        onDispose { sheetActive.set(false) }
+    }
     val hostState by host.state.collectAsState()
     val liveProject = remember(hostState.projects, project) {
         hostState.projects.firstOrNull { it.path == project.path } ?: project
@@ -105,11 +176,13 @@ fun EditProjectSheet(
     }
 
     var displayName by remember(project.path) { mutableStateOf(initialName) }
+    var iconEdited by remember(project.path) { mutableStateOf(false) }
     var draftIcon by remember(project.path) { mutableStateOf<ProjectIcon?>(project.icon) }
     var draftFolders by remember(project.path) { mutableStateOf(initialFolders) }
     var draftIgnored by remember(project.path) { mutableStateOf<List<String>>(emptyList()) }
     var initialIgnored by remember(project.path) { mutableStateOf<List<String>>(emptyList()) }
     var repositories by remember(project.path) { mutableStateOf(project.repositories.orEmpty()) }
+    val effectiveIcon = if (iconEdited) draftIcon else liveProject.icon
 
     var pickingIcon by remember { mutableStateOf(false) }
     var addingFolder by remember { mutableStateOf(false) }
@@ -140,18 +213,26 @@ fun EditProjectSheet(
 
     val hasChanges = remember(
         displayName,
-        draftIcon,
+        effectiveIcon,
+        iconEdited,
         draftFolders,
         draftIgnored,
         initialName,
         initialFolders,
         initialIgnored,
-        project.icon,
+        liveProject.icon,
     ) {
-        displayName.trim() != initialName ||
-            draftIcon != project.icon ||
-            draftFolders != initialFolders ||
-            draftIgnored != initialIgnored
+        EditProjectPatchLogic.hasChanges(
+            initialName = initialName,
+            draftName = displayName,
+            initialIcon = liveProject.icon,
+            draftIcon = effectiveIcon,
+            iconEdited = iconEdited,
+            initialFolders = initialFolders,
+            draftFolders = draftFolders,
+            initialIgnored = initialIgnored,
+            draftIgnored = draftIgnored,
+        )
     }
 
     fun ignoreKey(rel: String): String = rel.trim().replace('\\', '/').trim('/')
@@ -173,16 +254,23 @@ fun EditProjectSheet(
         if (!online || saving || !hasChanges) return
         saving = true
         errorMessage = null
-        val trimmed = displayName.trim()
-        val ignoredChanged = draftIgnored != initialIgnored
+        val patch = EditProjectPatchLogic.buildPatch(
+            initialIcon = liveProject.icon,
+            draftIcon = effectiveIcon,
+            iconEdited = iconEdited,
+            draftName = displayName,
+            draftFolders = draftFolders,
+            initialIgnored = initialIgnored,
+            draftIgnored = draftIgnored,
+        )
         scope.launch {
             ProjectRpcActions.updateProjectFull(
                 host = host,
                 path = project.path,
-                name = FieldPatch.Set(trimmed.ifEmpty { null }),
-                folders = draftFolders,
-                icon = FieldPatch.Set(draftIcon),
-                ignoreRepositories = if (ignoredChanged || draftIgnored.isNotEmpty()) draftIgnored else null,
+                name = patch.name,
+                folders = patch.folders,
+                icon = patch.icon,
+                ignoreRepositories = patch.ignoreRepositories,
             ).onSuccess {
                 saving = false
                 onDismiss()
@@ -250,13 +338,18 @@ fun EditProjectSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
+                val closeLabel = KettuStrings.t("Close")
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .size(32.dp)
+                        .semantics {
+                            contentDescription = closeLabel
+                            role = Role.Button
+                        }
                         .clip(CircleShape)
                         .background(if (colors.isDark) colors.subtle else colors.card)
-                        .clickable(enabled = !saving, onClick = onDismiss),
+                        .clickable(enabled = !saving, onClickLabel = closeLabel, role = Role.Button, onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
                     KettuIconView(icon = KettuIcon.Close, size = 14.dp, tint = colors.ink2)
@@ -315,6 +408,7 @@ fun EditProjectSheet(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth()
+                    .sheetProtectedBody()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp),
@@ -360,8 +454,9 @@ fun EditProjectSheet(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 ProjectIconMark(
-                                    icon = draftIcon,
+                                    icon = effectiveIcon,
                                     size = 28.dp,
+                                    imageSize = 44.dp,
                                     isRepository = isPrimaryRepo,
                                 )
                             }
@@ -744,10 +839,11 @@ fun EditProjectSheet(
     // Nested icon picker updates draftIcon locally until Save is tapped.
     if (pickingIcon) {
         ProjectIconPickerSheet(
-            project = liveProject.copy(icon = draftIcon),
+            project = liveProject.copy(icon = effectiveIcon),
             online = online,
             onDismiss = { pickingIcon = false },
             onSave = { picked ->
+                iconEdited = true
                 draftIcon = picked
                 Result.success(liveProject.copy(icon = picked))
             },
@@ -777,10 +873,17 @@ fun EditProjectSheet(
             host = host,
             project = liveProject,
             onDismiss = { askingRemove = false },
+            isOriginStillShowing = {
+                sheetActive.get() || (isParentPageStillShowing?.invoke() == true)
+            },
             onRemoved = {
-                askingRemove = false
-                onDismiss()
-                onRemoved?.invoke()
+                if (sheetActive.get()) {
+                    askingRemove = false
+                    onDismiss()
+                }
+                if (isParentPageStillShowing == null || isParentPageStillShowing.invoke()) {
+                    onRemoved?.invoke()
+                }
             },
         )
     }

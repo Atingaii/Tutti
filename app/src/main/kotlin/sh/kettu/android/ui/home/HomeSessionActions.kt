@@ -1,8 +1,5 @@
 package cn.sparkon.tutti.ui.home
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
@@ -55,6 +52,9 @@ import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionPanelKind
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.formatModelChoiceLabel
+import cn.sparkon.tutti.app.runCatchingActive
+import cn.sparkon.tutti.app.shouldApplyDeferredNavigation
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -70,13 +70,23 @@ import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.PinMenuDropdownEntry
+import cn.sparkon.tutti.ui.common.PinPlacesDropdownMenu
+import cn.sparkon.tutti.ui.common.SessionIdCopyActions
+import cn.sparkon.tutti.ui.common.copyResumeCommandToClipboard
+import cn.sparkon.tutti.ui.common.copySessionIdToClipboard
 import cn.sparkon.tutti.ui.projects.ProjectRpcActions
 import sh.kettu.kit.client.runningWork
 import sh.kettu.kit.model.BotRequestStatus
+import sh.kettu.kit.model.PinMenuSpec
+import sh.kettu.kit.model.PinPlace
+import sh.kettu.kit.model.PinScope
+import sh.kettu.kit.model.PinTargetKind
 import sh.kettu.kit.model.Project
 import sh.kettu.kit.model.RunningWork
 import sh.kettu.kit.model.SessionSort
 import sh.kettu.kit.model.SessionSummary
+import sh.kettu.kit.model.buildPinMenuSpec
 
 /** Request payload for confirming archive of a session that has running sub-sessions. */
 internal data class ArchiveSessionAsk(
@@ -96,33 +106,32 @@ internal fun handleArchiveSessionRequest(
     onAsk: (ArchiveSessionAsk) -> Unit,
 ) {
     val kids = ProjectRpcActions.userSubSessionsOf(host.state.value, summary.id)
-    if (kids.any { it.isWorking }) {
+    if (kids.any { it.hasOpenTurn }) {
         onAsk(ArchiveSessionAsk(host = host, summary = summary, kids = kids))
     } else {
         archiveSessionWithUndo(app = app, host = host, summary = summary, cascadeChildren = true)
     }
 }
 
-/** Archives [summary] and shows an Undo toast. */
+/** Archives [summary] (clearing any pin) and shows an Undo toast that restores the pin place. */
 internal fun archiveSessionWithUndo(
     app: AppModel,
     host: HostModel,
     summary: SessionSummary,
     cascadeChildren: Boolean,
 ) {
-    host.archiveSession(summary.id, cascadeChildren = cascadeChildren)
-    app.showToast(
-        message = KettuStrings.t("Archived"),
-        actionLabel = KettuStrings.t("Undo"),
-        onAction = { host.unarchiveSession(summary.id) },
+    host.archiveSession(
+        sessionId = summary.id,
+        cascadeChildren = cascadeChildren,
+        showUndoToast = true,
     )
 }
 
 /**
- * Full iOS-parity session long-press menu (`HomeSessionMenu.swift`):
- * Stop (while running), Pin/Unpin (top-level), Mark as read/unread, Rename…, Mute/Unmute
- * notifications, Fork, New sub-session, Pull request #N, Copy resume command, Archive
- * (or Archive all + Archive only this session), and Delete….
+ * Full session long-press menu:
+ * Stop (while running), Pin (top-level user sessions only, opening pin places), Mark as read/unread,
+ * Rename…, Mute/Unmute notifications, Fork, New sub-session, Pull request #N, Copy resume command,
+ * Copy session ID, Archive (or Archive all + Archive only this session), and Delete….
  */
 @Composable
 internal fun ColumnScope.HomeSessionContextMenuItems(
@@ -131,9 +140,11 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
     session: SessionSummary,
     hasKids: Boolean,
     online: Boolean,
+    showComputerPlace: Boolean,
     onDismiss: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
-    onPinToggle: () -> Unit,
+    onOpenPinPlaces: () -> Unit,
+    onPinDirect: (PinPlace?) -> Unit,
     onMarkReadToggle: () -> Unit,
     onRename: () -> Unit,
     onArchiveAll: () -> Unit,
@@ -142,22 +153,42 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
 ) {
     val colors = Palette.colors
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val hostState = host.state.value
     val isMuted = remember(host.cachedNotificationChoices.muted, session.id) {
         session.id in host.cachedNotificationChoices.muted
     }
-    val resumeCmd = remember(session) { ProjectRpcActions.resumeCommandOf(session) }
-    val pr = session.pr
+    val copyActions = remember(session) { SessionIdCopyActions.contextActionsFor(session) }
+    val canPin = session.parentId == null && !session.isBotWork && !session.isBotMain
+    val pinSpec = remember(
+        canPin,
+        session.pinnedAt,
+        session.pinScope,
+        session.scratch,
+        showComputerPlace,
+        hostState.supportsSidebarPins,
+    ) {
+        if (!canPin) {
+            null
+        } else {
+            buildPinMenuSpec(
+                kind = if (session.scratch) PinTargetKind.SCRATCH_SESSION else PinTargetKind.SESSION,
+                isPinned = session.isPinned,
+                rawScope = session.pinScope,
+                showComputerPlace = showComputerPlace,
+                hostSupportsSidebarPins = hostState.supportsSidebarPins,
+            )
+        }
+    }
 
-    if (session.isWorking) {
+    if (session.hasOpenTurn) {
         DropdownMenuItem(
             text = { Text(KettuStrings.t("Stop"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.ink) },
             leadingIcon = { KettuIconView(icon = KettuIcon.Stop, size = 16.dp, tint = colors.ink) },
             enabled = online,
             onClick = {
                 onDismiss()
-                scope.launch {
-                    runCatching { host.client.cancel(session.id) }
+                app.launchPersistentAction {
+                    runCatchingActive { host.client.cancel(session.id) }
                         .onFailure { host.reportActionError(it.message) }
                 }
             },
@@ -165,27 +196,14 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
         HorizontalDivider(thickness = 0.5.dp, color = colors.line)
     }
 
-    if (session.parentId == null) {
-        DropdownMenuItem(
-            text = {
-                Text(
-                    text = if (session.isPinned) KettuStrings.t("Unpin") else KettuStrings.t("Pin"),
-                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                    color = colors.ink,
-                )
-            },
-            leadingIcon = {
-                KettuIconView(
-                    icon = if (session.isPinned) KettuIcon.Unpin else KettuIcon.Pin,
-                    size = 16.dp,
-                    tint = colors.ink,
-                )
-            },
+    if (pinSpec != null) {
+        PinMenuDropdownEntry(
+            spec = pinSpec,
             enabled = online,
-            onClick = {
-                onDismiss()
-                onPinToggle()
-            },
+            onDismissParent = onDismiss,
+            onOpenPlaces = onOpenPinPlaces,
+            onPickPlace = { place -> onPinDirect(place) },
+            onUnpin = { onPinDirect(null) },
         )
     }
 
@@ -239,7 +257,7 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
         enabled = online,
         onClick = {
             onDismiss()
-            scope.launch {
+            app.launchPersistentAction {
                 ProjectRpcActions.setSessionMuted(host, session.id, !isMuted)
                     .onSuccess { mutedNow ->
                         app.showToast(
@@ -258,12 +276,15 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
         leadingIcon = { KettuIconView(icon = KettuIcon.GitFork, size = 16.dp, tint = colors.ink) },
         enabled = online,
         onClick = {
+            val originPlace = app.currentNavigationPlace()
             onDismiss()
-            scope.launch {
-                runCatching { host.client.fork(session.id) }
+            app.launchPersistentAction {
+                runCatchingActive { host.client.fork(session.id) }
                     .onSuccess { forked ->
                         host.refreshAll()
-                        onNavigate(AppRoute.Session(SessionRef(host.id, forked.id)))
+                        if (shouldApplyDeferredNavigation(originPlace, app.currentNavigationPlace())) {
+                            onNavigate(AppRoute.Session(SessionRef(host.id, forked.id)))
+                        }
                     }
                     .onFailure { host.reportActionError(it.message) }
             }
@@ -280,13 +301,15 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
         },
     )
 
-    if (pr != null || resumeCmd != null) {
+    if (copyActions.hasAnyAction) {
         HorizontalDivider(thickness = 0.5.dp, color = colors.line)
-        if (pr != null) {
+        if (copyActions.hasPullRequest) {
+            val prUrl = copyActions.pullRequestUrl!!
+            val prNumber = copyActions.pullRequestNumber!!
             DropdownMenuItem(
                 text = {
                     Text(
-                        text = KettuStrings.tf("Pull request #%@", pr.number.toString()),
+                        text = KettuStrings.tf("Pull request #%@", prNumber.toString()),
                         style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
                         color = colors.ink,
                     )
@@ -295,20 +318,30 @@ internal fun ColumnScope.HomeSessionContextMenuItems(
                 onClick = {
                     onDismiss()
                     runCatching {
-                        CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(pr.url))
+                        CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(prUrl))
                     }
                 },
             )
         }
-        if (resumeCmd != null) {
+        if (copyActions.hasCopyResumeCommand) {
+            val resumeCmd = copyActions.resumeCommand!!
             DropdownMenuItem(
                 text = { Text(KettuStrings.t("Copy resume command"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.ink) },
                 leadingIcon = { KettuIconView(icon = KettuIcon.Terminal, size = 16.dp, tint = colors.ink) },
                 onClick = {
                     onDismiss()
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("resume command", resumeCmd))
-                    app.showToast(KettuStrings.t("Copied"))
+                    copyResumeCommandToClipboard(context = context, app = app, resumeCommand = resumeCmd)
+                },
+            )
+        }
+        if (copyActions.hasCopySessionId) {
+            val copySessionId = copyActions.sessionId!!
+            DropdownMenuItem(
+                text = { Text(KettuStrings.t("Copy session ID"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.ink) },
+                leadingIcon = { KettuIconView(icon = KettuIcon.Copy, size = 16.dp, tint = colors.ink) },
+                onClick = {
+                    onDismiss()
+                    copySessionIdToClipboard(context = context, app = app, sessionId = copySessionId)
                 },
             )
         }
@@ -422,7 +455,7 @@ internal fun ArchiveSessionConfirmSheet(
                         rw.turn || rw.waiting > 0 || rw.commands.isNotEmpty() ||
                             rw.tasks.isNotEmpty() || rw.subagents.isNotEmpty()
                         )
-                    val live = kid.isWorking || hasWork
+                    val live = kid.hasOpenTurn || hasWork
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -442,7 +475,7 @@ internal fun ArchiveSessionConfirmSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val detail = buildRunningWorkDetail(rw, kid.isWorking)
+                            val detail = buildRunningWorkDetail(rw, kid.hasOpenTurn)
                             if (detail != null) {
                                 Text(
                                     text = detail,
@@ -546,11 +579,12 @@ internal fun HomeProjectContextMenu(
     expanded: Boolean,
     showOpenProject: Boolean,
     online: Boolean,
+    showComputerPlace: Boolean,
     onDismiss: () -> Unit,
     onOpenProject: () -> Unit,
     onNewSession: () -> Unit,
     onMarkAllRead: () -> Unit,
-    onPinToggle: () -> Unit,
+    onPinPlace: (PinPlace?) -> Unit,
     onChangeSessionSort: (SessionSort) -> Unit,
     onEditProject: () -> Unit,
     onWorktreeSettings: () -> Unit,
@@ -563,6 +597,22 @@ internal fun HomeProjectContextMenu(
 ) {
     val colors = Palette.colors
     var sortSubmenuOpen by remember(item.id) { mutableStateOf(false) }
+    var pinSubmenuOpen by remember(item.id) { mutableStateOf(false) }
+    val pinSpec = remember(
+        item.project == null,
+        item.pinnedAt,
+        item.pinScope,
+        showComputerPlace,
+        item.hostState.supportsSidebarPins,
+    ) {
+        buildPinMenuSpec(
+            kind = if (item.project == null) PinTargetKind.NO_PROJECT else PinTargetKind.PROJECT,
+            isPinned = item.isPinned,
+            rawScope = item.pinScope,
+            showComputerPlace = showComputerPlace,
+            hostSupportsSidebarPins = item.hostState.supportsSidebarPins,
+        )
+    }
 
     DropdownMenu(
         expanded = expanded,
@@ -599,29 +649,14 @@ internal fun HomeProjectContextMenu(
 
         HorizontalDivider(thickness = 0.5.dp, color = colors.line)
 
-        if (item.project != null) {
-            DropdownMenuItem(
-                text = {
-                    Text(
-                        text = if (item.isPinned) KettuStrings.t("Unpin project") else KettuStrings.t("Pin project"),
-                        style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                        color = colors.ink,
-                    )
-                },
-                leadingIcon = {
-                    KettuIconView(
-                        icon = if (item.isPinned) KettuIcon.Unpin else KettuIcon.Pin,
-                        size = 16.dp,
-                        tint = colors.ink,
-                    )
-                },
-                enabled = online,
-                onClick = {
-                    onDismiss()
-                    onPinToggle()
-                },
-            )
-        }
+        PinMenuDropdownEntry(
+            spec = pinSpec,
+            enabled = online,
+            onDismissParent = onDismiss,
+            onOpenPlaces = { pinSubmenuOpen = true },
+            onPickPlace = { place -> onPinPlace(place) },
+            onUnpin = { onPinPlace(null) },
+        )
 
         DropdownMenuItem(
             text = {
@@ -755,6 +790,17 @@ internal fun HomeProjectContextMenu(
         }
     }
 
+    if (pinSubmenuOpen && pinSpec is PinMenuSpec.Places) {
+        PinPlacesDropdownMenu(
+            expanded = pinSubmenuOpen,
+            spec = pinSpec,
+            hostName = item.hostState.name,
+            onDismiss = { pinSubmenuOpen = false },
+            onPickPlace = { place -> onPinPlace(place) },
+            onUnpin = { onPinPlace(null) },
+        )
+    }
+
     if (sortSubmenuOpen) {
         DropdownMenu(
             expanded = sortSubmenuOpen,
@@ -829,19 +875,43 @@ internal fun ArchiveProjectConfirmDialog(
                 enabled = !working,
                 onClick = {
                     working = true
+                    val prevPinned = project.isPinned
+                    val prevScope = project.pinScope
                     scope.launch {
                         ProjectRpcActions.archiveProject(host, project.path)
                             .onSuccess {
                                 working = false
                                 onDismiss()
                                 onArchived()
-                                app.showToast(
+                                app.showAsyncToast(
                                     message = KettuStrings.t("Project archived"),
                                     actionLabel = KettuStrings.t("Undo"),
                                     onAction = {
-                                        scope.launch {
-                                            ProjectRpcActions.unarchiveProject(host, project.path)
-                                        }
+                                        ProjectRpcActions.unarchiveProject(host, project.path)
+                                            .onSuccess {
+                                                if (prevPinned) {
+                                                    val restoreScope = if (
+                                                        prevScope == PinScope.SIDEBAR &&
+                                                        host.state.value.supportsSidebarPins
+                                                    ) {
+                                                        PinScope.SIDEBAR
+                                                    } else {
+                                                        PinScope.GLOBAL
+                                                    }
+                                                    ProjectRpcActions.pinProject(
+                                                        host = host,
+                                                        path = project.path,
+                                                        pinned = true,
+                                                        scope = restoreScope,
+                                                    )
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                app.showToast(
+                                                    err.message?.takeIf { it.isNotBlank() }
+                                                        ?: KettuStrings.t("Undo failed"),
+                                                )
+                                            }
                                     },
                                 )
                             }
@@ -870,9 +940,12 @@ internal fun ArchiveProjectConfirmDialog(
 @Composable
 internal fun BotPeekContextSheet(
     item: HomeBotItem,
+    pinSpec: PinMenuSpec,
     onDismiss: () -> Unit,
     onOpenBot: () -> Unit,
     onNewChat: () -> Unit,
+    onOpenPinPlaces: () -> Unit,
+    onPinDirect: (PinPlace?) -> Unit,
     onOpenTasks: () -> Unit,
     onTogglePause: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -944,7 +1017,7 @@ internal fun BotPeekContextSheet(
                             HostSystemIcon(system = hostState.platform, size = 11.dp, tint = colors.ink3)
                             val meta = listOfNotNull(
                                 hostState.name,
-                                bot.model?.takeIf { it.isNotBlank() },
+                                hostState.formatModelChoiceLabel(bot.agentId, bot.model),
                             ).joinToString(" · ")
                             Text(
                                 text = meta,
@@ -1038,6 +1111,33 @@ internal fun BotPeekContextSheet(
                     },
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle, modifier = Modifier.padding(start = 46.dp))
+                val pinEnabled = online || !hostState.supportsSidebarPins
+                when (pinSpec) {
+                    is PinMenuSpec.PlainToggle -> {
+                        BotPeekActionRow(
+                            icon = if (pinSpec.isPinned) KettuIcon.Unpin else KettuIcon.Pin,
+                            title = if (pinSpec.isPinned) KettuStrings.t("Unpin") else KettuStrings.t("Pin"),
+                            enabled = pinEnabled,
+                            onClick = {
+                                onDismiss()
+                                onPinDirect(if (pinSpec.isPinned) null else pinSpec.targetPlace)
+                            },
+                        )
+                    }
+                    is PinMenuSpec.Places -> {
+                        BotPeekActionRow(
+                            icon = KettuIcon.Pin,
+                            title = KettuStrings.t("Pin"),
+                            enabled = pinEnabled,
+                            showChevron = true,
+                            onClick = {
+                                onDismiss()
+                                onOpenPinPlaces()
+                            },
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle, modifier = Modifier.padding(start = 46.dp))
                 BotPeekActionRow(
                     icon = KettuIcon.TaskDaily,
                     title = KettuStrings.t("Tasks"),
@@ -1077,6 +1177,7 @@ private fun BotPeekActionRow(
     icon: KettuIcon,
     title: String,
     enabled: Boolean,
+    showChevron: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -1097,5 +1198,8 @@ private fun BotPeekActionRow(
             color = colors.ink,
             modifier = Modifier.weight(1f),
         )
+        if (showChevron) {
+            KettuIconView(icon = KettuIcon.ChevronRight, size = 14.dp, tint = colors.faint)
+        }
     }
 }

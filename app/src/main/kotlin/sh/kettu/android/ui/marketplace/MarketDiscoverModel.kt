@@ -6,7 +6,10 @@ import sh.kettu.kit.model.CommunityIds
 import sh.kettu.kit.model.CommunityInstalled
 import sh.kettu.kit.model.CommunityItem
 import sh.kettu.kit.model.InstalledKettuPlugin
+import sh.kettu.kit.model.InstalledTheme
+import sh.kettu.kit.model.ListingVisibility
 import sh.kettu.kit.model.MarketCatalog
+import sh.kettu.kit.model.MarketLocales
 import sh.kettu.kit.model.MarketPublished
 import sh.kettu.kit.model.MarketServer
 import sh.kettu.kit.model.MarketSettings
@@ -20,7 +23,7 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /** Discover space kind filter chips. */
-internal enum class DiscoverKindFilter { All, Plugins, Skills, Mcp, Workflows }
+internal enum class DiscoverKindFilter { All, Plugins, Skills, Mcp, Workflows, Themes }
 
 /** Semantic use-case section identifiers shown on Discover home. */
 internal enum class DiscoverSectionId {
@@ -30,6 +33,10 @@ internal enum class DiscoverSectionId {
     DocumentsAndData,
     BotsAndAlerts,
     FromTheCommunity,
+    Yours,
+
+    /** Servers of catalog groups this version has no section for. */
+    More,
 }
 
 /** Local installation match resolved for any Discover item. */
@@ -38,6 +45,7 @@ internal sealed interface DiscoverInstalledMatch {
     data class Server(val server: MarketServer) : DiscoverInstalledMatch
     data class Skill(val skillId: String, val version: String?) : DiscoverInstalledMatch
     data class Workflow(val workflow: WorkflowEntry) : DiscoverInstalledMatch
+    data class Theme(val theme: InstalledTheme) : DiscoverInstalledMatch
 }
 
 /** Source payload backing a unified Discover row or item page. */
@@ -64,6 +72,7 @@ internal data class DiscoverEntry(
     val payload: DiscoverPayload,
     val installedMatch: DiscoverInstalledMatch?,
     val updateVersion: String? = null,
+    val isPrivate: Boolean = false,
 ) {
     val isInstalled: Boolean get() = installedMatch != null
 }
@@ -113,6 +122,7 @@ internal object MarketRouteCache {
         searchResults: List<CatalogServer>?,
         skillsCatalog: MarketSkills?,
         communityList: List<CommunityItem>,
+        communityYours: List<CommunityItem> = emptyList(),
     ) {
         catalog?.sections.orEmpty().forEach { sec ->
             sec.items.forEach { putServer(hostId, it) }
@@ -120,6 +130,7 @@ internal object MarketRouteCache {
         searchResults.orEmpty().forEach { putServer(hostId, it) }
         skillsCatalog?.catalog.orEmpty().forEach { putSkill(hostId, it) }
         communityList.forEach { putCommunity(hostId, it) }
+        communityYours.forEach { putCommunity(hostId, it) }
     }
 }
 
@@ -139,6 +150,7 @@ internal fun findInstalledCommunityMatch(
     settings: MarketSettings,
     installedPlugins: List<InstalledKettuPlugin>,
     workflows: List<WorkflowEntry>,
+    installedThemes: List<InstalledTheme> = emptyList(),
 ): DiscoverInstalledMatch? {
     val keptId = CommunityIds.kept(item.id)
     when (item.kind) {
@@ -163,6 +175,10 @@ internal fun findInstalledCommunityMatch(
                 (w.origin as? WorkflowOrigin.Community)?.listingId == item.id || w.id == keptId
             }
             if (wf != null) return DiscoverInstalledMatch.Workflow(wf)
+        }
+        "theme" -> {
+            val theme = installedThemes.firstOrNull { it.marketplace?.listingId == item.id }
+            if (theme != null) return DiscoverInstalledMatch.Theme(theme)
         }
     }
     return null
@@ -242,24 +258,28 @@ internal fun CommunityItem.toDiscoverEntry(
     installedPlugins: List<InstalledKettuPlugin>,
     workflows: List<WorkflowEntry>,
     communityInstalled: CommunityInstalled?,
+    installedThemes: List<InstalledTheme> = emptyList(),
 ): DiscoverEntry {
     val filterKind = when (kind) {
         "agent-plugin", "plugin" -> DiscoverKindFilter.Plugins
         "skill" -> DiscoverKindFilter.Skills
         "mcp-server" -> DiscoverKindFilter.Mcp
         "workflow" -> DiscoverKindFilter.Workflows
+        "theme" -> DiscoverKindFilter.Themes
         else -> DiscoverKindFilter.Plugins
     }
-    val match = findInstalledCommunityMatch(this, settings, installedPlugins, workflows)
+    val match = findInstalledCommunityMatch(this, settings, installedPlugins, workflows, installedThemes)
     val standing = communityInstalled?.standings?.get(id)
     val installedVer = when (match) {
         is DiscoverInstalledMatch.Server -> match.server.version
         is DiscoverInstalledMatch.Skill -> match.version
         is DiscoverInstalledMatch.Plugin -> match.plugin.contents.version
         is DiscoverInstalledMatch.Workflow -> (match.workflow.origin as? WorkflowOrigin.Community)?.version
+        is DiscoverInstalledMatch.Theme -> match.theme.marketplace?.version ?: match.theme.theme.version
         null -> null
     }
     val isVerified = official == true
+    val isPrivate = visibility == ListingVisibility.ONLY_ME
     val publisherName = if (isVerified && handle == "kettu-labs") "Tutti" else "@$handle"
     return DiscoverEntry(
         key = "community:$id",
@@ -270,13 +290,14 @@ internal fun CommunityItem.toDiscoverEntry(
         description = shownDescription(locale),
         publisher = publisherName,
         verified = isVerified,
-        // D2: show installs only for community publishers, never alongside the verified badge.
-        communityInstalls = if (!isVerified) installs?.takeIf { it > 0 } else null,
+        // D2: show installs only for public community publishers, never for verified or private listings.
+        communityInstalls = if (!isVerified && !isPrivate) installs?.takeIf { it > 0 } else null,
         iconUrl = icon,
         siteUrl = null,
         payload = DiscoverPayload.Community(this),
         installedMatch = match,
         updateVersion = standing?.updateFrom(installedVer),
+        isPrivate = isPrivate,
     )
 }
 
@@ -290,6 +311,7 @@ private fun CommunityItem.isBotOrAlertListing(): Boolean {
 }
 
 private fun bucketForCommunityItem(item: CommunityItem): DiscoverSectionId? {
+    if (item.kind == "theme") return DiscoverSectionId.Design
     if (item.isBotOrAlertListing()) return DiscoverSectionId.BotsAndAlerts
     val cat = item.category?.lowercase(Locale.ROOT).orEmpty()
     return when {
@@ -309,6 +331,65 @@ private fun bucketForSkillCategory(category: String?): DiscoverSectionId {
     }
 }
 
+internal fun CommunityItem.matchesDiscoverKind(kindFilter: DiscoverKindFilter): Boolean = when (kindFilter) {
+    DiscoverKindFilter.All -> true
+    DiscoverKindFilter.Plugins -> kind == "agent-plugin" || kind == "plugin"
+    DiscoverKindFilter.Skills -> kind == "skill"
+    DiscoverKindFilter.Mcp -> kind == "mcp-server"
+    DiscoverKindFilter.Workflows -> kind == "workflow"
+    DiscoverKindFilter.Themes -> kind == "theme"
+}
+
+internal fun CommunityItem.matchesSearchQuery(locale: String, query: String): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    if (shownName(locale).contains(q, ignoreCase = true) ||
+        name.contains(q, ignoreCase = true) ||
+        shownDescription(locale).contains(q, ignoreCase = true) ||
+        description.contains(q, ignoreCase = true) ||
+        slug.contains(q, ignoreCase = true) ||
+        handle.contains(q, ignoreCase = true) ||
+        tags.orEmpty().any { it.contains(q, ignoreCase = true) }
+    ) {
+        return true
+    }
+    val localized = (locales as? MarketLocales.Texts)?.map?.values.orEmpty()
+    return localized.any { text ->
+        text.name?.contains(q, ignoreCase = true) == true ||
+            text.title?.contains(q, ignoreCase = true) == true ||
+            text.description?.contains(q, ignoreCase = true) == true
+    }
+}
+
+/** Filters and maps the current account's private (`yours`) entries for a single Discover kind tab. */
+internal fun buildDiscoverKindYoursEntries(
+    locale: String,
+    kindFilter: DiscoverKindFilter,
+    communityYours: List<CommunityItem>,
+    communityInstalled: CommunityInstalled?,
+    settings: MarketSettings,
+    installedPlugins: List<InstalledKettuPlugin>,
+    workflows: List<WorkflowEntry>,
+    installedThemes: List<InstalledTheme> = emptyList(),
+): List<DiscoverEntry> {
+    if (communityYours.isEmpty()) return emptyList()
+    return communityYours
+        .asSequence()
+        .filter { it.matchesDiscoverKind(kindFilter) }
+        .distinctBy { it.id }
+        .map {
+            it.toDiscoverEntry(
+                locale = locale,
+                settings = settings,
+                installedPlugins = installedPlugins,
+                workflows = workflows,
+                communityInstalled = communityInstalled,
+                installedThemes = installedThemes,
+            )
+        }
+        .toList()
+}
+
 /**
  * Builds Discover home sections strictly from real catalog data without inventing picks or counts.
  * Sections with zero matching items are omitted.
@@ -322,22 +403,27 @@ internal fun buildDiscoverHomeSections(
     settings: MarketSettings,
     installedPlugins: List<InstalledKettuPlugin>,
     workflows: List<WorkflowEntry>,
+    installedThemes: List<InstalledTheme> = emptyList(),
+    communityYours: List<CommunityItem> = emptyList(),
     previewLimit: Int = 3,
 ): List<DiscoverSection> {
     val sections = mutableListOf<DiscoverSection>()
+    val yoursById = linkedMapOf<String, CommunityItem>()
+    communityYours.forEach { yoursById.putIfAbsent(it.id, it) }
+    val publicCommunityItems = communityItems.filterNot { it.id in yoursById }
 
     // 1. Featured: balanced mix from real official/featured sources only.
     val featuredServers = catalog?.sections
         ?.firstOrNull { it.id.equals("featured", ignoreCase = true) }
         ?.items.orEmpty()
         .map { it.toDiscoverEntry(locale, settings) }
-    val officialPlugins = communityItems
+    val officialPlugins = publicCommunityItems
         .filter { (it.kind == "agent-plugin" || it.kind == "plugin") && it.official == true }
         .map { it.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled) }
     val officialSkills = skillsCatalog?.catalog.orEmpty()
         .filter { it.isOfficial }
         .map { it.toDiscoverEntry(locale, settings) }
-    val officialWorkflows = communityItems
+    val officialWorkflows = publicCommunityItems
         .filter { it.kind == "workflow" && it.official == true }
         .map { it.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled) }
 
@@ -368,14 +454,16 @@ internal fun buildDiscoverHomeSections(
     val designItems = linkedMapOf<String, DiscoverEntry>()
     val docsDataItems = linkedMapOf<String, DiscoverEntry>()
     val botsAlertsItems = linkedMapOf<String, DiscoverEntry>()
+    val moreItems = linkedMapOf<String, DiscoverEntry>()
 
     catalog?.sections.orEmpty().forEach { sec ->
         val bucket = when (sec.id.lowercase(Locale.ROOT)) {
             "development" -> devItems
             "design" -> designItems
             "data", "productivity" -> docsDataItems
-            else -> null
-        } ?: return@forEach
+            "featured" -> return@forEach
+            else -> moreItems
+        }
         sec.items.forEach { srv ->
             val entry = srv.toDiscoverEntry(locale, settings)
             bucket.putIfAbsent(entry.key, entry)
@@ -392,8 +480,8 @@ internal fun buildDiscoverHomeSections(
         bucket.putIfAbsent(entry.key, entry)
     }
 
-    communityItems.forEach { ci ->
-        val entry = ci.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled)
+    publicCommunityItems.forEach { ci ->
+        val entry = ci.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled, installedThemes)
         when (bucketForCommunityItem(ci)) {
             DiscoverSectionId.BotsAndAlerts -> botsAlertsItems.putIfAbsent(entry.key, entry)
             DiscoverSectionId.Design -> designItems.putIfAbsent(entry.key, entry)
@@ -421,9 +509,9 @@ internal fun buildDiscoverHomeSections(
     addUseCase(DiscoverSectionId.BotsAndAlerts, botsAlertsItems)
 
     // 3. From the community: non-official listings published by Kettu users.
-    val communityUserItems = communityItems
+    val communityUserItems = publicCommunityItems
         .filter { it.official != true }
-        .map { it.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled) }
+        .map { it.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled, installedThemes) }
     if (communityUserItems.isNotEmpty()) {
         sections += DiscoverSection(
             id = DiscoverSectionId.FromTheCommunity,
@@ -433,6 +521,25 @@ internal fun buildDiscoverHomeSections(
             showSeeAll = communityUserItems.size > previewLimit,
         )
     }
+
+    // 4. Yours: current account's private listings (visible only to you).
+    val yoursEntries = yoursById.values.map {
+        it.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled, installedThemes)
+    }
+    if (yoursEntries.isNotEmpty()) {
+        sections += DiscoverSection(
+            id = DiscoverSectionId.Yours,
+            totalCount = yoursEntries.size,
+            previewItems = yoursEntries.take(previewLimit),
+            allItems = yoursEntries,
+            showSeeAll = yoursEntries.size > previewLimit,
+        )
+    }
+
+    // 5. More: the groups the catalog has and this version does not know, so none goes missing.
+    val sorted = devItems.keys + designItems.keys + docsDataItems.keys
+    sorted.forEach { moreItems.remove(it) }
+    addUseCase(DiscoverSectionId.More, moreItems)
 
     return sections
 }
@@ -450,20 +557,16 @@ internal fun buildDiscoverSearchResult(
     settings: MarketSettings,
     installedPlugins: List<InstalledKettuPlugin>,
     workflows: List<WorkflowEntry>,
+    installedThemes: List<InstalledTheme> = emptyList(),
+    communityYours: List<CommunityItem> = emptyList(),
 ): DiscoverSearchResult {
     val q = query.trim()
     val allEntries = linkedMapOf<String, DiscoverEntry>()
 
-    // Community listings (Plugins, Workflows, community Skills, community MCPs)
-    communityItems.forEach { ci ->
-        val matches = q.isEmpty() ||
-            ci.shownName(locale).contains(q, ignoreCase = true) ||
-            ci.name.contains(q, ignoreCase = true) ||
-            ci.shownDescription(locale).contains(q, ignoreCase = true) ||
-            ci.handle.contains(q, ignoreCase = true) ||
-            ci.tags.orEmpty().any { it.contains(q, ignoreCase = true) }
-        if (matches) {
-            val entry = ci.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled)
+    // Current account's private listings + public community listings (deduplicated by entry key).
+    (communityYours + communityItems).forEach { ci ->
+        if (ci.matchesSearchQuery(locale, q)) {
+            val entry = ci.toDiscoverEntry(locale, settings, installedPlugins, workflows, communityInstalled, installedThemes)
             allEntries.putIfAbsent(entry.key, entry)
         }
     }
@@ -502,6 +605,7 @@ internal fun buildDiscoverSearchResult(
         DiscoverKindFilter.Skills to list.count { it.filterKind == DiscoverKindFilter.Skills },
         DiscoverKindFilter.Mcp to list.count { it.filterKind == DiscoverKindFilter.Mcp },
         DiscoverKindFilter.Workflows to list.count { it.filterKind == DiscoverKindFilter.Workflows },
+        DiscoverKindFilter.Themes to list.count { it.filterKind == DiscoverKindFilter.Themes },
     )
     val filtered = if (activeFilter == DiscoverKindFilter.All) {
         list

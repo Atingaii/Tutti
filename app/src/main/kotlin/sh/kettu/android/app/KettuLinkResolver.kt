@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import sh.kettu.kit.client.artifacts
 import sh.kettu.kit.model.KettuLink
+import sh.kettu.kit.model.ProviderImportLink
 
 /**
  * Lightweight host abstraction used by [resolveKettuLink] so cross-host artifact and session
@@ -50,7 +51,12 @@ internal sealed class KettuLinkResolution {
         val arg: String? = null,
     ) : KettuLinkResolution()
 
-    data class OAuth(val rawUri: String) : KettuLinkResolution()
+    data class OpenProviderImport(
+        val hostId: String,
+        val draft: ProviderImportLink,
+        val noticeKey: String? = null,
+        val noticeArg: String? = null,
+    ) : KettuLinkResolution()
 }
 
 /**
@@ -73,7 +79,6 @@ internal suspend fun resolveKettuLink(
         ?: return KettuLinkResolution.Notice("Unsupported Kettu link.")
 
     return when (parsed) {
-        KettuLink.OAuthCallback -> KettuLinkResolution.OAuth(rawUri)
         is KettuLink.Invalid -> invalidNotice(parsed.reason)
         is KettuLink.Artifact -> resolveArtifactLink(
             link = parsed,
@@ -89,6 +94,12 @@ internal suspend fun resolveKettuLink(
             hostFilter = hostFilter,
             otherAccountHostCount = otherAccountHostCount,
         )
+        is KettuLink.ProviderImport -> resolveProviderImportLink(
+            link = parsed,
+            hosts = hosts,
+            preferredHostId = preferredHostId,
+            hostFilter = hostFilter,
+        )
     }
 }
 
@@ -98,8 +109,40 @@ private fun invalidNotice(reason: KettuLink.InvalidReason): KettuLinkResolution.
     -> KettuLinkResolution.Notice("Invalid artifact link.")
     KettuLink.InvalidReason.INVALID_SESSION_ID ->
         KettuLinkResolution.Notice("Invalid session link.")
+    KettuLink.InvalidReason.INVALID_PROVIDER_IMPORT ->
+        KettuLinkResolution.Notice("Invalid provider import link.")
     KettuLink.InvalidReason.UNKNOWN_ROUTE ->
         KettuLinkResolution.Notice("Unsupported Kettu link.")
+}
+
+private fun resolveProviderImportLink(
+    link: KettuLink.ProviderImport,
+    hosts: List<KettuLinkHostHandle>,
+    preferredHostId: String?,
+    hostFilter: String?,
+): KettuLinkResolution {
+    if (hosts.isEmpty()) {
+        return KettuLinkResolution.Notice("No computer connected. Pair a computer first to import this provider.")
+    }
+    val contextHostId = preferredHostId ?: hostFilter
+    val preferred = contextHostId?.let { id -> hosts.firstOrNull { it.id == id } }
+    val target = when {
+        preferred != null && preferred.isOnline -> preferred
+        else -> hosts.firstOrNull { it.isOnline } ?: preferred ?: hosts.first()
+    }
+    if (!target.isOnline) {
+        return KettuLinkResolution.Notice(
+            messageKey = "%@ is offline. Connect to import this provider.",
+            arg = target.name,
+        )
+    }
+    val switched = contextHostId != null && target.id != contextHostId
+    return KettuLinkResolution.OpenProviderImport(
+        hostId = target.id,
+        draft = link.draft,
+        noticeKey = if (switched) "Importing on %@" else null,
+        noticeArg = if (switched) target.name else null,
+    )
 }
 
 private suspend fun resolveArtifactLink(

@@ -118,7 +118,9 @@ data class AccountComputer(
                 if (client.id in matched) continue
                 // One row a name, as two sign-ins of one computer share it.
                 if (rows.any { same(it.name, client.name) }) continue
-                val knownHost = known.firstOrNull { same(it.name, client.name) }
+                val knownHost = known.firstOrNull {
+                    same(it.name, client.name) || same(it.effectiveName, client.name)
+                }
                 val used = client.lastUsedAtMs
                 val state = when {
                     knownHost != null -> {
@@ -133,11 +135,11 @@ data class AccountComputer(
             if (accountId != null) {
                 for (host in known) {
                     if (host.accountId != accountId || host.id in addedHosts) continue
-                    if (rows.any { same(it.name, host.name) }) continue
+                    if (rows.any { same(it.name, host.name) || same(it.name, host.effectiveName) }) continue
                     rows.add(
                         AccountComputer(
                             id = host.id,
-                            name = host.name,
+                            name = host.effectiveName,
                             platform = host.platform,
                             client = null,
                             state = State.Added(host.id),

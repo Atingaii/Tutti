@@ -232,6 +232,12 @@ class PairingAndDiscoveryTest {
 
             assertEquals(listOf("Studio", "Mac B"), legacy.hostsForAccount("acc-b").map { it.name })
 
+            // 未登录时不过滤任何已配对主机（桌面端登录后仍允许未登录手机通过自建中继/局域网连接）
+            val groupsSignedOut = legacy.accountGroups(null)
+            assertEquals(listOf("Studio", "Mac A", "Mac B"), groupsSignedOut.current.map { it.name })
+            assertTrue(groupsSignedOut.otherAccounts.isEmpty())
+            assertEquals(listOf("Studio", "Mac A", "Mac B"), legacy.hostsForAccount(null).map { it.name })
+
             // 重新加载并验证落盘持久化与移除账号
             val reopened = KnownHostStore(file)
             assertEquals(3, reopened.hosts.size)

@@ -44,10 +44,12 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.DeliveryWork
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.work
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -56,6 +58,7 @@ import cn.sparkon.tutti.theme.KettuMonoFont
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.AnswerRow
 import cn.sparkon.tutti.ui.common.AttentionDot
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.DropdownMenu
@@ -65,12 +68,17 @@ import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.bottomSafeInsetPadding
+import cn.sparkon.tutti.ui.common.filesText
 import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.requests.PermissionRequestDetails
+import cn.sparkon.tutti.ui.requests.buildPermissionRequestPresentation
 import cn.sparkon.tutti.ui.requests.localizedPermissionOptionLabel
+import cn.sparkon.tutti.ui.requests.visibleRequestText
 import sh.kettu.kit.client.answerBotSshAccess
 import sh.kettu.kit.model.BotChannelReplyEntry
 import sh.kettu.kit.model.BotDelivery
 import sh.kettu.kit.model.BotDeliveryAction
+import sh.kettu.kit.model.BotDeliveryChoice
 import sh.kettu.kit.model.BotDeliveryEntry
 import sh.kettu.kit.model.BotDeliveryStepKind
 import sh.kettu.kit.model.BotDeliveryStepState
@@ -98,6 +106,8 @@ import sh.kettu.kit.model.PermissionKind
 import sh.kettu.kit.model.PermissionResult
 import sh.kettu.kit.model.ThreadRequest
 import java.util.Locale
+import cn.sparkon.tutti.ui.requests.AllowStep
+import cn.sparkon.tutti.ui.requests.allowStep
 
 // ============================================================================
 // 1. BotReceiptCard (`bot_receipt`)
@@ -257,7 +267,7 @@ fun BotDeliveryCard(
     val liveDelivery = remember(hostState.botRequests, entry.requestId, entry.delivery) {
         hostState.botRequests.firstOrNull { it.id == entry.requestId }?.delivery ?: entry.delivery
     }
-    val needsAction = liveDelivery.awaitsChoice || liveDelivery.isUnfinished
+    val needsAction = liveDelivery.waits
     val shape = RoundedCornerShape(14.dp)
 
     Surface(
@@ -318,12 +328,14 @@ fun BotDeliveryCard(
                     text = BotV2Labels.deliveryHeadline(liveDelivery),
                     fg = when {
                         needsAction -> colors.att
+                        liveDelivery.isPassed -> colors.ink2
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.FAILED } -> colors.dangerStrong
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.RUNNING } -> colors.fox
                         else -> colors.success
                     },
                     bg = when {
                         needsAction -> colors.attTint
+                        liveDelivery.isPassed -> colors.subtle
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.FAILED } -> colors.dangerTint
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.RUNNING } -> colors.controlTint
                         else -> colors.successTint
@@ -333,9 +345,7 @@ fun BotDeliveryCard(
 
             BotDeliveryDetailBlock(
                 delivery = liveDelivery,
-                requestId = entry.requestId,
-                branch = entry.branch,
-                host = host,
+                work = entry.work(host),
             )
         }
     }
@@ -346,23 +356,26 @@ fun BotDeliveryCard(
 @Composable
 fun BotDeliveryDetailBlock(
     delivery: BotDelivery,
-    requestId: String,
-    branch: String?,
-    host: HostModel,
+    work: DeliveryWork,
     modifier: Modifier = Modifier,
 ) {
+    val host = work.host
+    val requestId = work.requestId
+    val branch = work.branch
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     var busyAction by remember(requestId) { mutableStateOf<BotDeliveryAction?>(null) }
-    var actionError by remember(requestId) { mutableStateOf<String?>(null) }
+    var actionError by remember(requestId, delivery.reportedAt) { mutableStateOf<String?>(null) }
 
     fun trigger(action: BotDeliveryAction) {
         if (busyAction != null || requestId.isBlank()) return
         busyAction = action
         actionError = null
         scope.launch {
-            host.botDeliveryAction(requestId, action)
+            val questions = host.app?.worktreeQuestions
+            val sent = questions?.answerDelivery(work, action) ?: host.botDeliveryAction(requestId, action)
+            sent
                 .onSuccess {
                     haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                 }
@@ -401,7 +414,7 @@ fun BotDeliveryDetailBlock(
                 }
                 delivery.files?.takeIf { it > 0 }?.let { f ->
                     BotMiniTag(
-                        text = KettuStrings.tf("%lld files", f.toLong()),
+                        text = filesText(f),
                         fg = colors.ink2,
                         bg = colors.subtle,
                     )
@@ -495,20 +508,27 @@ fun BotDeliveryDetailBlock(
             Text(text = actionError!!, style = KettuType.tag, color = colors.dangerStrong)
         }
 
+        if (delivery.choice == BotDeliveryChoice.DISCARD) {
+            Text(
+                text = KettuStrings.t(
+                    if (delivery.cleanedAt == null) "Discarded · worktree kept" else "Discarded · worktree cleaned up",
+                ),
+                style = KettuType.tag,
+                color = colors.ink3,
+            )
+        }
+
         // Interactive action controls
         val online = host.isOnline
         when {
             delivery.awaitsChoice -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                AnswerRow {
                     KettuButton(
                         text = BotV2Labels.deliveryActionLabel(BotDeliveryAction.PUSH_PR),
                         style = KettuButtonStyle.Primary,
                         compact = true,
                         enabled = online && busyAction == null,
-                        modifier = Modifier.weight(1.2f),
+                        modifier = Modifier.mainAnswer().weight(1.2f),
                         onClick = { trigger(BotDeliveryAction.PUSH_PR) },
                     )
                     KettuButton(
@@ -530,16 +550,13 @@ fun BotDeliveryDetailBlock(
             }
 
             delivery.isUnfinished -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                AnswerRow {
                     KettuButton(
                         text = BotV2Labels.deliveryActionLabel(BotDeliveryAction.CONTINUE),
                         style = KettuButtonStyle.Primary,
                         compact = true,
                         enabled = online && busyAction == null,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.mainAnswer().weight(1f),
                         onClick = { trigger(BotDeliveryAction.CONTINUE) },
                     )
                     KettuButton(
@@ -553,17 +570,14 @@ fun BotDeliveryDetailBlock(
                 }
             }
 
-            delivery.held == true -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+            delivery.isHeld -> {
+                AnswerRow {
                     KettuButton(
                         text = BotV2Labels.deliveryActionLabel(BotDeliveryAction.CONTINUE),
                         style = KettuButtonStyle.Primary,
                         compact = true,
                         enabled = online && busyAction == null,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.mainAnswer().weight(1f),
                         onClick = { trigger(BotDeliveryAction.CONTINUE) },
                     )
                     KettuButton(
@@ -945,10 +959,7 @@ fun BotTargetAccessCard(
             }
 
             if (registerOnly) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                AnswerRow {
                     KettuButton(
                         text = KettuStrings.t("Decline"),
                         style = KettuButtonStyle.Ghost,
@@ -967,10 +978,7 @@ fun BotTargetAccessCard(
                     )
                 }
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                AnswerRow {
                     KettuButton(
                         text = KettuStrings.t("Decline"),
                         style = KettuButtonStyle.Ghost,
@@ -983,7 +991,7 @@ fun BotTargetAccessCard(
                         style = KettuButtonStyle.Subtle,
                         compact = true,
                         enabled = host.isOnline && !busy,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.mainAnswer().weight(1f),
                         onClick = { submit(BotTargetAccessDecision.ALLOW_ONCE) },
                     )
                     KettuButton(
@@ -1000,6 +1008,7 @@ fun BotTargetAccessCard(
                         text = KettuStrings.t("Add as project & allow"),
                         icon = KettuIcon.FolderAdd,
                         style = KettuButtonStyle.Subtle,
+                        maxLines = Int.MAX_VALUE,
                         compact = true,
                         enabled = host.isOnline && !busy,
                         modifier = Modifier.fillMaxWidth(),
@@ -1073,13 +1082,15 @@ fun BotSshAccessCard(
         busy = true
         error = null
         scope.launch {
-            runCatching {
-                host.client.answerBotSshAccess(
-                    sessionId = sessionId,
-                    entryId = entry.id,
-                    decision = decision,
-                    level = if (decision != BotSshAccessDecision.DECLINE) selectedLevel else null,
-                )
+            host.answers.givenHere(entry.id) {
+                runCatching {
+                    host.client.answerBotSshAccess(
+                        sessionId = sessionId,
+                        entryId = entry.id,
+                        decision = decision,
+                        level = if (decision != BotSshAccessDecision.DECLINE) selectedLevel else null,
+                    )
+                }
             }.onSuccess {
                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
             }.onFailure { err ->
@@ -1148,7 +1159,7 @@ fun BotSshAccessCard(
             }
 
             if (entry.reason.isNotBlank()) {
-                Text(text = entry.reason, style = KettuType.facts, color = colors.ink2)
+                Text(text = visibleRequestText(entry.reason), style = KettuType.facts, color = colors.ink2)
             }
 
             if (entry.level == BotSshGrantLevel.EXEC) {
@@ -1167,10 +1178,7 @@ fun BotSshAccessCard(
                 Text(text = error!!, style = KettuType.tag, color = colors.dangerStrong)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            AnswerRow {
                 KettuButton(
                     text = KettuStrings.t("Decline"),
                     style = KettuButtonStyle.Ghost,
@@ -1183,7 +1191,7 @@ fun BotSshAccessCard(
                     style = KettuButtonStyle.Subtle,
                     compact = true,
                     enabled = host.isOnline && !busy,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.mainAnswer().weight(1f),
                     onClick = { submit(BotSshAccessDecision.ALLOW_ONCE) },
                 )
                 KettuButton(
@@ -1344,10 +1352,7 @@ fun BotChannelReplyCard(
                 Text(text = error!!, style = KettuType.tag, color = colors.dangerStrong)
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            AnswerRow {
                 KettuButton(
                     text = KettuStrings.t("Keep internal"),
                     style = KettuButtonStyle.Ghost,
@@ -1366,7 +1371,6 @@ fun BotChannelReplyCard(
                         editingOpen = true
                     },
                 )
-                Spacer(Modifier.weight(1f))
                 KettuButton(
                     text = KettuStrings.t("Send"),
                     icon = KettuIcon.Send,
@@ -1421,10 +1425,7 @@ fun BotChannelReplyCard(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                AnswerRow {
                     KettuButton(
                         text = KettuStrings.t("Cancel"),
                         style = KettuButtonStyle.Subtle,
@@ -1557,6 +1558,7 @@ fun BotWorkRequestCard(
         }
     }
 
+    val presentation = remember(entry) { botWorkPermission(entry)?.let(::buildPermissionRequestPresentation) }
     val shape = RoundedCornerShape(14.dp)
     Surface(
         modifier = modifier
@@ -1580,7 +1582,7 @@ fun BotWorkRequestCard(
                 AgentMark(agentId = entry.workAgentId, size = 18.dp)
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = title,
+                        text = presentation?.let { KettuStrings.t(it.actionTagKey) } ?: title,
                         style = KettuType.rowTitle.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
                         color = colors.ink,
                         maxLines = 2,
@@ -1614,8 +1616,10 @@ fun BotWorkRequestCard(
                 }
             }
 
-            val detail = entry.reason?.takeIf { it.isNotBlank() } ?: entry.rawInput?.takeIf { it.isNotBlank() }
-            if (detail != null) {
+            val detail = entry.reason?.takeIf { it.isNotBlank() }
+            if (presentation != null) {
+                PermissionRequestDetails(presentation = presentation, maxLines = 4)
+            } else if (detail != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1625,7 +1629,7 @@ fun BotWorkRequestCard(
                 ) {
                     Text(
                         text = detail,
-                        style = KettuType.code.copy(fontSize = 12.sp),
+                        style = KettuType.facts,
                         color = colors.ink2,
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
@@ -1649,25 +1653,26 @@ fun BotWorkRequestCard(
                 }
             } else {
                 val options = perm.options
-                val rejectOpt = options.firstOrNull { !it.kind.allows }
-                val allowOnce = options.firstOrNull {
+                val rejectOpt = options.firstOrNull { it.kind == PermissionKind.REJECT_ONCE }
+                    ?: options.firstOrNull { !it.kind.allows }
+                // With no text to decide on, the work session's own card is where it can be allowed.
+                val opens = presentation != null && allowStep(presentation, inOwnSession = false) == AllowStep.OPEN
+                val allowable = if (opens) emptyList() else options
+                val allowOnce = allowable.firstOrNull {
                     it.kind == PermissionKind.ALLOW_ONCE
-                } ?: options.firstOrNull { it != rejectOpt }
-                val botMcpOpt = options.firstOrNull { it.id == KETTU_ALLOW_BOT_MCP_OPTION_ID }
-                val otherAllowAlways = options.firstOrNull {
+                } ?: allowable.firstOrNull { it != rejectOpt }
+                val botMcpOpt = allowable.firstOrNull { it.id == KETTU_ALLOW_BOT_MCP_OPTION_ID }
+                val otherAllowAlways = allowable.firstOrNull {
                     it != rejectOpt && it != allowOnce && it != botMcpOpt && it.kind == PermissionKind.ALLOW_ALWAYS
                 }
                 val inlineAlways = otherAllowAlways ?: botMcpOpt
                 val extraBotMcpOpt = if (otherAllowAlways != null) botMcpOpt else null
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    AnswerRow {
                         if (rejectOpt != null) {
                             KettuButton(
-                                text = rejectOpt.name.ifBlank { KettuStrings.t("Deny") },
+                                text = localizedPermissionOptionLabel(rejectOpt),
                                 style = KettuButtonStyle.Ghost,
                                 compact = true,
                                 enabled = host.isOnline && !busy,
@@ -1685,6 +1690,15 @@ fun BotWorkRequestCard(
                                 onClick = { answerOption(inlineAlways.kind, inlineAlways.id) },
                             )
                         }
+                        if (opens && entry.workSessionId.isNotBlank()) {
+                            KettuButton(
+                                text = KettuStrings.t("Open session"),
+                                style = KettuButtonStyle.Primary,
+                                compact = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onOpenWorkSession(entry.workHostId, entry.workSessionId) },
+                            )
+                        }
                         if (allowOnce != null) {
                             KettuButton(
                                 text = localizedPermissionOptionLabel(allowOnce).ifBlank { KettuStrings.t("Allow") },
@@ -1699,6 +1713,7 @@ fun BotWorkRequestCard(
                     if (extraBotMcpOpt != null) {
                         KettuButton(
                             text = localizedPermissionOptionLabel(extraBotMcpOpt),
+                            maxLines = Int.MAX_VALUE,
                             icon = KettuIcon.Bot,
                             style = KettuButtonStyle.Subtle,
                             compact = true,
@@ -2089,6 +2104,7 @@ fun BotWorkEscalatedApprovalBar(
             if (canOpenBotMainChat) {
                 KettuButton(
                     text = KettuStrings.tf("Handle in %@", botDisplayName),
+                    maxLines = Int.MAX_VALUE,
                     icon = KettuIcon.Chat,
                     style = KettuButtonStyle.Primary,
                     compact = true,

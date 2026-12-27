@@ -696,9 +696,23 @@ data class McpTerminalDrift(
     val name: String,
     /** `changed` 或 `removed`。 */
     val kind: String,
+    /** What the file's entry runs or connects to now; empty when the computer can't read the entry. */
     val command: String? = null,
     val keys: Boolean? = null,
-)
+) {
+    val isRemoved: Boolean get() = kind == "removed"
+
+    /** What the file has now is known, so it can be shown beside Kettu's. */
+    val isReadable: Boolean get() = isRemoved || (kind == "changed" && !command.isNullOrBlank())
+}
+
+/** What is picked for each entry before the user picks: the file's version, and nothing for one that can't be read. */
+fun List<McpTerminalDrift>.firstChoices(): Map<String, String> =
+    filter { it.isReadable }.associate { it.name to "file" }
+
+/** Whether every entry has a pick, so the choices can be applied. */
+fun List<McpTerminalDrift>.areDecided(choices: Map<String, String>): Boolean =
+    isNotEmpty() && all { it.name in choices }
 
 // ----------------------------------------------------------------------------
 // 工具定义变更检测与 Diff 审阅（market.mcpToolChanges / mcpToolDiff / acceptMcpTools）

@@ -37,6 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,7 +59,9 @@ import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
 import cn.sparkon.tutti.ui.home.formatRelativeClock
 import sh.kettu.kit.client.importSession
 import sh.kettu.kit.client.importableSessions
@@ -109,7 +115,7 @@ fun ImportSessionsSheet(
                     runCatching { host.client.importableSessions(agent.id, project.path) }
                         .onSuccess { page ->
                             lists[agent.id] = ImportAgentListState(
-                                sessions = page.sessions,
+                                sessions = LazyListKeyUtils.deduplicateImportableSessions(page.sessions),
                                 nextCursor = page.nextCursor,
                                 loading = false,
                                 error = null,
@@ -167,12 +173,17 @@ fun ImportSessionsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val closeLabel = KettuStrings.t("Close")
                 Box(
                     modifier = Modifier
                         .size(34.dp)
+                        .semantics {
+                            contentDescription = closeLabel
+                            role = Role.Button
+                        }
                         .clip(CircleShape)
                         .background(colors.subtle)
-                        .clickable(enabled = !running, onClick = onDismiss),
+                        .clickable(enabled = !running, onClickLabel = closeLabel, role = Role.Button, onClick = onDismiss),
                     contentAlignment = Alignment.Center,
                 ) {
                     KettuIconView(icon = KettuIcon.Close, size = 15.dp, tint = colors.ink2)
@@ -197,7 +208,8 @@ fun ImportSessionsSheet(
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .sheetProtectedBody(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item(key = "intro") {
@@ -240,7 +252,7 @@ fun ImportSessionsSheet(
                                         }
                                         val statusLabel = when {
                                             st == null || (st.loading && st.sessions.isEmpty()) -> KettuStrings.t("Reading…")
-                                            openSessions.isEmpty() -> KettuStrings.t("None")
+                                            openSessions.isEmpty() -> KettuStrings.t("None (value)")
                                             pickedCount > 0 -> KettuStrings.tf("%d / %d selected", pickedCount, openSessions.size)
                                             else -> KettuStrings.tf("%d to import", openSessions.size)
                                         }
@@ -368,7 +380,11 @@ fun ImportSessionsSheet(
                             }
                         }
                         else -> {
-                            items(st.sessions, key = { "${shownAgentId}_${it.acpSessionId}" }) { session ->
+                            val uniqueSessions = LazyListKeyUtils.deduplicateImportableSessions(st.sessions)
+                            items(
+                                items = uniqueSessions,
+                                key = { LazyListKeyUtils.scopedKey("import_$shownAgentId", it.acpSessionId) },
+                            ) { session ->
                                 val key = itemKey(shownAgentId, session.acpSessionId)
                                 val checked = key in selectedKeys
                                 val errText = failedByKey[key]
@@ -477,7 +493,10 @@ fun ImportSessionsSheet(
                                                             )
                                                         }.onSuccess { more ->
                                                             lists[shownAgentId] = st.copy(
-                                                                sessions = st.sessions + more.sessions,
+                                                                sessions = LazyListKeyUtils.deduplicateImportableSessions(
+                                                                    existing = st.sessions,
+                                                                    incoming = more.sessions,
+                                                                ),
                                                                 nextCursor = more.nextCursor,
                                                                 loading = false,
                                                             )

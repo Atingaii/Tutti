@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src file: 'unsafe-eval'; style-src file: 'unsafe-inline'; font-src file:; img-src data:"
+      content="default-src 'none'; script-src file: 'unsafe-eval'; style-src file: 'unsafe-inline'; font-src file:; img-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'"
     />
     <meta
       name="viewport"
@@ -16,6 +16,7 @@
     <script src="render.js"></script>
   </head>
   <body>
+    <div id="kettu-sentinel" aria-hidden="true"></div>
     <div id="stage"></div>
   </body>
 </html>

@@ -1,5 +1,9 @@
 package sh.kettu.kit.client
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -21,10 +25,12 @@ import sh.kettu.kit.model.GitStatus
 import sh.kettu.kit.model.GitTools
 import sh.kettu.kit.model.ImportableSessions
 import sh.kettu.kit.model.IssueLookup
+import sh.kettu.kit.model.MediaFile
 import sh.kettu.kit.model.MediaRead
 import sh.kettu.kit.model.MediaReferences
 import sh.kettu.kit.model.ModelJson
 import sh.kettu.kit.model.NoProject
+import sh.kettu.kit.model.PinScope
 import sh.kettu.kit.model.Project
 import sh.kettu.kit.model.ProjectIcon
 import sh.kettu.kit.model.ProjectWorktreeSettings
@@ -32,6 +38,11 @@ import sh.kettu.kit.model.PullRequest
 import sh.kettu.kit.model.PullRequestDraft
 import sh.kettu.kit.model.SessionSort
 import sh.kettu.kit.model.SessionSummary
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.UUID
+import kotlin.coroutines.coroutineContext
 
 // ============================================================================
 // 项目管理、Git 仓库操作、项目文件与媒体读取 RPC
@@ -89,6 +100,30 @@ suspend fun HostClient.moveProject(path: String, before: String?) {
 
 /** Fetches the No project group's sort orders and the Pinned group's sort orders. */
 suspend fun HostClient.noProject(): NoProject = call("projects.noProject")
+
+/**
+ * Pins or unpins a project (`path != null`) or No project (`path == null`) via `projects.pin`.
+ * Without [sidebarPins], `scope` is never sent.
+ */
+suspend fun HostClient.pinProject(
+    path: String?,
+    pinned: Boolean,
+    scope: PinScope? = null,
+    sidebarPins: Boolean = true,
+) {
+    if (pinned && scope == PinScope.PROJECT) {
+        throw HostRpcException("invalid_params", "Projects cannot be pinned in project scope")
+    }
+    if (pinned && scope == PinScope.SIDEBAR && !sidebarPins) {
+        throw HostRpcException("unsupported", "Host does not support global sidebar pins")
+    }
+    val wireScope = if (pinned && sidebarPins) scope else null
+    send("projects.pin", buildJsonObject {
+        put("path", path?.let { JsonPrimitive(it) } ?: JsonNull)
+        put("pinned", pinned)
+        if (wireScope != null) put("scope", wireScope.rawValue)
+    })
+}
 
 /** Sets how a project, No project, or Pinned group orders its sessions and tasks. */
 suspend fun HostClient.setSessionSort(
@@ -356,6 +391,113 @@ suspend fun HostClient.readMediaWithFallback(
         }
     }
     return bestFailure
+}
+
+private fun MediaRead.requireGranted(): MediaRead.Granted = when (this) {
+    is MediaRead.Granted -> this
+    MediaRead.NotFound -> throw HostRpcException("media_read_failed", "File not found", reason = "not_found")
+    MediaRead.Forbidden -> throw HostRpcException("media_read_failed", "Access denied", reason = "forbidden")
+    MediaRead.NotMedia -> throw HostRpcException("media_read_failed", "Unsupported media type", reason = "not_media")
+    is MediaRead.Unsupported -> throw HostRpcException(
+        "media_read_failed",
+        "Unsupported media response ($kind)",
+        reason = "unsupported",
+    )
+}
+
+/**
+ * Streams a remote media file (including session-authorized out-of-project media) into a local cache
+ * directory via `media.read`, returning `(file, mediaFile)` on success or throwing if denied/missing,
+ * truncated, mutated mid-transfer, or cancelled. Any failure or cancellation removes the temporary
+ * cache directory before rethrowing.
+ */
+suspend fun HostClient.downloadMediaToDir(
+    cacheRoot: File,
+    projectPath: String,
+    path: String,
+    sessionId: String? = null,
+    chunkSize: Int = 1024 * 1024,
+): Pair<File, MediaFile> {
+    require(chunkSize > 0) { "chunkSize must be positive: $chunkSize" }
+    val first = readMediaWithFallback(
+        projectPath = projectPath,
+        path = path,
+        sessionId = sessionId,
+        offset = 0,
+        length = chunkSize,
+    ).requireGranted()
+    val media = first.media
+    val expectedSize = media.size.toLong()
+    if (expectedSize < 0L) {
+        throw IOException("Invalid remote media size: ${media.size}")
+    }
+    val safeName = media.name
+        .replace('/', '_')
+        .replace('\\', '_')
+        .replace('\u0000', '_')
+        .trim()
+        .takeUnless { it.isEmpty() || it == "." || it == ".." }
+        ?: "media"
+    if (expectedSize > 0L && first.bytes.isEmpty()) {
+        throw IOException("Incomplete media download for $safeName: expected $expectedSize bytes, received 0")
+    }
+    if (first.bytes.size.toLong() > expectedSize) {
+        throw IOException(
+            "Media download exceeded expected size for $safeName: expected $expectedSize bytes, received ${first.bytes.size}",
+        )
+    }
+
+    val dir = File(cacheRoot, "kettu-media-${UUID.randomUUID()}")
+    val outFile = File(dir, safeName)
+    var received = first.bytes.size.toLong()
+    try {
+        withContext(Dispatchers.IO) {
+            if (!dir.mkdirs() && !dir.isDirectory) {
+                throw IOException("Failed to create media cache directory: ${dir.path}")
+            }
+            FileOutputStream(outFile).use { fos ->
+                if (first.bytes.isNotEmpty()) fos.write(first.bytes)
+                while (received < expectedSize) {
+                    coroutineContext.ensureActive()
+                    val next = readMediaWithFallback(
+                        projectPath = projectPath,
+                        path = path,
+                        sessionId = sessionId,
+                        offset = received.toInt(),
+                        length = chunkSize,
+                    ).requireGranted()
+                    if (next.media.size != media.size) {
+                        throw IOException(
+                            "Remote media changed during download for $safeName: expected $expectedSize bytes, got ${next.media.size}",
+                        )
+                    }
+                    if (next.bytes.isEmpty()) {
+                        throw IOException(
+                            "Incomplete media download for $safeName: expected $expectedSize bytes, received $received",
+                        )
+                    }
+                    val nextTotal = received + next.bytes.size.toLong()
+                    if (nextTotal > expectedSize) {
+                        throw IOException(
+                            "Media download exceeded expected size for $safeName: expected $expectedSize bytes, received $nextTotal",
+                        )
+                    }
+                    fos.write(next.bytes)
+                    received = nextTotal
+                }
+                fos.flush()
+            }
+        }
+        if (received != expectedSize) {
+            throw IOException("Incomplete media download for $safeName: expected $expectedSize bytes, received $received")
+        }
+        return outFile to media
+    } catch (t: Throwable) {
+        withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { dir.deleteRecursively() }
+        }
+        throw t
+    }
 }
 
 suspend fun HostClient.createFile(projectPath: String, path: String, folder: Boolean) {

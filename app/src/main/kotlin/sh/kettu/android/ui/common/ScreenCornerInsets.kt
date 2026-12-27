@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
@@ -269,6 +270,19 @@ fun Modifier.topSafeInsetPadding(): Modifier {
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Top)
     return this.windowInsetsPadding(top)
+}
+
+/**
+ * Marks the top safe insets (`statusBars` + `displayCutout` top edge) as already consumed so
+ * nested screens hosted below an outer header (such as tablet Column 3) never apply a second
+ * status-bar gap.
+ */
+@Composable
+fun Modifier.consumeTopSafeInsets(): Modifier {
+    val top = WindowInsets.statusBars
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Top)
+    return this.consumeWindowInsets(top)
 }
 
 /**

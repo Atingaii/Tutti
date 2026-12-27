@@ -109,6 +109,111 @@ internal object NewSessionGreetingLogic {
     }
 }
 
+private fun effectiveUsableAgents(
+    usableAgents: List<AgentStatus>,
+    disabledAgentIds: Set<String>,
+): List<AgentStatus> =
+    if (disabledAgentIds.isEmpty()) usableAgents
+    else usableAgents.filterNot { it.id in disabledAgentIds }
+
+/**
+ * Returns the host's configured `general.defaultAgent` when it is present in [usableAgents]
+ * and not disabled by [disabledAgentIds]; otherwise null.
+ */
+internal fun resolveConfiguredDefaultAgentId(
+    usableAgents: List<AgentStatus>,
+    configuredDefaultAgentId: String?,
+    disabledAgentIds: Set<String> = emptySet(),
+): String? {
+    val configured = configuredDefaultAgentId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (configured in disabledAgentIds) return null
+    return usableAgents.firstOrNull { it.id == configured }?.id
+}
+
+/**
+ * Resolves the active agent id for New Session in priority order:
+ * 1. Explicit caller target ([explicitAgentId]) when usable and not disabled.
+ * 2. Host's configured `general.defaultAgent` ([configuredDefaultAgentId]) when usable and not disabled.
+ * 3. First usable non-disabled agent in [usableAgents] (ordered with installed agents first).
+ */
+internal fun resolveNewSessionAgentId(
+    usableAgents: List<AgentStatus>,
+    configuredDefaultAgentId: String? = null,
+    explicitAgentId: String? = null,
+    disabledAgentIds: Set<String> = emptySet(),
+): String? {
+    val candidates = effectiveUsableAgents(usableAgents, disabledAgentIds)
+    if (candidates.isEmpty()) return null
+    val explicit = explicitAgentId?.trim()?.takeIf { it.isNotEmpty() }
+    if (explicit != null) {
+        candidates.firstOrNull { it.id == explicit }?.let { return it.id }
+    }
+    resolveConfiguredDefaultAgentId(candidates, configuredDefaultAgentId, disabledAgentIds)?.let { return it }
+    return candidates.first().id
+}
+
+/** Result of reconciling New Session's selected agent against updated host agents or settings. */
+internal data class NewSessionAgentReconciliation(
+    val agentId: String?,
+    val agentUserSelected: Boolean,
+    val agentChanged: Boolean,
+)
+
+/**
+ * Reconciles the currently selected New Session agent when host agents or `general.defaultAgent`
+ * arrive asynchronously or change live:
+ * - While [agentNeedsChoice] is true (waiting for user choice after a host switch), keeps null.
+ * - When [agentUserSelected] is true and [currentAgentId] is still usable and not disabled,
+ *   preserves the user's explicit selection.
+ * - Otherwise resolves using [explicitTargetAgentId] (when still pending), the host's configured
+ *   default agent ([configuredDefaultAgentId]), and finally a safe fallback to the first usable agent.
+ */
+internal fun reconcileNewSessionAgent(
+    currentAgentId: String?,
+    agentNeedsChoice: Boolean,
+    agentUserSelected: Boolean,
+    usableAgents: List<AgentStatus>,
+    configuredDefaultAgentId: String?,
+    disabledAgentIds: Set<String> = emptySet(),
+    explicitTargetAgentId: String? = null,
+): NewSessionAgentReconciliation {
+    if (agentNeedsChoice) {
+        return NewSessionAgentReconciliation(
+            agentId = currentAgentId,
+            agentUserSelected = agentUserSelected,
+            agentChanged = false,
+        )
+    }
+    val candidates = effectiveUsableAgents(usableAgents, disabledAgentIds)
+    if (candidates.isEmpty()) {
+        return NewSessionAgentReconciliation(
+            agentId = null,
+            agentUserSelected = false,
+            agentChanged = currentAgentId != null,
+        )
+    }
+    if (agentUserSelected && currentAgentId != null && candidates.any { it.id == currentAgentId }) {
+        return NewSessionAgentReconciliation(
+            agentId = currentAgentId,
+            agentUserSelected = true,
+            agentChanged = false,
+        )
+    }
+    val pendingExplicit = if (agentUserSelected) null else explicitTargetAgentId?.trim()?.takeIf { it.isNotEmpty() }
+    val resolved = resolveNewSessionAgentId(
+        usableAgents = candidates,
+        configuredDefaultAgentId = configuredDefaultAgentId,
+        explicitAgentId = pendingExplicit,
+        disabledAgentIds = disabledAgentIds,
+    )
+    val matchedExplicit = pendingExplicit != null && resolved == pendingExplicit
+    return NewSessionAgentReconciliation(
+        agentId = resolved,
+        agentUserSelected = matchedExplicit,
+        agentChanged = resolved != currentAgentId,
+    )
+}
+
 /**
  * Outcome of switching target computer in New Session (1:1 parity with iOS `NewSessionView.switchHost`).
  */
@@ -120,6 +225,7 @@ internal data class CrossComputerSwitchResolution(
     val agentId: String?,
     val agentNeedsChoice: Boolean,
     val agentSwitchNote: String?,
+    val agentUserSelected: Boolean = false,
 )
 
 /**
@@ -128,9 +234,12 @@ internal data class CrossComputerSwitchResolution(
  * - Matches projects by exact path, then by display name or folder basename; if missing on the
  *   target computer, clears selection and flags [CrossComputerSwitchResolution.projectNeedsChoice]
  *   with an explanatory note.
- * - Matches agents by exact id, then by harness family (`harnessOf`); if missing on the target
- *   computer (and the target has usable agents), clears selection and flags
+ * - When [prevAgentExplicit] is true and [prevAgentId] is set, matches agents by exact id, then
+ *   by target host's configured default within the same harness, then by harness family (`harnessOf`);
+ *   if missing on the target computer (and the target has usable agents), clears selection and flags
  *   [CrossComputerSwitchResolution.agentNeedsChoice] with an explanatory note.
+ * - When [prevAgentExplicit] is false or [prevAgentId] is unset, applies the target host's own
+ *   configured `general.defaultAgent` with safe fallback to its first usable agent.
  */
 internal fun resolveCrossComputerSwitch(
     prevNoProject: Boolean,
@@ -141,6 +250,9 @@ internal fun resolveCrossComputerSwitch(
     targetHostName: String,
     targetProjects: List<Project>,
     targetUsableAgents: List<AgentStatus>,
+    prevAgentExplicit: Boolean = true,
+    targetDefaultAgentId: String? = null,
+    targetDisabledAgentIds: Set<String> = emptySet(),
     formatProjectMissing: (project: String, host: String) -> String = { proj, host ->
         KettuStrings.tf("%@ isn't on %@. Choose a project, or pick No project, to start.", proj, host)
     },
@@ -186,32 +298,49 @@ internal fun resolveCrossComputerSwitch(
         projectSwitchNote = null
     }
 
+    val availableTargetAgents = effectiveUsableAgents(targetUsableAgents, targetDisabledAgentIds)
     val nextAgentId: String?
     val agentNeedsChoice: Boolean
     val agentSwitchNote: String?
+    val nextAgentUserSelected: Boolean
 
-    if (targetUsableAgents.isEmpty()) {
+    if (availableTargetAgents.isEmpty()) {
         nextAgentId = null
         agentNeedsChoice = false
         agentSwitchNote = null
-    } else if (!prevAgentId.isNullOrBlank()) {
+        nextAgentUserSelected = false
+    } else if (prevAgentExplicit && !prevAgentId.isNullOrBlank()) {
         val prevHarness = harnessOf(prevAgentId)
-        val matched = targetUsableAgents.firstOrNull { it.id == prevAgentId }
-            ?: targetUsableAgents.firstOrNull { harnessOf(it.id).equals(prevHarness, ignoreCase = true) }
+        val targetConfiguredDefault = resolveConfiguredDefaultAgentId(
+            usableAgents = availableTargetAgents,
+            configuredDefaultAgentId = targetDefaultAgentId,
+            disabledAgentIds = targetDisabledAgentIds,
+        )
+        val matched = availableTargetAgents.firstOrNull { it.id == prevAgentId }
+            ?: targetConfiguredDefault
+                ?.takeIf { harnessOf(it).equals(prevHarness, ignoreCase = true) }
+                ?.let { id -> availableTargetAgents.firstOrNull { it.id == id } }
+            ?: availableTargetAgents.firstOrNull { harnessOf(it.id).equals(prevHarness, ignoreCase = true) }
         if (matched != null) {
             nextAgentId = matched.id
             agentNeedsChoice = false
             agentSwitchNote = null
+            nextAgentUserSelected = true
         } else {
             nextAgentId = null
             agentNeedsChoice = true
             agentSwitchNote = formatAgentMissing(prevAgentName?.ifBlank { prevAgentId } ?: prevAgentId, targetHostName)
+            nextAgentUserSelected = false
         }
     } else {
-        nextAgentId = targetUsableAgents.firstOrNull { it.isDefault == true }?.id
-            ?: targetUsableAgents.first().id
+        nextAgentId = resolveNewSessionAgentId(
+            usableAgents = availableTargetAgents,
+            configuredDefaultAgentId = targetDefaultAgentId,
+            disabledAgentIds = targetDisabledAgentIds,
+        )
         agentNeedsChoice = false
         agentSwitchNote = null
+        nextAgentUserSelected = false
     }
 
     return CrossComputerSwitchResolution(
@@ -222,6 +351,7 @@ internal fun resolveCrossComputerSwitch(
         agentId = nextAgentId,
         agentNeedsChoice = agentNeedsChoice,
         agentSwitchNote = agentSwitchNote,
+        agentUserSelected = nextAgentUserSelected,
     )
 }
 
@@ -295,15 +425,30 @@ internal object NewSessionAgentFormat {
 
     enum class InstallKind { PROGRAM, PACKAGE, SETUP }
 
+    /**
+     * Primary display title for agent cards and picker rows.
+     * Because the leading [AgentMark] already identifies the harness, custom instances prioritize
+     * their own alias (`status.name`) instead of prefixing a long harness name that gets truncated.
+     */
     fun title(status: AgentStatus, fallbackHarnessName: String? = null): String {
-        if (status.isDefault == false) {
-            val harness = status.harnessName?.takeIf { it.isNotBlank() }
-                ?: fallbackHarnessName?.takeIf { it.isNotBlank() }
-            if (harness != null && !status.name.contains(harness, ignoreCase = true)) {
-                return "$harness · ${status.name}"
-            }
-        }
-        return status.name
+        val ownName = status.name.trim()
+        if (ownName.isNotEmpty()) return ownName
+        val harness = status.harnessName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackHarnessName?.trim()?.takeIf { it.isNotEmpty() }
+        return harness ?: status.id
+    }
+
+    /**
+     * Secondary harness label for custom instances whose alias does not already include the
+     * harness name (returns null for default instances or aliases containing the harness name).
+     */
+    fun harnessLabel(status: AgentStatus, fallbackHarnessName: String? = null): String? {
+        if (status.isDefault != false) return null
+        val harness = status.harnessName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackHarnessName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val shownTitle = title(status, fallbackHarnessName)
+        return if (shownTitle.contains(harness, ignoreCase = true)) null else harness
     }
 
     fun isOutdatedForNewSession(status: AgentStatus): Boolean {
@@ -347,8 +492,26 @@ internal object NewSessionAgentFormat {
         return KettuStrings.t("Update needed")
     }
 
-    fun cardSubtitle(status: AgentStatus): Subtitle {
-        if (status.signIn == "required") return Subtitle(KettuStrings.t("Sign in"), warning = true)
+    fun cardSubtitle(
+        status: AgentStatus,
+        officialDisabled: Boolean = false,
+        boundProviderNames: List<String> = emptyList(),
+        fallbackHarnessName: String? = null,
+    ): Subtitle {
+        if (officialDisabled) {
+            return if (boundProviderNames.isNotEmpty()) {
+                Subtitle(boundProviderNames.joinToString(" · "))
+            } else {
+                Subtitle(KettuStrings.t("No sources"), warning = true)
+            }
+        }
+        if (status.signIn == "required") {
+            return if (boundProviderNames.isNotEmpty()) {
+                Subtitle(boundProviderNames.joinToString(" · "))
+            } else {
+                Subtitle(KettuStrings.t("Sign in"), warning = true)
+            }
+        }
         if (isOutdatedForNewSession(status)) return Subtitle(outdatedReason(status), warning = true)
         status.account?.let { acc ->
             if (acc.kind == "api-key" || acc.kind == "api_key") {
@@ -366,33 +529,60 @@ internal object NewSessionAgentFormat {
         if (status.apiKey?.set == true) return Subtitle(KettuStrings.t("API key"))
         val version = status.version?.trim().orEmpty()
         if (version.isNotEmpty()) return Subtitle(version)
+        val harness = harnessLabel(status, fallbackHarnessName)
+        if (harness != null) return Subtitle(harness)
         return Subtitle("")
     }
 
-    fun sheetSubtitle(status: AgentStatus): Subtitle {
-        if (status.signIn == "required") return Subtitle(KettuStrings.t("Not signed in"))
+    fun sheetSubtitle(
+        status: AgentStatus,
+        officialDisabled: Boolean = false,
+        boundProviderNames: List<String> = emptyList(),
+        fallbackHarnessName: String? = null,
+    ): Subtitle {
         if (isOutdatedForNewSession(status)) return Subtitle(outdatedReason(status), warning = true)
         if (isTurnedOff(status)) return Subtitle(KettuStrings.t("Turned off"))
         if (isNotInstalled(status)) return Subtitle(KettuStrings.t("Not installed"))
+        val harness = harnessLabel(status, fallbackHarnessName)
+        fun withHarness(detail: String): Subtitle = Subtitle(
+            if (harness != null) "$harness · $detail" else detail,
+        )
+        if (officialDisabled) {
+            return if (boundProviderNames.isNotEmpty()) {
+                withHarness(boundProviderNames.joinToString(" · "))
+            } else {
+                Subtitle(KettuStrings.t("No sources"), warning = true)
+            }
+        }
+        if (status.signIn == "required") {
+            return if (boundProviderNames.isNotEmpty()) {
+                withHarness(boundProviderNames.joinToString(" · "))
+            } else {
+                Subtitle(KettuStrings.t("Not signed in"))
+            }
+        }
         status.account?.let { acc ->
             if (acc.kind == "api-key" || acc.kind == "api_key") {
                 val label = acc.label.trim()
-                return Subtitle(
-                    if (label.isEmpty()) KettuStrings.t("API key")
-                    else KettuStrings.tf("%@ · API key", label),
-                )
+                val text = if (label.isEmpty()) {
+                    KettuStrings.t("API key")
+                } else {
+                    KettuStrings.tf("%@ · API key", label)
+                }
+                return withHarness(text)
             }
             val parts = listOfNotNull(
                 acc.tier?.trim()?.takeIf { it.isNotEmpty() },
                 acc.email?.trim()?.takeIf { it.isNotEmpty() },
             )
-            if (parts.isNotEmpty()) return Subtitle(parts.joinToString(" · "))
+            if (parts.isNotEmpty()) return withHarness(parts.joinToString(" · "))
             val label = acc.label.trim()
-            if (label.isNotEmpty()) return Subtitle(label)
+            if (label.isNotEmpty()) return withHarness(label)
         }
-        if (status.apiKey?.set == true) return Subtitle(KettuStrings.t("API key"))
+        if (status.apiKey?.set == true) return withHarness(KettuStrings.t("API key"))
         val version = status.version?.trim().orEmpty()
-        if (version.isNotEmpty()) return Subtitle(version)
+        if (version.isNotEmpty()) return withHarness(version)
+        if (harness != null) return Subtitle(harness)
         return Subtitle("")
     }
 

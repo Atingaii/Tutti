@@ -76,6 +76,11 @@ import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.PinActionRunner
+import cn.sparkon.tutti.ui.common.PinPlacesBottomSheet
+import cn.sparkon.tutti.ui.common.PinSheetRequest
+import cn.sparkon.tutti.ui.common.collectKeyedHostStates
+import cn.sparkon.tutti.ui.common.showsComputerPinPlace
 import cn.sparkon.tutti.ui.home.formatShortAgo
 import cn.sparkon.tutti.ui.settings.SettingsTopBar
 import sh.kettu.kit.model.BotAvatar
@@ -83,8 +88,14 @@ import sh.kettu.kit.model.BotAvatarPalette
 import sh.kettu.kit.model.BotAvatarPreset
 import sh.kettu.kit.model.BotChannelView
 import sh.kettu.kit.model.BotGrantLevel
+import sh.kettu.kit.model.BotPin
 import sh.kettu.kit.model.BotView
 import sh.kettu.kit.model.PermissionScope
+import sh.kettu.kit.model.PinMenuSpec
+import sh.kettu.kit.model.PinPlace
+import sh.kettu.kit.model.PinPlaceOption
+import sh.kettu.kit.model.PinTargetKind
+import sh.kettu.kit.model.buildPinMenuSpec
 
 /** Aggregated Bot item paired with its owning Home Host state, channels, pin state, and activity time. */
 internal data class ScopedBotItem(
@@ -94,6 +105,7 @@ internal data class ScopedBotItem(
     val channels: List<BotChannelView>,
     val lastConversationAt: Double? = null,
     val isPinned: Boolean = false,
+    val hostPin: BotPin? = null,
 ) {
     val stableKey: String get() = botPinKey(host.id, bot.id)
     val displayTimestamp: Double get() = lastConversationAt ?: bot.sortTimestamp
@@ -108,6 +120,7 @@ internal fun buildOrderedScopedBots(
     pinnedBots: Set<String>,
     sortMode: BotSortMode,
 ): List<ScopedBotItem> {
+    val effectivePinnedKeys = HashSet<String>(pinnedBots)
     val entries = scopedHostPairs.flatMap { (host, st) ->
         st.bots.map { bot ->
             val lastConversationAt = resolveBotLastConversationAt(
@@ -115,7 +128,9 @@ internal fun buildOrderedScopedBots(
                 sessions = st.sessions,
                 requests = st.botRequests,
             )
-            val pinned = isBotPinned(pinnedBots, host.id, bot.id)
+            val hostPin = st.botPins[bot.id]
+            val pinned = hostPin != null || isBotPinned(pinnedBots, host.id, bot.id)
+            if (pinned) effectivePinnedKeys.add(botPinKey(host.id, bot.id))
             BotSortEntry(
                 hostId = host.id,
                 bot = bot,
@@ -127,11 +142,12 @@ internal fun buildOrderedScopedBots(
                     channels = st.botChannels,
                     lastConversationAt = lastConversationAt,
                     isPinned = pinned,
+                    hostPin = hostPin,
                 ),
             )
         }
     }
-    return orderBots(entries = entries, pinnedBotKeys = pinnedBots, sortMode = sortMode).map { it.payload }
+    return orderBots(entries = entries, pinnedBotKeys = effectivePinnedKeys, sortMode = sortMode).map { it.payload }
 }
 
 /**
@@ -152,7 +168,7 @@ fun BotsListScreen(
     val colors = Palette.colors
     val haptic = LocalHapticFeedback.current
 
-    val allHostPairs = appState.hosts.map { it to it.state.collectAsState().value }
+    val allHostPairs = collectKeyedHostStates(appState.hosts)
     val scopedHostPairs = remember(allHostPairs, appState.hostFilter, isTabRoot) {
         val filterId = if (isTabRoot) appState.hostFilter else null
         if (filterId == null) allHostPairs else allHostPairs.filter { it.first.id == filterId }
@@ -164,6 +180,51 @@ fun BotsListScreen(
     val canCreate = primaryOnlineHost != null
     var actionSheetTarget by remember { mutableStateOf<ScopedBotItem?>(null) }
     var deleteTarget by remember { mutableStateOf<Pair<HostModel, BotView>?>(null) }
+    var pinSheetRequest by remember { mutableStateOf<PinSheetRequest?>(null) }
+    val showComputerPlace = appState.showsComputerPinPlace()
+
+    fun openBotPinPlaces(target: ScopedBotItem) {
+        val spec = buildPinMenuSpec(
+            kind = PinTargetKind.BOT,
+            isPinned = target.isPinned,
+            rawScope = target.hostPin?.pinScope,
+            showComputerPlace = showComputerPlace,
+            hostSupportsSidebarPins = target.hostState.supportsSidebarPins,
+        )
+        val placesSpec = when (spec) {
+            is PinMenuSpec.Places -> spec
+            is PinMenuSpec.PlainToggle -> PinMenuSpec.Places(
+                options = listOf(PinPlaceOption(spec.targetPlace, selected = spec.isPinned, enabled = true)),
+                showUnpin = spec.isPinned,
+                currentPlace = if (spec.isPinned) spec.targetPlace else null,
+            )
+        }
+        pinSheetRequest = PinSheetRequest(
+            title = target.bot.name,
+            hostName = target.hostState.name,
+            spec = placesSpec,
+            onPickPlace = { place ->
+                PinActionRunner.pinBot(
+                    app = app,
+                    host = target.host,
+                    botId = target.bot.id,
+                    place = place,
+                    showComputerPlace = showComputerPlace,
+                    alwaysShowToast = true,
+                )
+            },
+            onUnpin = {
+                PinActionRunner.pinBot(
+                    app = app,
+                    host = target.host,
+                    botId = target.bot.id,
+                    place = null,
+                    showComputerPlace = showComputerPlace,
+                    alwaysShowToast = true,
+                )
+            },
+        )
+    }
 
     fun openNewBot(template: BotStarterTemplate? = null) {
         val host = primaryOnlineHost
@@ -364,7 +425,7 @@ fun BotsListScreen(
                         },
                         onTogglePin = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            app.togglePinBot(item.host.id, item.bot.id)
+                            openBotPinPlaces(item)
                         },
                         onLongPress = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -381,10 +442,28 @@ fun BotsListScreen(
 
     actionSheetTarget?.let { target ->
         val liveItem = botItems.firstOrNull { it.stableKey == target.stableKey } ?: target
+        val botPinSpec = buildPinMenuSpec(
+            kind = PinTargetKind.BOT,
+            isPinned = liveItem.isPinned,
+            rawScope = liveItem.hostPin?.pinScope,
+            showComputerPlace = showComputerPlace,
+            hostSupportsSidebarPins = liveItem.hostState.supportsSidebarPins,
+        )
         BotActionSheet(
             item = liveItem,
+            pinSpec = botPinSpec,
             onDismiss = { actionSheetTarget = null },
-            onTogglePin = { app.togglePinBot(liveItem.host.id, liveItem.bot.id) },
+            onOpenPinPlaces = { openBotPinPlaces(liveItem) },
+            onPinDirect = { place ->
+                PinActionRunner.pinBot(
+                    app = app,
+                    host = liveItem.host,
+                    botId = liveItem.bot.id,
+                    place = place,
+                    showComputerPlace = showComputerPlace,
+                    alwaysShowToast = true,
+                )
+            },
             onOpenChat = { onNavigate(AppRoute.BotPage(liveItem.host.id, liveItem.bot.id)) },
             onOpenChannels = {
                 onNavigate(AppRoute.BotSettings(liveItem.host.id, liveItem.bot.id, BotSettingsTab.Triggers))
@@ -394,6 +473,13 @@ fun BotsListScreen(
             },
             onTogglePaused = { liveItem.host.setBotPaused(liveItem.bot.id, !liveItem.bot.paused) },
             onDelete = { deleteTarget = liveItem.host to liveItem.bot },
+        )
+    }
+
+    pinSheetRequest?.let { request ->
+        PinPlacesBottomSheet(
+            request = request,
+            onDismiss = { pinSheetRequest = null },
         )
     }
 
@@ -547,6 +633,7 @@ private fun BotDirectoryCard(
                 checked = !bot.paused,
                 enabled = isOnline,
                 onCheckedChange = { active -> onTogglePaused(!active) },
+                label = bot.name,
             )
         }
 

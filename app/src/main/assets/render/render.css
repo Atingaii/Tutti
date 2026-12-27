@@ -6,20 +6,60 @@ body {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Per-render paint sentinel stamped with a unique opaque RGB nonce outside #stage so native
+ * capture can reject stale or unpainted WebView compositor frames before cropping. */
+#kettu-sentinel {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 16px;
+  height: 8px;
+  pointer-events: none;
+  background: transparent;
+  z-index: 9999;
+}
+
 #stage {
   position: absolute;
   left: 0;
-  top: 0;
+  top: 10px;
   display: inline-block;
 }
 
 #stage.math {
   white-space: nowrap;
-  padding: 3px 1px;
+  padding: 3px 4px;
 }
 
 #stage.display {
-  padding: 4px 2px;
+  padding: 4px 6px;
+}
+
+#stage.math-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+  column-gap: 14px;
+  row-gap: 14px;
+  padding: 6px;
+  box-sizing: border-box;
+}
+
+#stage.math-batch > .math-batch-item {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: max-content;
+}
+
+#stage.math-batch > .math-batch-item.math {
+  white-space: nowrap;
+  padding: 3px 4px;
+}
+
+#stage.math-batch > .math-batch-item.display {
+  white-space: nowrap;
+  padding: 4px 6px;
 }
 
 /* Sized to the formula, not to the page's width as a block would be. */

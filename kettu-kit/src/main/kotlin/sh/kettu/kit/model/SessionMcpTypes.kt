@@ -512,7 +512,7 @@ fun formatSessionMcpTokens(count: Int, locale: Locale = Locale.US): String =
 
 /**
  * In-thread proposal card for an agent adding a server to Kettu's MCP library or toggling library
- * server switches (`kind = "mcp_change"`). Always asks for confirmation, even in Full access.
+ * server switches (`kind = "mcp_change"`). Applies directly in Full access mode.
  */
 @Serializable(with = McpChangeEntrySerializer::class)
 data class McpChangeEntry(
@@ -667,8 +667,9 @@ private object McpChangeServerSerializer : KSerializer<McpChangeEntry.Server> {
         val title = obj.str("title") ?: throw SerializationException("Missing title")
         val type = obj.str("type") ?: throw SerializationException("Missing type")
         val target = obj.str("target") ?: throw SerializationException("Missing target")
-        val valuesEl = obj["values"] ?: throw SerializationException("Missing values")
-        val values = ModelJson.decodeFromJsonElement<List<McpChangeEntry.Value>>(valuesEl)
+        val values = obj["values"]?.takeIf { it !is JsonNull }?.let {
+            runCatching { ModelJson.decodeFromJsonElement<List<McpChangeEntry.Value>>(it) }.getOrNull()
+        } ?: emptyList()
         val agents = when (val agentsEl = obj["agents"]) {
             is JsonArray -> agentsEl.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
             else -> null
@@ -725,9 +726,9 @@ private object McpChangeTargetSerializer : KSerializer<McpChangeEntry.Target> {
                 obj.str("path") ?: throw SerializationException("Missing path"),
             )
             "tool" -> McpChangeEntry.Target.Tool(
-                obj.str("tool") ?: throw SerializationException("Missing tool"),
+                obj.str("tool") ?: "",
             )
-            else -> throw SerializationException("Unknown McpChangeEntry.Target kind: $kind")
+            else -> McpChangeEntry.Target.Server
         }
     }
 }
@@ -761,18 +762,20 @@ private object McpChangeEntrySerializer : KSerializer<McpChangeEntry> {
         val obj = jsonDecoder.decodeJsonElement() as? JsonObject
             ?: throw SerializationException("McpChangeEntry must be a JSON object")
         val id = obj.str("id") ?: throw SerializationException("McpChangeEntry missing id")
-        val actionEl = obj["action"] ?: throw SerializationException("McpChangeEntry missing action")
-        val action = ModelJson.decodeFromJsonElement<McpChangeEntry.Action>(actionEl)
+        val action = obj["action"]?.let {
+            runCatching { ModelJson.decodeFromJsonElement<McpChangeEntry.Action>(it) }.getOrNull()
+        } ?: McpChangeEntry.Action.SWITCH
         val server = obj["server"]?.takeIf { it !is JsonNull }?.let {
-            ModelJson.decodeFromJsonElement<McpChangeEntry.Server>(it)
+            runCatching { ModelJson.decodeFromJsonElement<McpChangeEntry.Server>(it) }.getOrNull()
         }
-        val itemsEl = obj["items"] ?: throw SerializationException("McpChangeEntry missing items")
-        val items = ModelJson.decodeFromJsonElement<List<McpChangeEntry.Switch>>(itemsEl)
+        val items = obj["items"]?.takeIf { it !is JsonNull }?.let {
+            runCatching { ModelJson.decodeFromJsonElement<List<McpChangeEntry.Switch>>(it) }.getOrNull()
+        } ?: emptyList()
         val restoreEl = obj["restore"]
         val undoable = restoreEl is JsonArray && restoreEl.isNotEmpty()
-        val expiresAt = obj.double("expiresAt") ?: throw SerializationException("McpChangeEntry missing expiresAt")
+        val expiresAt = obj.double("expiresAt") ?: 0.0
         val device = obj["device"]?.takeIf { it !is JsonNull }?.let {
-            ModelJson.decodeFromJsonElement<FromDevice>(it)
+            runCatching { ModelJson.decodeFromJsonElement<FromDevice>(it) }.getOrNull()
         }
         val outcome = obj["outcome"]?.takeIf { it !is JsonNull }?.let { decodeOutcome(it) }
         return McpChangeEntry(
@@ -804,19 +807,18 @@ private object McpChangeEntrySerializer : KSerializer<McpChangeEntry> {
             "expired" -> McpChangeEntry.Outcome.Expired
             "ended" -> McpChangeEntry.Outcome.Ended
             "failed" -> McpChangeEntry.Outcome.Failed(message = obj.str("message") ?: "")
-            else -> throw SerializationException("Unknown McpChangeEntry.Outcome kind: $kind")
+            else -> McpChangeEntry.Outcome.Ended
         }
     }
 
-    private fun decodeCheck(element: JsonElement): McpChangeEntry.Check {
-        val obj = element as? JsonObject
-            ?: throw SerializationException("McpChangeEntry.Check must be a JSON object")
+    private fun decodeCheck(element: JsonElement): McpChangeEntry.Check? {
+        val obj = element as? JsonObject ?: return null
         return when (val state = obj.str("state")) {
             "connected" -> McpChangeEntry.Check.Connected(tools = obj.flexInt("tools") ?: 0)
             "needs-sign-in" -> McpChangeEntry.Check.NeedsSignIn
             "project-only" -> McpChangeEntry.Check.ProjectOnly
             "error" -> McpChangeEntry.Check.Error(reason = obj.str("reason") ?: "")
-            else -> throw SerializationException("Unknown McpChangeEntry.Check state: $state")
+            else -> null
         }
     }
 

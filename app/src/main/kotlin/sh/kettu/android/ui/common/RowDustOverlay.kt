@@ -51,6 +51,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.runCatchingActive
 import sh.kettu.kit.client.deleteTask
 import sh.kettu.kit.model.DustPieceSource
 import sh.kettu.kit.model.DustRGBA
@@ -304,7 +305,7 @@ class DustCoordinator(
         playDustHaptic(context)
 
         val rpcDeferred = scope.async {
-            runCatching { performRpc() }
+            runCatchingActive { performRpc() }
         }
 
         val collapseDelayMs = burst.simulation.sweepPassedMs(burst.simulation.pieceCount - 1).roundToInt().toLong()
@@ -317,17 +318,28 @@ class DustCoordinator(
             }
         }
 
-        val rpcResult = rpcDeferred.await()
-        if (rpcResult.isSuccess) {
-            collapseJob.join()
-            settle(token, true)
-        } else {
+        try {
+            val rpcResult = rpcDeferred.await()
+            if (rpcResult.isSuccess) {
+                collapseJob.join()
+                settle(token, true)
+            } else {
+                collapseJob.cancel()
+                burst.simulation.stopAll()
+                activeBursts.remove(burst)
+                setPhase(key, null)
+                settle(token, false)
+                val err = rpcResult.exceptionOrNull()
+                if (err is CancellationException) throw err
+                err?.let(onError)
+            }
+        } catch (e: CancellationException) {
             collapseJob.cancel()
+            rpcDeferred.cancel()
             burst.simulation.stopAll()
             activeBursts.remove(burst)
             setPhase(key, null)
-            settle(token, false)
-            rpcResult.exceptionOrNull()?.let(onError)
+            throw e
         }
     }
 

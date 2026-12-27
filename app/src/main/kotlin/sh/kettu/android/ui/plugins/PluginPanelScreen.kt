@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +58,7 @@ import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuMonoFont
@@ -69,11 +70,16 @@ import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.KettuMarkdown
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.main.LocalTabletWorkbenchHeaderSlot
+import cn.sparkon.tutti.ui.main.RegisterTabletWorkbenchHeader
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
+import cn.sparkon.tutti.ui.main.TabletWorkbenchHeaderAction
 import sh.kettu.kit.client.installedPanelPlugins
 import sh.kettu.kit.client.pluginPanelViewAction
 import sh.kettu.kit.client.pluginPanelViewDataStrings
@@ -158,7 +164,7 @@ fun PluginPanelScreen(
             loading = true
             transportError = null
         }
-        runCatching {
+        runCatchingActive {
             if (plugin == null) {
                 plugin = host.client.installedPanelPlugins().firstOrNull { it.id == panelId.pluginId }
             }
@@ -255,7 +261,58 @@ fun PluginPanelScreen(
         ?: plugin?.contents?.shownTitle(locale)
         ?: currentFrame.panelId.viewId
     val subtitle = plugin?.contents?.shownTitle(locale)?.takeIf { it != screenTitle }
-        ?: hostUi.name
+        ?: host.state.value.name
+    val headerSlot = LocalTabletWorkbenchHeaderSlot.current
+
+    val moreDropdownMenu: @Composable () -> Unit = {
+        DropdownMenu(
+            expanded = moreMenuOpen,
+            onDismissRequest = { moreMenuOpen = false },
+            modifier = Modifier.background(colors.card),
+        ) {
+            if (onOpenPluginSettings != null) {
+                DropdownMenuItem(
+                    text = { Text(KettuStrings.t("Plugin settings"), style = KettuType.body, color = colors.ink) },
+                    leadingIcon = { KettuIconView(icon = KettuIcon.Settings, size = 16.dp, tint = colors.iconInk) },
+                    onClick = {
+                        moreMenuOpen = false
+                        onOpenPluginSettings(panelId.pluginId)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(KettuStrings.t("Remove from Workbench"), style = KettuType.body, color = colors.dangerStrong) },
+                leadingIcon = { KettuIconView(icon = KettuIcon.Close, size = 16.dp, tint = colors.dangerStrong) },
+                onClick = {
+                    moreMenuOpen = false
+                    OpenedPluginPanels.remove(context, host.id, panelId)
+                    onRemovedFromWorkbench?.invoke() ?: onBack()
+                },
+            )
+        }
+    }
+
+    RegisterTabletWorkbenchHeader(
+        enabled = embedded,
+        title = screenTitle,
+        subtitle = subtitle,
+        onBackOverride = if (viewStack.size > 1) ::navigateBack else null,
+        actions = listOf(
+            TabletWorkbenchHeaderAction(
+                id = "plugin_refresh",
+                icon = KettuIcon.Refresh,
+                contentDescription = KettuStrings.t("Refresh"),
+                onClick = { scope.launch { loadCurrent(silent = false) } },
+            ),
+            TabletWorkbenchHeaderAction(
+                id = "plugin_more",
+                icon = KettuIcon.More,
+                contentDescription = KettuStrings.t("More"),
+                onClick = { moreMenuOpen = true },
+                menuContent = moreDropdownMenu,
+            ),
+        ),
+    )
 
     Column(
         modifier = Modifier
@@ -264,7 +321,7 @@ fun PluginPanelScreen(
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        if (!embedded || viewStack.size > 1) {
+        if (!embedded || (headerSlot == null && viewStack.size > 1)) {
             SecondaryTopBar(
                 title = screenTitle,
                 subtitle = subtitle,
@@ -294,31 +351,7 @@ fun PluginPanelScreen(
                             ) {
                                 KettuIconView(icon = KettuIcon.More, size = 17.dp, tint = colors.ink)
                             }
-                            DropdownMenu(
-                                expanded = moreMenuOpen,
-                                onDismissRequest = { moreMenuOpen = false },
-                                modifier = Modifier.background(colors.card),
-                            ) {
-                                if (onOpenPluginSettings != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(KettuStrings.t("Plugin settings"), style = KettuType.body, color = colors.ink) },
-                                        leadingIcon = { KettuIconView(icon = KettuIcon.Settings, size = 16.dp, tint = colors.iconInk) },
-                                        onClick = {
-                                            moreMenuOpen = false
-                                            onOpenPluginSettings(panelId.pluginId)
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(KettuStrings.t("Remove from Workbench"), style = KettuType.body, color = colors.dangerStrong) },
-                                    leadingIcon = { KettuIconView(icon = KettuIcon.Close, size = 16.dp, tint = colors.dangerStrong) },
-                                    onClick = {
-                                        moreMenuOpen = false
-                                        OpenedPluginPanels.remove(context, host.id, panelId)
-                                        onRemovedFromWorkbench?.invoke() ?: onBack()
-                                    },
-                                )
-                            }
+                            moreDropdownMenu()
                         }
                     }
                 },
@@ -432,6 +465,10 @@ private fun PluginListViewBody(
         }
     }
 
+    val filteredRowKeys = remember(filteredRows) {
+        LazyListKeyUtils.uniqueScopedKeys("row", filteredRows) { it.id }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -522,7 +559,7 @@ private fun PluginListViewBody(
                 }
             }
         } else {
-            items(filteredRows, key = { it.id }) { row ->
+            itemsIndexed(filteredRows, key = { idx, _ -> filteredRowKeys[idx] }) { _, row ->
                 PluginListRowCard(
                     row = row,
                     runningActionId = runningActionId,
@@ -779,9 +816,15 @@ private fun PluginFormViewBody(
             when (field.type) {
                 "switch" -> {
                     val checked = (current as? PluginFormValue.BoolVal)?.value ?: false
+                    val onToggleField: (Boolean) -> Unit = { values[field.key] = PluginFormValue.BoolVal(it) }
                     KettuCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 14.dp, vertical = 11.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .kettuSwitchRow(
+                                    checked = checked,
+                                    onCheckedChange = onToggleField,
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -791,7 +834,8 @@ private fun PluginFormViewBody(
                             }
                             KettuSwitch(
                                 checked = checked,
-                                onCheckedChange = { values[field.key] = PluginFormValue.BoolVal(it) },
+                                onCheckedChange = onToggleField,
+                                decorative = true,
                             )
                         }
                     }

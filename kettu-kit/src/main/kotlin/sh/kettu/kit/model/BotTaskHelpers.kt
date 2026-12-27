@@ -162,7 +162,7 @@ val BotRequest.endTimestampMs: Double
 
 /** True when a delivered change still waits for the user to pick an action or finish steps. */
 val BotRequest.awaitsDeliveryAction: Boolean
-    get() = delivery?.awaitsChoice == true || delivery?.isUnfinished == true
+    get() = delivery?.waits == true
 
 /** Whether this request can be dismissed from the live Tasks list without affecting active or awaiting-delivery jobs. */
 val BotRequest.canArchive: Boolean

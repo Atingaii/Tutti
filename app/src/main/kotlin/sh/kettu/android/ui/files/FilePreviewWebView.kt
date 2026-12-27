@@ -10,7 +10,6 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -31,6 +30,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.applyKettuSandboxDefaults
+import cn.sparkon.tutti.ui.common.isSafeInlinePreviewScheme
+import cn.sparkon.tutti.ui.common.sandboxEmptyResponse
+import cn.sparkon.tutti.ui.common.sandboxForbiddenResponse
+import cn.sparkon.tutti.ui.common.sandboxHtmlResponse
+import cn.sparkon.tutti.ui.common.sandboxSecurityHeaders
 import cn.sparkon.tutti.ui.common.svgNeedsLightPaper
 import sh.kettu.kit.client.readFile
 import sh.kettu.kit.client.readMedia
@@ -39,6 +44,7 @@ import sh.kettu.kit.model.MediaRead
 import java.io.ByteArrayInputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 private sealed interface CachedAssetLookup {
     data class Found(val mimeType: String, val bytes: ByteArray) : CachedAssetLookup
@@ -79,8 +85,8 @@ internal fun FilePreviewWebView(
         isSvg && colors.isDark && svgNeedsLightPaper(sourceText)
     }
 
-    val baseUrl = remember(isSvg, filePath) {
-        if (isSvg) "about:blank" else buildFilePreviewBaseUrl(filePath)
+    val pageUrl = remember(isSvg, filePath) {
+        if (isSvg) FILE_PREVIEW_SVG_SANDBOX_URL else buildFilePreviewBaseUrl(filePath)
     }
     val preparedHtml = remember(kind, sourceText, useLightSvgPaper, colors.isDark) {
         if (isSvg) {
@@ -93,6 +99,8 @@ internal fun FilePreviewWebView(
             buildSandboxedHtmlPreviewDocument(sourceText)
         }
     }
+    val mainDocBytesRef = remember { AtomicReference(preparedHtml.toByteArray(Charsets.UTF_8)) }
+    mainDocBytesRef.set(preparedHtml.toByteArray(Charsets.UTF_8))
 
     val assetCache = remember(host.id, projectPath, filePath) {
         ConcurrentHashMap<String, CachedAssetLookup>()
@@ -123,30 +131,20 @@ internal fun FilePreviewWebView(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                     setBackgroundColor(if (isSvg) AndroidColor.TRANSPARENT else AndroidColor.WHITE)
-                    settings.apply {
-                        javaScriptEnabled = !isSvg
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        @Suppress("DEPRECATION")
-                        allowFileAccessFromFileURLs = false
-                        @Suppress("DEPRECATION")
-                        allowUniversalAccessFromFileURLs = false
-                        // SVG preview has no relative assets, so network loads can be blocked outright.
-                        // HTML preview relies on shouldInterceptRequest for virtual sandbox assets and
-                        // rejects every non-sandbox URL with HTTP 403 plus strict CSP.
-                        blockNetworkLoads = isSvg
-                        domStorageEnabled = false
-                        @Suppress("DEPRECATION")
-                        databaseEnabled = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        setSupportMultipleWindows(false)
-                        javaScriptCanOpenWindowsAutomatically = false
-                        useWideViewPort = true
-                        loadWithOverviewMode = !isSvg
-                        setSupportZoom(true)
-                        builtInZoomControls = true
-                        displayZoomControls = false
-                    }
+                    settings.applyKettuSandboxDefaults(
+                        javaScriptEnabled = !isSvg,
+                        domStorageEnabled = false,
+                        // Every virtual-origin response (main HTML/SVG document and same-directory
+                        // assets) is served locally via shouldInterceptRequest; real network traffic
+                        // stays blocked.
+                        blockNetworkLoads = true,
+                        allowFileAccess = false,
+                        allowFileAccessFromFileURLs = false,
+                        useWideViewPort = true,
+                        loadWithOverviewMode = !isSvg,
+                        supportZoom = true,
+                        builtInZoomControls = true,
+                    )
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
@@ -170,12 +168,17 @@ internal fun FilePreviewWebView(
                         ): WebResourceResponse? {
                             val rawUrl = request?.url?.toString() ?: return previewForbiddenResponse()
                             if (isSvg) {
-                                val scheme = request.url?.scheme?.lowercase()
-                                return if (scheme == "about" || scheme == "data" || scheme == "blob") {
+                                if (isFilePreviewSvgDocumentRequest(rawUrl)) {
+                                    return sandboxHtmlResponse(mainDocBytesRef.get(), FILE_PREVIEW_SVG_CSP)
+                                }
+                                return if (isSafeInlinePreviewScheme(request.url?.scheme)) {
                                     null
                                 } else {
                                     previewForbiddenResponse()
                                 }
+                            }
+                            if (isFilePreviewMainDocumentRequest(filePath, rawUrl)) {
+                                return sandboxHtmlResponse(mainDocBytesRef.get(), FILE_PREVIEW_HTML_CSP)
                             }
                             return when (val decision = classifyPreviewSubresource(filePath, rawUrl)) {
                                 PreviewSubresourceDecision.PassThrough -> null
@@ -234,7 +237,7 @@ internal fun FilePreviewWebView(
             val loadKey = "$kind|$filePath|${preparedHtml.hashCode()}"
             if (lastLoadedKey != loadKey) {
                 lastLoadedKey = loadKey
-                web.loadDataWithBaseURL(baseUrl, preparedHtml, "text/html", "UTF-8", null)
+                web.loadUrl(pageUrl)
             }
         },
     )
@@ -320,25 +323,11 @@ private fun previewOkResponse(mimeType: String, bytes: ByteArray): WebResourceRe
         encoding,
         200,
         "OK",
-        mapOf("X-Content-Type-Options" to "nosniff"),
+        sandboxSecurityHeaders(csp = null),
         ByteArrayInputStream(bytes),
     )
 }
 
-private fun previewNotFoundResponse(): WebResourceResponse = WebResourceResponse(
-    "text/plain",
-    "UTF-8",
-    404,
-    "Not Found",
-    emptyMap(),
-    ByteArrayInputStream(ByteArray(0)),
-)
+private fun previewNotFoundResponse(): WebResourceResponse = sandboxEmptyResponse(404, "Not Found")
 
-private fun previewForbiddenResponse(): WebResourceResponse = WebResourceResponse(
-    "text/plain",
-    "UTF-8",
-    403,
-    "Forbidden",
-    emptyMap(),
-    ByteArrayInputStream(ByteArray(0)),
-)
+private fun previewForbiddenResponse(): WebResourceResponse = sandboxForbiddenResponse()

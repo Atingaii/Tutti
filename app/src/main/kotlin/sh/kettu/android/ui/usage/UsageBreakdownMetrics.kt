@@ -232,7 +232,7 @@ internal fun formatBreakdownAgentMeta(
     return if (kind == UsageMetric.Kind.TOKENS) {
         shareText
     } else {
-        "$shareText · ${formatCompactNumber(entry.row.total.toDouble())} tokens"
+        "$shareText · ${formatCompactNumber(entry.row.total.toDouble())} tokens" // not a count: shortened, such as 1.2M
     }
 }
 

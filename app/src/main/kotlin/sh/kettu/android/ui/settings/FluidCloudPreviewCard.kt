@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.system.KettuAppIcon
 import cn.sparkon.tutti.system.OemLiveEnvironment
+import cn.sparkon.tutti.system.resolveLiveActivePlanStep
+import sh.kettu.kit.model.PlanProgress
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuBrandIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -49,6 +51,13 @@ import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
+
+/** Sample active plan shared by the Settings preview capsule, expanded card, and segmented bar. */
+private val PREVIEW_RUNNING_PLAN = PlanProgress(
+    done = 2,
+    total = 5,
+    current = PlanProgress.Step(index = 2, text = ""),
+)
 
 /** 设置页流体云双态实时预览支持切换的 4 个核心业务阶段。 */
 internal enum class FluidCloudPreviewTab {
@@ -94,7 +103,7 @@ internal fun resolveFluidCloudPreviewSpec(
             body = if (isChinese) "敏感内容已隐藏 · 点击打开 Tutti 处理" else "Details hidden · Tap to answer in Tutti",
             showAgentIcon = false,
             showSegmentedBar = false,
-            showIndeterminateBar = true,
+            showIndeterminateBar = false,
             showFullSuccessBar = false,
             showFullLimitBar = false,
             showApprovalActions = false,
@@ -132,7 +141,7 @@ internal fun resolveFluidCloudPreviewSpec(
             body = if (isChinese) "会话运行中 · 点击打开 Tutti 查看" else "Session running · Tap to open Tutti",
             showAgentIcon = false,
             showSegmentedBar = false,
-            showIndeterminateBar = true,
+            showIndeterminateBar = false,
             showFullSuccessBar = false,
             showFullLimitBar = false,
             showApprovalActions = false,
@@ -140,13 +149,19 @@ internal fun resolveFluidCloudPreviewSpec(
             showDismissAction = false,
         )
     } else {
+        val previewStep = resolveLiveActivePlanStep(PREVIEW_RUNNING_PLAN)
+        val stepRatio = previewStep?.ratioLabel ?: "3/5"
         FluidCloudPreviewSpec(
             tab = tab,
-            capsuleText = "2/5",
+            capsuleText = stepRatio,
             subText = if (isChinese) "MacBook Pro · 另有 1 个运行中" else "MacBook Pro · +1 running",
             timerText = "01:42",
             title = if (isChinese) "修复 OAuth 回调竞态" else "Fix OAuth callback race",
-            body = if (isChinese) "第 3/5 步 · 补充单元测试与边界校验" else "Step 3/5 · Add unit tests & edge cases",
+            body = if (isChinese) {
+                "第 $stepRatio 步 · 补充单元测试与边界校验"
+            } else {
+                "Step $stepRatio · Add unit tests & edge cases"
+            },
             showAgentIcon = true,
             showSegmentedBar = true,
             showIndeterminateBar = false,
@@ -169,7 +184,7 @@ internal fun resolveFluidCloudPreviewSpec(
             showAgentIcon = false,
             showSegmentedBar = false,
             showIndeterminateBar = false,
-            showFullSuccessBar = true,
+            showFullSuccessBar = false,
             showFullLimitBar = false,
             showApprovalActions = false,
             showAllowOnceAction = false,
@@ -206,7 +221,7 @@ internal fun resolveFluidCloudPreviewSpec(
             showSegmentedBar = false,
             showIndeterminateBar = false,
             showFullSuccessBar = false,
-            showFullLimitBar = true,
+            showFullLimitBar = false,
             showApprovalActions = false,
             showAllowOnceAction = false,
             showDismissAction = true,
@@ -223,7 +238,7 @@ internal fun resolveFluidCloudPreviewSpec(
             showSegmentedBar = false,
             showIndeterminateBar = false,
             showFullSuccessBar = false,
-            showFullLimitBar = true,
+            showFullLimitBar = false,
             showApprovalActions = false,
             showAllowOnceAction = false,
             showDismissAction = true,
@@ -672,55 +687,57 @@ internal fun FluidCloudInteractivePreviewCard(
                 }
             }
 
-            Spacer(Modifier.height(11.dp))
+            if (spec.showSegmentedBar || spec.showIndeterminateBar || spec.showFullSuccessBar || spec.showFullLimitBar) {
+                Spacer(Modifier.height(11.dp))
 
-            // ProgressStyle 进度条预览
-            when {
-                spec.showSegmentedBar -> {
-                    PreviewSegmentedProgressBar(
-                        doneCount = 2,
-                        total = 5,
-                        activeColor = accentColor,
-                        completedColor = colors.ok,
-                        trackColor = colors.track,
-                        cardBg = if (colors.isDark) Color(0xFF1A1B20) else colors.app,
-                    )
-                }
-                spec.showIndeterminateBar -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.5.dp)
-                            .clip(CircleShape)
-                            .background(colors.track),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.42f)
-                                .fillMaxHeight()
-                                .padding(start = 36.dp)
-                                .clip(CircleShape)
-                                .background(accentColor),
+                // ProgressStyle preview bar shown only when step progress exists.
+                when {
+                    spec.showSegmentedBar -> {
+                        PreviewSegmentedProgressBar(
+                            doneCount = PREVIEW_RUNNING_PLAN.done,
+                            total = PREVIEW_RUNNING_PLAN.total,
+                            activeColor = accentColor,
+                            completedColor = colors.ok,
+                            trackColor = colors.track,
+                            cardBg = if (colors.isDark) Color(0xFF1A1B20) else colors.app,
                         )
                     }
-                }
-                spec.showFullSuccessBar -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.5.dp)
-                            .clip(CircleShape)
-                            .background(colors.ok),
-                    )
-                }
-                spec.showFullLimitBar -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.5.dp)
-                            .clip(CircleShape)
-                            .background(colors.dangerStrong),
-                    )
+                    spec.showIndeterminateBar -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.5.dp)
+                                .clip(CircleShape)
+                                .background(colors.track),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.42f)
+                                    .fillMaxHeight()
+                                    .padding(start = 36.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor),
+                            )
+                        }
+                    }
+                    spec.showFullSuccessBar -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.5.dp)
+                                .clip(CircleShape)
+                                .background(colors.ok),
+                        )
+                    }
+                    spec.showFullLimitBar -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.5.dp)
+                                .clip(CircleShape)
+                                .background(colors.dangerStrong),
+                        )
+                    }
                 }
             }
 

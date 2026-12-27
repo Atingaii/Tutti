@@ -195,7 +195,7 @@ private object BotAvatarPaletteSerializer : KSerializer<BotAvatarPalette> {
     }
 }
 
-/** Bot avatar descriptor: bundled origami preset, monogram tile, or custom uploaded image. */
+/** Bot avatar descriptor: bundled origami preset, monogram tile, uploaded image, or an avatar from an installed pack. */
 @Serializable(with = BotAvatarSerializer::class)
 sealed class BotAvatar {
     @Serializable
@@ -219,6 +219,36 @@ sealed class BotAvatar {
         val file: String,
         val crop: Crop? = null,
     ) : BotAvatar()
+
+    /**
+     * An avatar from an avatar pack on the computer. [json] is kept as received, so the moving
+     * parts this app does not draw survive when the avatar is sent back.
+     */
+    data class Pack(val json: JsonObject) : BotAvatar() {
+        /** The still idle image. The host names it after its content, so a changed avatar has a new name. */
+        val file: String
+            get() = json.str("file")?.takeIf { it.isNotBlank() }
+                ?: (json["stateFiles"] as? JsonObject)?.str("idle").orEmpty()
+
+        /** Tile behind the image: the chosen palette for a tinted avatar, neutral for one that fills the tile. */
+        val tilePalette: BotAvatarPalette
+            get() = if (json.str("mode") == "tinted") {
+                BotAvatarPalette.fromRaw(json.str("palette"))
+            } else {
+                BotAvatarPalette.SLATE
+            }
+    }
+
+    /** An avatar kind this app does not know yet: drawn as the Bot's initials and kept as received. */
+    data class Unknown(val json: JsonObject) : BotAvatar()
+
+    /** Name of the image to read from the computer, or null for an avatar that is drawn here. */
+    val imageFile: String?
+        get() = when (this) {
+            is Image -> file
+            is Pack -> file
+            is Preset, is Monogram, is Unknown -> null
+        }?.takeIf { it.isNotBlank() }
 
     companion object {
         /** Computed on access to avoid initializing `BotAvatar.Preset` during `BotAvatar.<clinit>`. */
@@ -249,6 +279,8 @@ private object BotAvatarSerializer : KSerializer<BotAvatar> {
                 put("file", value.file)
                 value.crop?.let { put("crop", ModelJson.encodeToJsonElement(it)) }
             }
+            is BotAvatar.Pack -> value.json
+            is BotAvatar.Unknown -> value.json
         }
         jsonEncoder.encodeJsonElement(obj)
     }
@@ -258,7 +290,7 @@ private object BotAvatarSerializer : KSerializer<BotAvatar> {
             ?: throw SerializationException("BotAvatar supports JSON decoding only")
         val obj = jsonDecoder.decodeJsonElement() as? JsonObject
             ?: return BotAvatar.DEFAULT
-        return when (obj.str("kind")) {
+        return when (obj.str("kind")?.trim().orEmpty()) {
             "monogram" -> BotAvatar.Monogram(
                 text = obj.str("text")?.takeIf { it.isNotBlank() } ?: "B",
                 palette = BotAvatarPalette.fromRaw(obj.str("palette")),
@@ -269,10 +301,12 @@ private object BotAvatarSerializer : KSerializer<BotAvatar> {
                     runCatching { ModelJson.decodeFromJsonElement<BotAvatar.Crop>(it) }.getOrNull()
                 },
             )
-            else -> BotAvatar.Preset(
+            "pack" -> BotAvatar.Pack(obj)
+            "preset", "" -> BotAvatar.Preset(
                 preset = BotAvatarPreset.fromRaw(obj.str("preset")),
                 palette = BotAvatarPalette.fromRaw(obj.str("palette")),
             )
+            else -> BotAvatar.Unknown(obj)
         }
     }
 }

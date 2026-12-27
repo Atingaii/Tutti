@@ -38,6 +38,12 @@ sealed class ExternalNavRoute {
     data class Session(val hostId: String, val sessionId: String) : ExternalNavRoute()
     data class Task(val hostId: String, val taskId: String) : ExternalNavRoute()
     data class Bot(val hostId: String, val botId: String) : ExternalNavRoute()
+    data class BotChat(
+        val hostId: String,
+        val botId: String,
+        val chatId: String,
+        val sessionId: String? = null,
+    ) : ExternalNavRoute()
     data class Routine(val hostId: String, val routineId: String) : ExternalNavRoute()
     data class RoutineRun(val hostId: String, val sessionId: String) : ExternalNavRoute()
     /** Any non-container screen (search, overview, settings, etc.). */
@@ -56,6 +62,8 @@ data class ExternalSessionContext(
     val botId: String? = null,
     /** Owning host id for cross-host dispatched Bot work; defaults to [hostId]. */
     val botHomeHostId: String? = null,
+    /** Backing Bot conversation id (`BotChat.id`) for `BOT_MAIN` sessions when resolved. */
+    val botChatId: String? = null,
     val routineId: String? = null,
     /** True when the project exists and is not archived on its host. */
     val projectKnown: Boolean = false,
@@ -205,6 +213,8 @@ object ExternalNavigationPlanner {
         val matchesLeaf = when (only) {
             is ExternalNavRoute.Session -> only.hostId == context.hostId && only.sessionId == context.sessionId
             is ExternalNavRoute.RoutineRun -> only.hostId == context.hostId && only.sessionId == context.sessionId
+            is ExternalNavRoute.BotChat -> only.sessionId == context.sessionId &&
+                only.hostId == (context.botHomeHostId ?: context.hostId)
             else -> false
         }
         if (!matchesLeaf) return null
@@ -216,8 +226,14 @@ object ExternalNavigationPlanner {
             hintRoutine = tab == ExternalNavTab.ROUTINES,
             projectStyle = projectStyle,
         )
-        if (target.tab != tab || target.parents.isEmpty()) return null
-        return target.parents + only
+        if (target.tab != tab) return null
+        val leaf = if (only is ExternalNavRoute.Session && target.leaf is ExternalNavRoute.BotChat) {
+            target.leaf
+        } else {
+            only
+        }
+        val nextStack = target.parents + leaf
+        return if (nextStack == currentStack) null else nextStack
     }
 
     /**
@@ -387,15 +403,27 @@ object ExternalNavigationPlanner {
         return when (context.origin) {
             SessionOrigin.BOT_MAIN -> {
                 val botId = context.botId
-                if (!botId.isNullOrEmpty() && context.botKnown) {
-                    DesiredTarget(
+                val botHomeHostId = context.botHomeHostId ?: hostId
+                val chatId = context.botChatId?.takeIf { it.isNotBlank() }
+                when {
+                    !botId.isNullOrEmpty() && context.botKnown && chatId != null -> DesiredTarget(
                         tab = ExternalNavTab.SESSIONS,
-                        parents = emptyList(),
-                        leaf = ExternalNavRoute.Bot(context.botHomeHostId ?: hostId, botId),
+                        parents = listOf(ExternalNavRoute.Bot(botHomeHostId, botId)),
+                        leaf = ExternalNavRoute.BotChat(
+                            hostId = botHomeHostId,
+                            botId = botId,
+                            chatId = chatId,
+                            sessionId = sessionId,
+                        ),
                         needsBackfill = false,
                     )
-                } else {
-                    DesiredTarget(
+                    !botId.isNullOrEmpty() && context.botKnown -> DesiredTarget(
+                        tab = ExternalNavTab.SESSIONS,
+                        parents = listOf(ExternalNavRoute.Bot(botHomeHostId, botId)),
+                        leaf = ExternalNavRoute.Session(hostId, sessionId),
+                        needsBackfill = false,
+                    )
+                    else -> DesiredTarget(
                         tab = ExternalNavTab.SESSIONS,
                         parents = emptyList(),
                         leaf = ExternalNavRoute.Session(hostId, sessionId),
@@ -505,12 +533,18 @@ object ExternalNavigationPlanner {
     ): Boolean = when (top) {
         is ExternalNavRoute.Session -> top.hostId == hostId && top.sessionId == sessionId
         is ExternalNavRoute.RoutineRun -> top.hostId == hostId && top.sessionId == sessionId
-        is ExternalNavRoute.Bot -> {
+        is ExternalNavRoute.BotChat -> {
             val botId = context?.botId
+            val botHomeHostId = context?.botHomeHostId ?: hostId
+            val targetChatId = context?.botChatId?.takeIf { it.isNotBlank() }
             context?.origin == SessionOrigin.BOT_MAIN &&
                 botId != null &&
-                top.hostId == (context.botHomeHostId ?: hostId) &&
-                top.botId == botId
+                top.hostId == botHomeHostId &&
+                top.botId == botId &&
+                (
+                    (top.sessionId != null && top.sessionId == sessionId) ||
+                        (targetChatId != null && top.chatId == targetChatId)
+                    )
         }
         else -> false
     }

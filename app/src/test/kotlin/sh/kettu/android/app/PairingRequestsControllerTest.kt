@@ -1,12 +1,15 @@
 package cn.sparkon.tutti.app
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -39,6 +42,7 @@ class PairingRequestsControllerTest {
         override var isOnline: Boolean = true,
         var pending: DiscoveryRequestEvent? = null,
         var pendingError: Throwable? = null,
+        var pendingHandler: (suspend () -> DiscoveryRequestEvent?)? = null,
         var answerHandler: (requestId: Int, add: Boolean, name: String) -> Boolean = { _, _, _ -> true },
     ) : PairingHostHandle {
         val answeredCalls = mutableListOf<Triple<Int, Boolean, String>>()
@@ -46,6 +50,7 @@ class PairingRequestsControllerTest {
 
         override suspend fun pendingDiscovery(): DiscoveryRequestEvent? {
             pendingFetchCount += 1
+            pendingHandler?.let { return it() }
             pendingError?.let { throw it }
             return pending
         }
@@ -67,6 +72,7 @@ class PairingRequestsControllerTest {
         startedAt: Double = 1_000_000.0,
         expiresAt: Double = 1_120_000.0,
         deviceConfirmed: Boolean = true,
+        remainingMs: Double? = null,
         transcript: DiscoveryTranscript? = null,
         group: PairGroup? = null,
         known: Boolean = false,
@@ -82,6 +88,7 @@ class PairingRequestsControllerTest {
         startedAt = startedAt,
         expiresAt = expiresAt,
         deviceConfirmed = deviceConfirmed,
+        remainingMs = remainingMs,
         transcript = transcript,
         group = group,
     )
@@ -531,5 +538,255 @@ class PairingRequestsControllerTest {
         assertTrue(controller.state.value.waiting.isEmpty())
         assertTrue(controller.state.value.dismissedCards.isEmpty())
         assertNull(controller.state.value.frontCard)
+    }
+
+    @Test
+    fun `stale pendingDiscovery snapshot after drop and reconnect is ignored by connection generation`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val controllerScope = TestScope(dispatcher)
+        val now = 1_005_000L
+        val notified = mutableListOf<Pair<String, Int>>()
+        val firstFetch = CompletableDeferred<DiscoveryRequestEvent?>()
+        var fetchIndex = 0
+        val host = FakePairingHost(
+            id = "host-a",
+            displayName = "Mac Studio",
+            pendingHandler = {
+                fetchIndex += 1
+                if (fetchIndex == 1) {
+                    // Simulate a slow RPC that still yields a value despite cancellation.
+                    withContext(NonCancellable) { firstFetch.await() }
+                } else {
+                    null
+                }
+            },
+        )
+        val controller = PairingRequestsController(
+            scope = controllerScope,
+            hostsProvider = { listOf(host) },
+            onToast = {},
+            onNotifyDiscovery = { h, reqId, _ -> notified.add(h.id to reqId) },
+            nowMs = { now },
+        )
+
+        // Connection 1 starts a slow pendingDiscovery() fetch.
+        controller.onHostConnected(host)
+        runCurrent()
+        assertEquals(1, host.pendingFetchCount)
+
+        // Host drops and reconnects (connection 2 has no pending request).
+        host.isOnline = false
+        controller.onHostDropped(host.id)
+        host.isOnline = true
+        controller.onHostConnected(host)
+        runCurrent()
+        assertEquals(2, host.pendingFetchCount)
+
+        // Connection 1's stale snapshot finally resolves while host is online again -> must be ignored.
+        firstFetch.complete(
+            DiscoveryRequestEvent(1, DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "Ghost Phone"))),
+        )
+        advanceUntilIdle()
+
+        assertTrue(controller.state.value.waiting.isEmpty())
+        assertNull(controller.state.value.frontCard)
+        assertTrue(notified.isEmpty())
+    }
+
+    @Test
+    fun `superseded pendingDiscovery snapshot from overlapping refresh is ignored`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val controllerScope = TestScope(dispatcher)
+        val now = 1_005_000L
+        val notified = mutableListOf<Pair<String, Int>>()
+        val firstFetch = CompletableDeferred<DiscoveryRequestEvent?>()
+        var fetchIndex = 0
+        val host = FakePairingHost(
+            id = "host-a",
+            displayName = "Mac Studio",
+            pendingHandler = {
+                fetchIndex += 1
+                if (fetchIndex == 1) {
+                    withContext(NonCancellable) { firstFetch.await() }
+                } else {
+                    null
+                }
+            },
+        )
+        val controller = PairingRequestsController(
+            scope = controllerScope,
+            hostsProvider = { listOf(host) },
+            onToast = {},
+            onNotifyDiscovery = { h, reqId, _ -> notified.add(h.id to reqId) },
+            nowMs = { now },
+        )
+
+        controller.onHostConnected(host)
+        runCurrent()
+        // bringForward triggers a newer pendingDiscovery() while the first is still in flight.
+        controller.bringForward(host.id)
+        runCurrent()
+        assertEquals(2, host.pendingFetchCount)
+
+        firstFetch.complete(
+            DiscoveryRequestEvent(2, DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "Stale Device"))),
+        )
+        advanceUntilIdle()
+
+        assertTrue(controller.state.value.waiting.isEmpty())
+        assertNull(controller.state.value.frontCard)
+        assertTrue(notified.isEmpty())
+    }
+
+    @Test
+    fun `answered, gone, and early-closed requests are tombstoned until expiry so late Confirm cannot resurrect them`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val controllerScope = TestScope(dispatcher)
+        var now = 1_005_000L
+        val notified = mutableListOf<Pair<String, Int>>()
+        val host = FakePairingHost(id = "host-a", displayName = "Mac Studio")
+        val controller = PairingRequestsController(
+            scope = controllerScope,
+            hostsProvider = { listOf(host) },
+            onToast = {},
+            onNotifyDiscovery = { h, reqId, _ -> notified.add(h.id to reqId) },
+            nowMs = { now },
+        )
+
+        // 1. Approved request is tombstoned -> late Confirm from snapshot or push is ignored.
+        val pendingSnapshot10 = CompletableDeferred<DiscoveryRequestEvent?>()
+        host.pendingHandler = { pendingSnapshot10.await() }
+        controller.onHostConnected(host)
+        runCurrent()
+
+        val confirm10 = DiscoveryRequestEvent(10, DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "Pixel 9")))
+        controller.receive(HostAdminEvent.Discovery(confirm10), host)
+        assertEquals(listOf("host-a" to 10), notified)
+        assertEquals(PairingAnswerResult.Counted, controller.answer(controller.state.value.frontCard!!, add = true, name = "Pixel 9"))
+        assertNull(controller.state.value.frontCard)
+
+        pendingSnapshot10.complete(confirm10)
+        advanceUntilIdle()
+        controller.receive(HostAdminEvent.Discovery(confirm10), host)
+        assertNull(controller.state.value.frontCard)
+        assertEquals(1, notified.size)
+
+        // 2. Declined and Gone requests are also tombstoned.
+        val confirm11 = DiscoveryRequestEvent(11, DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "iPad")))
+        controller.receive(HostAdminEvent.Discovery(confirm11), host)
+        assertEquals(PairingAnswerResult.Counted, controller.answer(controller.state.value.frontCard!!, add = false, name = ""))
+        controller.receive(HostAdminEvent.Discovery(confirm11), host)
+        assertNull(controller.state.value.frontCard)
+
+        host.answerHandler = { _, _, _ -> false }
+        val confirm12 = DiscoveryRequestEvent(12, DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "MacBook")))
+        controller.receive(HostAdminEvent.Discovery(confirm12), host)
+        assertEquals(PairingAnswerResult.Gone, controller.answer(controller.state.value.frontCard!!, add = true, name = "MacBook"))
+        controller.receive(HostAdminEvent.Discovery(confirm12), host)
+        assertNull(controller.state.value.frontCard)
+
+        // 3. Failed approval RPC must NOT tombstone the request; updates still apply.
+        host.answerHandler = { _, _, _ -> throw HostRpcException("offline", "Computer offline") }
+        val confirm13 = DiscoveryRequestEvent(
+            13,
+            DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "Galaxy", deviceConfirmed = false)),
+        )
+        controller.receive(HostAdminEvent.Discovery(confirm13), host)
+        assertTrue(controller.answer(controller.state.value.frontCard!!, add = true, name = "Galaxy") is PairingAnswerResult.Failed)
+        controller.receive(
+            HostAdminEvent.Discovery(
+                DiscoveryRequestEvent(13, DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "Galaxy", deviceConfirmed = true))),
+            ),
+            host,
+        )
+        assertTrue(controller.state.value.frontCard!!.confirmed)
+        host.answerHandler = { _, _, _ -> true }
+        assertEquals(PairingAnswerResult.Counted, controller.answer(controller.state.value.frontCard!!, add = false, name = ""))
+
+        // 4. Closed arriving BEFORE Confirm (idx < 0) records a tombstone that blocks a late Confirm.
+        val notifiedBeforeClosed = notified.size
+        controller.receive(
+            HostAdminEvent.Discovery(DiscoveryRequestEvent(20, DiscoveryRequestEvent.State.Closed(reason = "cancelled"))),
+            host,
+        )
+        controller.receive(
+            HostAdminEvent.Discovery(
+                DiscoveryRequestEvent(20, DiscoveryRequestEvent.State.Confirm(sampleConfirm(deviceName = "Late Ghost"))),
+            ),
+            host,
+        )
+        assertNull(controller.state.value.frontCard)
+        assertEquals(notifiedBeforeClosed, notified.size)
+
+        // 5. After tombstone TTL expires, the same requestId can be used for a fresh request.
+        now += 181_000L
+        controller.receive(
+            HostAdminEvent.Discovery(
+                DiscoveryRequestEvent(
+                    20,
+                    DiscoveryRequestEvent.State.Confirm(
+                        sampleConfirm(
+                            deviceName = "Fresh Device",
+                            startedAt = now.toDouble(),
+                            expiresAt = (now + 120_000L).toDouble(),
+                        ),
+                    ),
+                ),
+            ),
+            host,
+        )
+        assertNotNull(controller.state.value.frontCard)
+        assertEquals("Fresh Device", controller.state.value.frontCard!!.device.name)
+        assertEquals(notifiedBeforeClosed + 1, notified.size)
+    }
+
+    @Test
+    fun `a request lasts as long as the computer says, whichever clock is ahead`() = runTest {
+        for (ahead in listOf(300_000L, -300_000L, 0L)) {
+            val hostNow = 1_790_000_000_000L
+            var now = hostNow + ahead
+            val toasts = mutableListOf<String>()
+            val host = FakePairingHost(id = "host-a", displayName = "Studio")
+            val controller = PairingRequestsController(
+                scope = TestScope(StandardTestDispatcher(testScheduler)),
+                hostsProvider = { listOf(host) },
+                onToast = { toasts.add(it) },
+                nowMs = { now },
+            )
+            fun hear(remainingMs: Double, confirmed: Boolean) = controller.receive(
+                HostAdminEvent.Discovery(
+                    DiscoveryRequestEvent(
+                        1,
+                        DiscoveryRequestEvent.State.Confirm(
+                            sampleConfirm(
+                                deviceName = "Sam's iPad",
+                                code = "482915",
+                                startedAt = hostNow.toDouble(),
+                                expiresAt = hostNow + 300_000.0,
+                                deviceConfirmed = confirmed,
+                                remainingMs = remainingMs,
+                            ),
+                        ),
+                    ),
+                ),
+                host,
+            )
+
+            hear(remainingMs = 300_000.0, confirmed = false)
+            assertEquals(now + 300_000.0, controller.state.value.frontCard?.endsAt)
+
+            // Heard again when the code is confirmed there, with a minute left.
+            now += 240_000L
+            hear(remainingMs = 60_000.0, confirmed = true)
+            assertEquals(now + 60_000.0, controller.state.value.frontCard?.endsAt)
+
+            now += 59_000L
+            controller.expire(now)
+            assertNotNull(controller.state.value.frontCard)
+            now += 1_000L
+            controller.expire(now)
+            assertNull(controller.state.value.frontCard)
+            assertEquals(listOf("The request from Sam's iPad expired"), toasts)
+        }
     }
 }

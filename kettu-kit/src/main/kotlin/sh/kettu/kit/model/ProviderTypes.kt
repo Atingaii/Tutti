@@ -84,7 +84,8 @@ private object ProviderAuthKindSerializer : KSerializer<ProviderAuthKind> {
 enum class ProviderPresetCategory(val rawValue: String) {
     OFFICIAL("official"),
     CODING_PLAN("coding_plan"),
-    AGGREGATOR("aggregator");
+    AGGREGATOR("aggregator"),
+    LOCAL("local");
 
     companion object {
         fun fromRaw(raw: String?): ProviderPresetCategory =
@@ -273,9 +274,17 @@ data class ProviderModel(
     val source: ProviderModelSource = ProviderModelSource.CUSTOM,
     val missingUpstream: Boolean? = null,
     val userModified: Boolean? = null,
+    /** Whether the user set the effort levels, by the marks the computer keeps. It is only read. */
+    val levelsEdited: Boolean = false,
+    /** Whether Codex runs the model with a context length of its own instead. It is only read. */
+    val codexKeepsWindow: Boolean = false,
 ) {
     val displayName: String
         get() = name?.takeIf { it.isNotEmpty() } ?: id
+
+    /** The context length an agent goes by, or null when it is not known. */
+    fun contextWindow(agentId: String): Int? =
+        contextWindow.takeUnless { codexKeepsWindow && AgentProviderRouting.harnessId(agentId) == "codex" }
 }
 
 private object ProviderModelSerializer : KSerializer<ProviderModel> {
@@ -334,7 +343,16 @@ private object ProviderModelSerializer : KSerializer<ProviderModel> {
             source = ProviderModelSource.fromRaw(obj.str("source")),
             missingUpstream = obj.bool("missingUpstream"),
             userModified = obj.bool("userModified"),
+            levelsEdited = levelsEdited(obj),
+            codexKeepsWindow = obj.bool("codexKeepsWindow") == true,
         )
+    }
+
+    /** A field is marked `true`, or "maybe" when an earlier version marked the model as a whole. */
+    private fun levelsEdited(obj: JsonObject): Boolean {
+        val edits = obj["edits"] as? JsonObject
+            ?: return obj.bool("userModified") == true && obj.bool("onlyTicked") != true
+        return edits.bool("reasoning") == true || edits.str("reasoning") == "maybe"
     }
 }
 
@@ -439,15 +457,25 @@ data class ProviderPresetModel(
 }
 
 @Serializable
+data class ProviderPresetRoute(
+    val id: String,
+    val label: String = "",
+    val zhLabel: String? = null,
+    val endpoints: ProviderEndpoints = ProviderEndpoints(),
+)
+
+@Serializable
 data class ProviderPreset(
     val id: String,
     val name: String,
+    val zhName: String? = null,
     val icon: String = "",
     val category: ProviderPresetCategory = ProviderPresetCategory.OFFICIAL,
     val currency: String? = null,
     val keyUrl: String? = null,
     val isCodingPlan: Boolean? = null,
     val endpoints: ProviderEndpoints = ProviderEndpoints(),
+    val routes: List<ProviderPresetRoute> = emptyList(),
     val authKind: ProviderAuthKind = ProviderAuthKind.BEARER,
     val headers: Map<String, String>? = null,
     val balance: ProviderBalanceSpec? = null,
@@ -722,6 +750,24 @@ data class AgentProviderBinding(
     val subagentModel: String? = null,
     val contextWindow: Int? = null,
     val convert: Boolean? = null,
+) {
+    /** What is left out stays as the host has it. */
+    fun toJson(): JsonObject = buildJsonObject {
+        put("providerId", providerId)
+        if (mainModel.isNotEmpty()) put("mainModel", mainModel)
+        fastModel?.let { put("fastModel", it) }
+        subagentModel?.let { put("subagentModel", it) }
+        contextWindow?.let { put("contextWindow", it) }
+        convert?.let { put("convert", it) }
+    }
+}
+
+/** What turning a provider on or off for several agents came to. */
+data class ProviderAgentsChange(
+    /** The agents it worked for, with the providers they use now. */
+    val configs: Map<String, AgentProvidersConfig>,
+    /** The agents it did not work for, with the reason. */
+    val failures: Map<String, String>,
 )
 
 /** Default model/provider selection remembered for new sessions of an agent. */
@@ -752,7 +798,10 @@ data class AgentDefaultProviderChoice(
 data class AgentProvidersConfig(
     val bindings: List<AgentProviderBinding> = emptyList(),
     val defaultSelection: AgentDefaultProviderChoice? = null,
-)
+    val officialDisabled: Boolean? = null,
+) {
+    val isOfficialDisabled: Boolean get() = officialDisabled == true
+}
 
 /** Active custom model provider bound to a session (`session.provider` / `summary.provider`). */
 @Serializable

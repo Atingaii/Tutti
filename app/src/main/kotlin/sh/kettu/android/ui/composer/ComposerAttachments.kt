@@ -45,8 +45,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +72,7 @@ import cn.sparkon.tutti.ui.session.computeInSampleSize
 import cn.sparkon.tutti.ui.session.decodeImageDataUrl
 import cn.sparkon.tutti.ui.session.isImageAttachment
 import sh.kettu.kit.model.Attachment
+import cn.sparkon.tutti.ui.common.readStreamAtMost
 import sh.kettu.kit.remote.MAX_UPLOAD_BYTES
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -606,21 +609,9 @@ internal fun readUriAttachment(
 }
 
 /** Reads up to [maxBytes] from [input], throwing before buffering unbounded data in memory. */
-internal fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray {
-    val out = ByteArrayOutputStream()
-    val buffer = ByteArray(16 * 1024)
-    var total = 0
-    while (true) {
-        val read = input.read(buffer)
-        if (read < 0) break
-        total += read
-        if (total > maxBytes) {
-            throw IllegalStateException(KettuStrings.t("Attachment exceeds the 20 MB limit."))
-        }
-        out.write(buffer, 0, read)
-    }
-    return out.toByteArray()
-}
+internal fun readBoundedBytes(input: InputStream, maxBytes: Int): ByteArray =
+    readStreamAtMost(input, maxBytes)
+        ?: throw IllegalStateException(KettuStrings.t("Attachment exceeds the 20 MB limit."))
 
 /**
  * Resolves the attachment MIME type using magic bytes for model-supported image formats
@@ -1187,6 +1178,33 @@ private fun AttachmentRemoveButton(
             contentAlignment = Alignment.Center,
         ) {
             KettuIconView(icon = KettuIcon.Close, size = 11.dp, tint = colors.ink)
+        }
+    }
+}
+
+/** Over a draft whose send got no answer: it may have arrived, and stays until the computer says so. */
+@Composable
+internal fun UnsureSendNotice(words: String, modifier: Modifier = Modifier) {
+    val colors = Palette.colors
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.warningTint)
+            .border(0.5.dp, colors.line, shape)
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        KettuIconView(icon = KettuIcon.AlertCircle, size = 14.dp, tint = colors.warning)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = KettuStrings.t("Not sure it arrived"),
+                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                color = colors.ink,
+            )
+            Text(text = words, style = KettuType.tag, color = colors.ink2)
         }
     }
 }

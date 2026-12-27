@@ -17,12 +17,13 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.core.bool
+import sh.kettu.kit.core.bytes
 import sh.kettu.kit.core.int
 import sh.kettu.kit.core.str
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 import java.util.Locale
+import java.util.regex.Pattern
 
 // ============================================================================
 // 项目文件树、模糊路径筛选、文件内容与媒体引用提取（1:1 对照 FileTypes.swift / MediaReferences.swift）
@@ -99,10 +100,8 @@ sealed class MediaRead {
             val kind = json.str("kind") ?: ""
             return when (kind) {
                 "granted" -> {
-                    val b64 = json.str("bytes")
+                    val bytes = json.bytes("bytes")
                         ?: throw HostRpcException("internal", "主机返回了损坏的媒体分片数据")
-                    val bytes = runCatching { Base64.getDecoder().decode(b64) }.getOrNull()
-                        ?: throw HostRpcException("internal", "主机返回了无效的 Base64 媒体数据")
                     val mediaEl = json["media"]
                         ?: throw HostRpcException("internal", "主机缺少 media 字段")
                     val media = ModelJson.decodeFromJsonElement<MediaFile>(mediaEl)
@@ -692,10 +691,18 @@ object EditorFindEngine {
             val start = found.range.first
             val end = found.range.last + 1
             if (end > start) {
-                matches.add(EditorFindMatch(start = start, end = end))
-                cursor = end
+                if (!options.wholeWord || hasWholeWordBoundaries(text, start, end)) {
+                    matches.add(EditorFindMatch(start = start, end = end))
+                    cursor = end
+                } else {
+                    cursor = start + Character.charCount(text.codePointAt(start))
+                }
             } else {
-                cursor = start + 1
+                cursor = if (start < text.length) {
+                    start + Character.charCount(text.codePointAt(start))
+                } else {
+                    start + 1
+                }
             }
         }
         return Result.success(matches)
@@ -732,13 +739,52 @@ object EditorFindEngine {
         }
     }
 
+    // Unicode word character class matching desktop CodeMirror's charCategorizer (letters,
+    // numbers, combining marks, and underscore). Explicit lookarounds avoid both JVM/ICU `\b`
+    // divergence and Android ICU's lack of `(?U)` support; [hasWholeWordBoundaries] additionally
+    // guards supplementary-plane code points whose surrogate pairs OpenJDK's lookbehind splits.
+    private const val UNICODE_WORD_CHAR = "[\\p{L}\\p{N}\\p{M}_]"
+    private const val UNICODE_WORD_BOUNDARY = "(?:(?<!$UNICODE_WORD_CHAR)|(?!$UNICODE_WORD_CHAR))"
+
+    private fun isUnicodeWordCodePoint(cp: Int): Boolean {
+        if (cp == '_'.code) return true
+        return when (Character.getType(cp).toByte()) {
+            Character.UPPERCASE_LETTER,
+            Character.LOWERCASE_LETTER,
+            Character.TITLECASE_LETTER,
+            Character.MODIFIER_LETTER,
+            Character.OTHER_LETTER,
+            Character.DECIMAL_DIGIT_NUMBER,
+            Character.LETTER_NUMBER,
+            Character.OTHER_NUMBER,
+            Character.NON_SPACING_MARK,
+            Character.COMBINING_SPACING_MARK,
+            Character.ENCLOSING_MARK,
+            -> true
+            else -> false
+        }
+    }
+
+    private fun hasWholeWordBoundaries(text: String, start: Int, end: Int): Boolean {
+        if (start >= end) return false
+        val beforeIsWord = start > 0 && isUnicodeWordCodePoint(Character.codePointBefore(text, start))
+        val firstIsWord = isUnicodeWordCodePoint(Character.codePointAt(text, start))
+        val lastIsWord = isUnicodeWordCodePoint(Character.codePointBefore(text, end))
+        val afterIsWord = end < text.length && isUnicodeWordCodePoint(Character.codePointAt(text, end))
+        return (!beforeIsWord || !firstIsWord) && (!afterIsWord || !lastIsWord)
+    }
+
     private fun compileRegex(query: String, options: EditorFindOptions): Result<Regex> {
         val base = if (options.regex) query else Regex.escape(query)
-        val pattern = if (options.wholeWord) "\\b(?:$base)\\b" else base
-        val flags = buildSet {
-            if (!options.matchCase) add(RegexOption.IGNORE_CASE)
-            add(RegexOption.MULTILINE)
+        val pattern = if (options.wholeWord) {
+            "$UNICODE_WORD_BOUNDARY(?:$base)$UNICODE_WORD_BOUNDARY"
+        } else {
+            base
         }
-        return runCatching { Regex(pattern, flags) }
+        var flags = Pattern.MULTILINE
+        if (!options.matchCase) {
+            flags = flags or Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE
+        }
+        return runCatching { Pattern.compile(pattern, flags).toRegex() }
     }
 }

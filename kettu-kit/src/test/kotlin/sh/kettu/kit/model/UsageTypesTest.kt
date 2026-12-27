@@ -377,4 +377,138 @@ class UsageTypesTest {
         assertNotNull(figuresNegCache.cacheShare)
         assertEquals(0.0, figuresNegCache.cacheShare!!, 1e-9)
     }
+
+    @Test
+    fun offlineCachedUsagePageClearsStaleBreakdownsWhenRangeChangesAndPreservesWhenUnchanged() {
+        val today = LocalDate.of(2026, 12, 17)
+        val todayMs = today.atStartOfDay(utcZone).toInstant().toEpochMilli().toDouble()
+        val fullSpan = calendar.heatmapRange(todayMs)
+        val starts = calendar.dayStarts(fullSpan)
+        val range30 = calendar.range(UsageRange.Days(30), todayMs, null)
+
+        val saved30 = UsagePageSnapshot(
+            calendar = calendar,
+            todayMs = todayMs,
+            starts = starts,
+            range = range30,
+            summary = UsageSummary(
+                days = listOf(
+                    DayUsage(day = starts.lastIndex - 1, agentId = "claude-code", parts = TokenParts(input = 100L)),
+                    DayUsage(day = starts.lastIndex - 10, agentId = "claude-code", parts = TokenParts(input = 900L)),
+                ),
+                clock = listOf(HourUsage(hour = 10, agentId = "claude-code", parts = TokenParts(input = 1000L))),
+                models = listOf(ModelUsage(agentId = "claude-code", model = "claude-opus-4-6", parts = TokenParts(input = 1000L))),
+                projects = listOf(ProjectUsage(agentId = "claude-code", project = "/work/app", parts = TokenParts(input = 1000L))),
+                agents = listOf("claude-code"),
+            ),
+        )
+
+        // Same range preserves range-scoped models, projects, and clock.
+        val sameRange = offlineCachedUsagePage(saved30, UsageRange.Days(30))
+        assertEquals(range30, sameRange.range)
+        assertEquals(1, sameRange.summary.models.size)
+        assertEquals(1, sameRange.summary.projects.size)
+        assertEquals(1, sameRange.summary.clock.size)
+
+        // Re-slicing 30d cache to 7d clears stale 30d models/projects/clock while keeping daily rows.
+        val sliced7 = offlineCachedUsagePage(saved30, UsageRange.Days(7))
+        assertEquals(7, calendar.days(sliced7.range.from, sliced7.range.to))
+        assertTrue(sliced7.summary.models.isEmpty())
+        assertTrue(sliced7.summary.projects.isEmpty())
+        assertTrue(sliced7.summary.clock.isEmpty())
+        assertEquals(2, sliced7.summary.days.size)
+
+        // Mixed-host Today slicing (fallbackTodayToSevenDays = false) keeps exact 1-day range and preserves clock (30d clockRange matches).
+        val slicedToday = offlineCachedUsagePage(
+            saved = saved30,
+            requestedRange = UsageRange.Days(1),
+            fallbackTodayToSevenDays = false,
+            todayMs = todayMs,
+        )
+        assertEquals(1, calendar.days(slicedToday.range.from, slicedToday.range.to))
+        assertTrue(slicedToday.summary.models.isEmpty())
+        assertTrue(slicedToday.summary.projects.isEmpty())
+        assertEquals(1, slicedToday.summary.clock.size)
+    }
+
+    @Test
+    fun mergeUsagePageSnapshotsWithTargetRangeDoesNotWidenFixedRangeAndPreservesHourly() {
+        val today = LocalDate.of(2026, 12, 18)
+        val todayMs = today.atStartOfDay(utcZone).toInstant().toEpochMilli().toDouble()
+        val yesterdayMs = calendar.addDays(-1, todayMs)
+        val spanToday = calendar.heatmapRange(todayMs)
+        val startsToday = calendar.dayStarts(spanToday)
+        val spanYesterday = calendar.heatmapRange(yesterdayMs)
+        val startsYesterday = calendar.dayStarts(spanYesterday)
+
+        val range1d = calendar.range(UsageRange.Days(1), todayMs, null)
+        val hourStarts = calendar.hourStarts(range1d)
+        val onlinePage = UsagePageSnapshot(
+            calendar = calendar,
+            todayMs = todayMs,
+            starts = startsToday,
+            range = range1d,
+            summary = UsageSummary(
+                days = listOf(DayUsage(day = startsToday.lastIndex - 1, agentId = "codex", parts = TokenParts(input = 500L))),
+                models = listOf(ModelUsage(agentId = "codex", model = "gpt-5.3-codex", parts = TokenParts(input = 500L))),
+                agents = listOf("codex"),
+            ),
+            hourly = HourlyUsageSnapshot(
+                starts = hourStarts,
+                summary = UsageSummary(
+                    days = listOf(DayUsage(day = 9, agentId = "codex", parts = TokenParts(input = 500L))),
+                    agents = listOf("codex"),
+                ),
+            ),
+        )
+
+        // Offline host has a wider 7d snapshot; targetRange keeps merged snapshot strictly at Today (1d) with hourly intact.
+        val offline7d = UsagePageSnapshot(
+            calendar = calendar,
+            todayMs = yesterdayMs,
+            starts = startsYesterday,
+            range = calendar.range(UsageRange.Days(7), yesterdayMs, null),
+            summary = UsageSummary(
+                days = listOf(DayUsage(day = startsYesterday.lastIndex - 1, agentId = "claude-code", parts = TokenParts(input = 200L))),
+                agents = listOf("claude-code"),
+            ),
+        )
+
+        val merged = mergeUsagePageSnapshots(listOf(onlinePage, offline7d), calendar, targetRange = range1d)
+        assertNotNull(merged)
+        assertEquals(range1d, merged!!.range)
+        assertEquals(1, calendar.days(merged.range.from, merged.range.to))
+        assertNotNull(merged.hourly)
+        val figures = calendar.figures(merged.dayTotals(null), merged.range, UsageMetric.TOKENS, UsageScope.COMPUTER)
+        assertEquals(500L, figures.tokens)
+        assertEquals(1, figures.days)
+    }
+
+    @Test
+    fun usageSummaryAndStatusDecodeNullModelAndFloatEncodedIntegers() {
+        val rawSummary = """
+            {
+              "days": [{ "day": 2.0, "agentId": "claude-code", "input": 100 }],
+              "clock": [{ "hour": 14.0, "agentId": "claude-code", "input": 100 }],
+              "models": [{ "agentId": "claude-code", "model": null, "input": 100 }],
+              "agents": ["claude-code"]
+            }
+        """.trimIndent()
+        val summary = ModelJson.decodeFromString(UsageSummary.serializer(), rawSummary)
+        assertEquals(2, summary.days.single().day)
+        assertEquals(14, summary.clock.single().hour)
+        assertEquals("", summary.models.single().model)
+
+        val rawStatus = """
+            {
+              "fromComputer": true,
+              "scanning": { "files": 12.0, "bytes": 4096.0, "doneFiles": 5.0, "doneBytes": 1024.0 },
+              "logs": [{ "agentId": "claude-code", "rows": 250.0, "syncedAt": 1766000000000.0 }]
+            }
+        """.trimIndent()
+        val status = ModelJson.decodeFromString(UsageStatus.serializer(), rawStatus)
+        assertEquals(12, status.scanning?.files)
+        assertEquals(5, status.scanning?.doneFiles)
+        assertEquals(250L, status.logs.single().rows)
+    }
 }

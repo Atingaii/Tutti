@@ -56,11 +56,13 @@ import cn.sparkon.tutti.theme.KettuMonoFont
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.common.AnswerRow
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import sh.kettu.kit.model.SshAccessEntry
 import sh.kettu.kit.model.SshAccessLevel
 import sh.kettu.kit.model.SshAccessOutcome
@@ -74,6 +76,9 @@ import sh.kettu.kit.model.SshExecOutcome
 import sh.kettu.kit.model.SshExecPhase
 import sh.kettu.kit.model.SshServerTier
 import kotlin.math.roundToInt
+import cn.sparkon.tutti.ui.requests.ExpandableRequestText
+import cn.sparkon.tutti.ui.requests.visibleRequestLine
+import cn.sparkon.tutti.ui.requests.visibleRequestText
 
 // ============================================================================
 // 普通会话托管 SSH（Managed SSH）三类卡片与底部 RequestDock 交互体
@@ -300,7 +305,7 @@ private fun SshAccessPendingTimelineCard(
                     SshBannerNotice(
                         icon = KettuIcon.Shield,
                         text = KettuStrings.t(
-                            "Includes production servers. Every production command will still ask for approval, even in Full Access mode.",
+                            "Includes production servers. Production commands require approval outside Full access mode.",
                         ),
                         fg = colors.dangerStrong,
                         bg = colors.dangerTint,
@@ -398,7 +403,7 @@ internal fun SshAccessDockBody(
             SshBannerNotice(
                 icon = KettuIcon.Shield,
                 text = KettuStrings.t(
-                    "Includes production servers. Every production command will still ask for approval, even in Full Access mode.",
+                    "Includes production servers. Production commands require approval outside Full access mode.",
                 ),
                 fg = colors.dangerStrong,
                 bg = colors.dangerTint,
@@ -434,10 +439,7 @@ internal fun SshAccessDockBody(
                     onClick = { onAnswer("allow", allowPayload) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                AnswerRow {
                     KettuButton(
                         text = KettuStrings.t("Deny"),
                         icon = KettuIcon.Close,
@@ -458,10 +460,7 @@ internal fun SshAccessDockBody(
                 }
             }
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            AnswerRow {
                 KettuButton(
                     text = KettuStrings.t("Deny"),
                     icon = KettuIcon.Close,
@@ -834,7 +833,7 @@ internal fun SshExecDockBody(
     var canaryMenuOpen by remember(entry.id) { mutableStateOf(false) }
 
     val primaryLabel = when {
-        canCanary && canary -> KettuStrings.tf("Run canary on %@", canaryAlias)
+        canCanary && canary -> KettuStrings.tf("Run canary on %@", visibleRequestText(canaryAlias))
         entry.targets.size > 1 -> KettuStrings.tf("Run on all %lld servers", entry.targets.size)
         else -> KettuStrings.t("Run SSH command action")
     }
@@ -849,7 +848,7 @@ internal fun SshExecDockBody(
         SshCommandCodeBlock(
             command = entry.command,
             cwd = entry.cwd,
-            maxHeightDp = if (compact) 110 else 150,
+            maxLines = if (compact) 6 else 8,
             onCopied = { onToast?.invoke(KettuStrings.t("Command copied.")) },
         )
 
@@ -876,7 +875,13 @@ internal fun SshExecDockBody(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .kettuSwitchRow(
+                                checked = canary,
+                                enabled = enabled,
+                                onCheckedChange = { canary = it },
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -890,6 +895,7 @@ internal fun SshExecDockBody(
                             checked = canary,
                             onCheckedChange = { canary = it },
                             enabled = enabled,
+                            decorative = true,
                         )
                     }
                     if (canary) {
@@ -977,10 +983,7 @@ internal fun SshExecDockBody(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        AnswerRow {
             KettuButton(
                 text = KettuStrings.t("Cancel"),
                 icon = KettuIcon.Close,
@@ -1066,7 +1069,7 @@ fun SshExecRunningCard(
                     )
                     if (entry.command.isNotBlank()) {
                         Text(
-                            text = entry.command.lineSequence().firstOrNull().orEmpty(),
+                            text = visibleRequestLine(entry.command),
                             style = KettuType.tag.copy(fontFamily = KettuMonoFont),
                             color = colors.threadMuted,
                             maxLines = 1,
@@ -1197,6 +1200,9 @@ internal fun SshRolloutDockBody(
             failed = failed,
             remainingCount = remainingCount,
         )
+
+        // What Continue runs on the remaining servers.
+        SshCommandCodeBlock(command = entry.command, cwd = entry.cwd, maxLines = if (compact) 6 else 8)
 
         SshRolloutOutputPreview(
             canary = canary,
@@ -1451,7 +1457,7 @@ fun SshExecSettledLine(
                 )
                 if (entry.command.isNotBlank()) {
                     Text(
-                        text = entry.command.lineSequence().firstOrNull().orEmpty(),
+                        text = visibleRequestLine(entry.command),
                         style = KettuType.tag.copy(fontFamily = KettuMonoFont),
                         color = colors.ink,
                         maxLines = 1,
@@ -1943,7 +1949,7 @@ private fun SshExecBadgesRow(
 private fun SshCommandCodeBlock(
     command: String,
     cwd: String?,
-    maxHeightDp: Int = 150,
+    maxLines: Int = 8,
     onCopied: (() -> Unit)? = null,
 ) {
     val colors = Palette.colors
@@ -1966,20 +1972,19 @@ private fun SshCommandCodeBlock(
             .border(0.5.dp, colors.lineSubtle, shape),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
+            // Not a scroll box: one that is cut must say so. The copy button takes the text as sent.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = maxHeightDp.dp)
-                    .verticalScroll(rememberScrollState())
                     .padding(start = 10.dp, top = 9.dp, end = 36.dp, bottom = 9.dp),
             ) {
-                SelectionContainer {
-                    Text(
-                        text = command,
-                        style = KettuType.code.copy(fontSize = 12.sp, lineHeight = 17.sp),
-                        color = colors.ink,
-                    )
-                }
+                ExpandableRequestText(
+                    text = command,
+                    maxLines = maxLines,
+                    style = KettuType.code.copy(fontSize = 12.sp, lineHeight = 17.sp),
+                    color = colors.ink,
+                    offersCopy = false,
+                )
             }
             Box(
                 modifier = Modifier
@@ -2017,11 +2022,9 @@ private fun SshCommandCodeBlock(
                     color = colors.ink3,
                 )
                 Text(
-                    text = cwd,
+                    text = visibleRequestText(cwd),
                     style = KettuType.tag.copy(fontFamily = KettuMonoFont),
                     color = colors.ink2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

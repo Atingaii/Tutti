@@ -77,7 +77,7 @@ private fun normalizeSingleLine(raw: String?): String? {
  */
 fun QueuedPrompt.preview(): QueuedPromptPreview {
     val commentSummary = normalizeSingleLine(comments?.text)
-    val plainText = normalizeSingleLine(content.plainText())
+    val plainText = normalizeSingleLine(visibleUserText(content.plainText()))
     val primaryText = commentSummary ?: plainText
 
     val refs = content.mapNotNull { (it as? UserContent.Ref)?.ref }

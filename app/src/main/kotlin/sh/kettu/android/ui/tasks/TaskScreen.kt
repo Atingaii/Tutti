@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.tasks
+import cn.sparkon.tutti.ui.common.ModelMenuText
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import android.content.Intent
@@ -12,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,7 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,16 +48,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,13 +91,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
+import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.app.TaskRef
+import cn.sparkon.tutti.app.formatModelChoiceLabel
+import cn.sparkon.tutti.app.ownListedModels
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuColors
 import cn.sparkon.tutti.theme.KettuIcon
@@ -97,7 +113,12 @@ import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.AlertDialog
+import cn.sparkon.tutti.ui.common.AnswerPause
+import cn.sparkon.tutti.ui.common.AnswerPauseScope
+import cn.sparkon.tutti.ui.common.AnswerableItem
 import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.dropsPausedTaps
+import cn.sparkon.tutti.ui.common.view
 import cn.sparkon.tutti.ui.common.deliverableFileDisplayName
 import cn.sparkon.tutti.ui.common.openDeliverableFile
 import cn.sparkon.tutti.ui.common.DropdownMenu
@@ -113,25 +134,36 @@ import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.LocalKettuHazeState
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.PinActionRunner
+import cn.sparkon.tutti.ui.common.PinMenuDropdownEntry
+import cn.sparkon.tutti.ui.common.PinPlacesDropdownMenu
 import cn.sparkon.tutti.ui.common.SegmentStepState
 import cn.sparkon.tutti.ui.common.WorkflowSegmentedRing
 import cn.sparkon.tutti.ui.common.bottomSafeWithImePadding
+import cn.sparkon.tutti.ui.common.collectSliceAsState
 import cn.sparkon.tutti.ui.common.kettuHazeSource
 import cn.sparkon.tutti.ui.common.kettuPressScale
 import cn.sparkon.tutti.ui.common.rememberClosedBottomSafeClearanceDp
 import cn.sparkon.tutti.ui.common.rememberImeVisibleState
 import cn.sparkon.tutti.ui.common.rememberKettuHazeState
+import cn.sparkon.tutti.ui.common.showsComputerPinPlace
 import cn.sparkon.tutti.ui.composer.ComposerBottomBackdrop
 import cn.sparkon.tutti.ui.composer.ComposerSendFace
 import cn.sparkon.tutti.ui.composer.KettuGlassComposerTray
 import cn.sparkon.tutti.ui.composer.SendFace
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
+import cn.sparkon.tutti.ui.session.WorkflowContinueResult
+import cn.sparkon.tutti.ui.session.WorkflowInterruptedCard
+import cn.sparkon.tutti.ui.session.executeWorkflowContinue
+import cn.sparkon.tutti.ui.session.scrollToEnd
 import sh.kettu.kit.client.addTaskNote
 import sh.kettu.kit.client.answerStep
 import sh.kettu.kit.client.artifactComments
 import sh.kettu.kit.client.artifactFile
 import sh.kettu.kit.client.cancelTask
 import sh.kettu.kit.client.deleteTask
+import sh.kettu.kit.client.extendCircuitBreaker
+import sh.kettu.kit.client.isMethodUnavailable
 import sh.kettu.kit.client.pinStep
 import sh.kettu.kit.client.readArtifact
 import sh.kettu.kit.client.retryStep
@@ -139,13 +171,17 @@ import sh.kettu.kit.client.reviewRound
 import sh.kettu.kit.client.task
 import sh.kettu.kit.client.taskSessions
 import sh.kettu.kit.client.updateTask
-import sh.kettu.kit.model.AgentOptions
+import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.model.AgentStatus
 import sh.kettu.kit.model.ArtifactTypeName
 import sh.kettu.kit.model.BlockedReason
+import sh.kettu.kit.model.CircuitBreakerKind
 import sh.kettu.kit.model.CommentThread
-import sh.kettu.kit.model.ConfigOption
 import sh.kettu.kit.model.HostEventMessage
+import sh.kettu.kit.model.PinMenuSpec
+import sh.kettu.kit.model.PinPlace
+import sh.kettu.kit.model.PinTargetKind
+import sh.kettu.kit.model.buildPinMenuSpec
 import sh.kettu.kit.model.KettuLink
 import sh.kettu.kit.model.LocalFileLink
 import sh.kettu.kit.model.Pace
@@ -158,12 +194,16 @@ import sh.kettu.kit.model.StepState
 import sh.kettu.kit.model.StuckReason
 import sh.kettu.kit.model.TaskDeliveryEntry
 import sh.kettu.kit.model.TaskEnd
+import sh.kettu.kit.model.TaskKeptWorktree
 import sh.kettu.kit.model.TaskNeed
 import sh.kettu.kit.model.TaskStatus
 import sh.kettu.kit.model.TaskView
 import sh.kettu.kit.model.Workflow
+import sh.kettu.kit.model.WorkflowHostCapabilities
 import sh.kettu.kit.model.WorkflowStep
+import sh.kettu.kit.model.WorkflowTaskInterruption
 import sh.kettu.kit.model.menuAgents
+import sh.kettu.kit.model.resolveWorkflowTaskInterruption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -177,8 +217,6 @@ import kotlin.math.sin
 // ============================================================================
 // Workflow 任务编排主屏幕与文档审阅屏幕（1:1 复刻 iOS TaskScreen / TaskDocumentScreen）
 // ============================================================================
-
-private enum class TaskViewMode { Timeline, Flowchart }
 
 /**
  * Workflow 任务编排详情页。
@@ -201,17 +239,39 @@ fun TaskScreen(
     val scope = rememberCoroutineScope()
     val hostUi by host.state.collectAsState()
 
-    var taskView by remember(taskRef) { mutableStateOf<TaskView?>(null) }
-    var sessions by remember(taskRef) { mutableStateOf<List<SessionSummary>>(emptyList()) }
-    var loading by remember(taskRef) { mutableStateOf(true) }
+    val restoredUiState = remember(taskRef) { app.taskScreenState.stateFor(taskRef) }
+    var taskView by remember(taskRef) { mutableStateOf(restoredUiState?.cachedView) }
+    var sessions by remember(taskRef) { mutableStateOf(restoredUiState?.cachedSessions.orEmpty()) }
+    var loading by remember(taskRef) { mutableStateOf(restoredUiState?.cachedView == null) }
     var removed by remember(taskRef) { mutableStateOf(false) }
+    var taskDeleted by remember(taskRef) { mutableStateOf(false) }
     var loadError by remember(taskRef) { mutableStateOf<String?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    var viewMode by remember { mutableStateOf(TaskViewMode.Timeline) }
+    var savedViewModeRaw by rememberSaveable(taskRef.hostId, taskRef.taskId) {
+        mutableStateOf(app.taskScreenState.resolveInitialViewMode(taskRef).rawValue)
+    }
+    val viewMode = TaskViewMode.fromRaw(savedViewModeRaw) ?: TaskViewMode.Timeline
+    val timelineListState = remember(taskRef) {
+        val savedScroll = restoredUiState?.timelineScroll
+        LazyListState(
+            firstVisibleItemIndex = savedScroll?.firstVisibleItemIndex ?: 0,
+            firstVisibleItemScrollOffset = savedScroll?.firstVisibleItemScrollOffset ?: 0,
+        )
+    }
+    var initialTimelineScrollApplied by remember(taskRef) {
+        mutableStateOf(
+            restoredUiState?.initialTimelineScrollApplied == true ||
+                restoredUiState?.timelineScroll != null,
+        )
+    }
     var dockExpandedOnChart by remember(taskRef) { mutableStateOf(false) }
+    // The step and round the dock shows, shared by Timeline and Flowchart (see taskNeedKey).
+    var dockNeedKey by rememberSaveable(taskRef.hostId, taskRef.taskId) { mutableStateOf<String?>(null) }
+    val showComputerPlace by app.state.collectSliceAsState { it.showsComputerPinPlace() }
     var menuExpanded by remember { mutableStateOf(false) }
+    var pinPlacesExpanded by remember { mutableStateOf(false) }
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf("") }
     var showCancelConfirm by remember { mutableStateOf(false) }
@@ -227,26 +287,39 @@ fun TaskScreen(
 
     suspend fun reload(silent: Boolean = false) {
         if (!silent && taskView == null) loading = true
-        runCatching {
+        runCatchingActive {
             val view = host.client.task(taskRef.taskId)
-            val list = runCatching { host.client.taskSessions(taskRef.taskId) }.getOrDefault(emptyList())
+            val list = runCatchingActive { host.client.taskSessions(taskRef.taskId) }.getOrDefault(emptyList())
             taskView = view
             sessions = list
             loadError = null
             removed = false
+            if (!taskDeleted) {
+                app.taskScreenState.saveSnapshot(taskRef, view, list)
+            }
         }.onFailure { err ->
-            if (taskView == null) loadError = err.message ?: KettuStrings.t("Couldn't open this task")
+            if (err is HostRpcException && err.code == "not_found") {
+                removed = true
+                taskView = null
+                app.taskScreenState.removeTask(taskRef)
+            } else if (taskView == null) {
+                loadError = err.message ?: KettuStrings.t("Couldn't open this task")
+            }
         }
         loading = false
     }
 
     // 首次载入并清未读
     LaunchedEffect(host.id, taskRef.taskId) {
-        reload()
+        reload(silent = taskView != null)
         val current = taskView
         if (current != null && current.summary.unread) {
             runCatching {
-                taskView = host.client.updateTask(taskRef.taskId, unread = false)
+                val updated = host.client.updateTask(taskRef.taskId, unread = false)
+                taskView = updated
+                if (!taskDeleted) {
+                    app.taskScreenState.saveSnapshot(taskRef, updated, sessions)
+                }
                 host.refreshAll()
             }
         }
@@ -261,7 +334,10 @@ fun TaskScreen(
                     if (msg.task.id == taskRef.taskId) reload(silent = true)
                 }
                 is HostEventMessage.TaskRemoved -> {
-                    if (msg.taskId == taskRef.taskId) removed = true
+                    if (msg.taskId == taskRef.taskId) {
+                        removed = true
+                        app.taskScreenState.removeTask(taskRef)
+                    }
                 }
                 else -> Unit
             }
@@ -276,12 +352,16 @@ fun TaskScreen(
         if (busy) return
         busy = true
         scope.launch {
-            runCatching {
+            runCatchingActive {
                 val updated = block()
                 if (updated != null) taskView = updated
                 host.refreshAll()
-                val refreshedSessions = runCatching { host.client.taskSessions(taskRef.taskId) }.getOrNull()
+                val refreshedSessions = runCatchingActive { host.client.taskSessions(taskRef.taskId) }.getOrNull()
                 if (refreshedSessions != null) sessions = refreshedSessions
+                val snapshotView = taskView
+                if (snapshotView != null && !removed && !taskDeleted) {
+                    app.taskScreenState.saveSnapshot(taskRef, snapshotView, sessions)
+                }
                 if (!successToast.isNullOrBlank()) app.showToast(successToast)
                 afterSuccess?.invoke()
             }.onFailure { err ->
@@ -292,7 +372,112 @@ fun TaskScreen(
     }
 
     val currentView = taskView
+    val liveSummary = hostUi.tasks.firstOrNull { it.id == taskRef.taskId } ?: currentView?.summary
+    val hasRunningRound = remember(currentView?.rounds) {
+        currentView?.rounds?.any { it.startedAt != null && it.startedAt!! > 0.0 && it.endedAt == null } == true
+    }
+    var phoneNowMs by remember(taskRef) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(hasRunningRound) {
+        if (hasRunningRound) {
+            phoneNowMs = System.currentTimeMillis()
+            while (true) {
+                delay(1_000L)
+                phoneNowMs = System.currentTimeMillis()
+            }
+        }
+    }
+    val canExtendCircuitBreaker = remember(hostUi.effectiveVersion, hostUi.unsupportedTaskMethods) {
+        WorkflowHostCapabilities.supportsExtendCircuitBreaker(
+            hostVersion = hostUi.effectiveVersion,
+            unsupportedMethods = hostUi.unsupportedTaskMethods,
+        )
+    }
+    val onExtendCircuitBreakerAction: (Int?, Int?, Boolean, String) -> Unit = { addRounds, addDurationMinutes, unlimited, note ->
+        val view = currentView
+        if (view != null) {
+            runTaskAction(successToast = KettuStrings.t("Continuing workflow")) {
+                try {
+                    host.client.extendCircuitBreaker(
+                        taskId = view.id,
+                        addRounds = addRounds,
+                        addDurationMinutes = addDurationMinutes,
+                        unlimited = if (unlimited) true else null,
+                        note = note.trim().ifEmpty { null },
+                    )
+                } catch (e: HostRpcException) {
+                    if (e.isMethodUnavailable) {
+                        host.markTaskMethodUnsupported(WorkflowHostCapabilities.METHOD_EXTEND_CIRCUIT_BREAKER)
+                        throw IllegalStateException(KettuStrings.t("Kettu on that computer is too old for this."))
+                    }
+                    throw e
+                }
+            }
+        }
+    }
     val localeKey = remember(langVersion) { if (KettuStrings.isChinese()) "zh-CN" else "en" }
+    var interruptedContinueError by remember(taskRef) { mutableStateOf<String?>(null) }
+    val onContinueInterruptedAction: (WorkflowTaskInterruption) -> Unit = { interruption ->
+        if (!busy) {
+            busy = true
+            interruptedContinueError = null
+            scope.launch {
+                when (
+                    val res = executeWorkflowContinue(
+                        host = host,
+                        interruption = interruption,
+                        hostVersion = hostUi.effectiveVersion,
+                        localeKey = localeKey,
+                        unsupportedMethods = hostUi.unsupportedTaskMethods,
+                    )
+                ) {
+                    is WorkflowContinueResult.Updated -> {
+                        taskView = res.view
+                        app.stoppedWorkflowBanners.onTaskChanged(host.id, res.view.summary)
+                        val refreshedSessions = runCatching { host.client.taskSessions(taskRef.taskId) }.getOrNull()
+                        if (refreshedSessions != null) sessions = refreshedSessions
+                        if (!removed && !taskDeleted) {
+                            app.taskScreenState.saveSnapshot(taskRef, res.view, sessions)
+                        }
+                        app.showToast(KettuStrings.t("Continuing workflow"))
+                    }
+                    is WorkflowContinueResult.AlreadyContinued -> {
+                        val fresh = res.view
+                        if (fresh != null) {
+                            taskView = fresh
+                            app.stoppedWorkflowBanners.onTaskChanged(host.id, fresh.summary)
+                            val refreshedSessions = runCatching { host.client.taskSessions(taskRef.taskId) }.getOrNull()
+                            if (refreshedSessions != null) sessions = refreshedSessions
+                            if (!removed && !taskDeleted) {
+                                app.taskScreenState.saveSnapshot(taskRef, fresh, sessions)
+                            }
+                        }
+                        interruptedContinueError = null
+                        app.showToast(KettuStrings.t("Already continued"))
+                    }
+                    is WorkflowContinueResult.Failed -> {
+                        interruptedContinueError = res.message
+                    }
+                }
+                busy = false
+            }
+        }
+    }
+    val taskPinSpec = remember(
+        liveSummary?.pinnedAt,
+        liveSummary?.pinScope,
+        showComputerPlace,
+        hostUi.supportsSidebarPins,
+    ) {
+        liveSummary?.let { s ->
+            buildPinMenuSpec(
+                kind = PinTargetKind.TASK,
+                isPinned = s.isPinned,
+                rawScope = s.pinScope,
+                showComputerPlace = showComputerPlace,
+                hostSupportsSidebarPins = hostUi.supportsSidebarPins,
+            )
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -302,18 +487,35 @@ fun TaskScreen(
         // Top bar: segmented progress ring + title + subtitle + clean task menu
         TaskTopBar(
             view = currentView,
+            hostName = hostUi.name,
+            pinSpec = taskPinSpec,
             localeKey = localeKey,
             menuExpanded = menuExpanded,
             onMenuToggle = { menuExpanded = it },
+            pinPlacesExpanded = pinPlacesExpanded,
+            onPinPlacesToggle = { pinPlacesExpanded = it },
             onBack = onBack,
-            onTogglePin = {
+            onPickPinPlace = { place ->
                 val v = currentView ?: return@TaskTopBar
-                val nextPin = v.summary.pinnedAt == null
-                runTaskAction(
-                    successToast = if (nextPin) KettuStrings.t("Pinned") else KettuStrings.t("Unpinned"),
-                ) {
-                    host.client.updateTask(v.id, pinned = nextPin)
-                }
+                PinActionRunner.pinTask(
+                    app = app,
+                    host = host,
+                    taskId = v.id,
+                    place = place,
+                    showComputerPlace = showComputerPlace,
+                    alwaysShowToast = true,
+                )
+            },
+            onUnpin = {
+                val v = currentView ?: return@TaskTopBar
+                PinActionRunner.pinTask(
+                    app = app,
+                    host = host,
+                    taskId = v.id,
+                    place = null,
+                    showComputerPlace = showComputerPlace,
+                    alwaysShowToast = true,
+                )
             },
             onToggleUnread = {
                 val v = currentView ?: return@TaskTopBar
@@ -331,10 +533,19 @@ fun TaskScreen(
             onToggleArchive = {
                 val v = currentView ?: return@TaskTopBar
                 val nextArchive = v.summary.archivedAt == null
-                runTaskAction(
-                    successToast = if (nextArchive) KettuStrings.t("Archived") else KettuStrings.t("Restored"),
-                ) {
-                    host.client.updateTask(v.id, archived = nextArchive)
+                if (nextArchive) {
+                    host.archiveTask(v.id, archived = true, showUndoToast = true)
+                    taskView = v.copy(
+                        summary = v.summary.copy(
+                            archivedAt = System.currentTimeMillis().toDouble(),
+                            pinnedAt = null,
+                            pinScope = null,
+                        ),
+                    )
+                } else {
+                    host.unarchiveTask(v.id)
+                    app.showToast(KettuStrings.t("Restored"))
+                    taskView = v.copy(summary = v.summary.copy(archivedAt = null))
                 }
             },
             onRename = {
@@ -382,20 +593,64 @@ fun TaskScreen(
                             TaskViewMode.Flowchart to KettuStrings.t("Flowchart"),
                         ),
                         selected = viewMode,
-                        onSelect = { viewMode = it },
+                        onSelect = { nextMode ->
+                            if (viewMode != nextMode) {
+                                savedViewModeRaw = nextMode.rawValue
+                                if (!removed && !taskDeleted) {
+                                    app.taskScreenState.setViewMode(taskRef, nextMode)
+                                }
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
 
                 if (viewMode == TaskViewMode.Timeline) {
+                    val cancelledInterruption = remember(
+                        currentView,
+                        hostUi.effectiveVersion,
+                        localeKey,
+                        hostUi.unsupportedTaskMethods,
+                    ) {
+                        if (currentView.status == TaskStatus.CANCELLED) {
+                            resolveWorkflowTaskInterruption(
+                                summary = currentView.summary,
+                                view = currentView,
+                                hostVersion = hostUi.effectiveVersion,
+                                localeKey = localeKey,
+                                unsupportedMethods = hostUi.unsupportedTaskMethods,
+                            )
+                        } else {
+                            null
+                        }
+                    }
                     TaskTimelineContent(
                         view = currentView,
                         sessions = sessions,
                         agents = hostUi.agents,
                         host = host,
                         taskRef = taskRef,
+                        clockOffsetMs = hostUi.clockOffsetMs,
+                        nowMs = phoneNowMs.toDouble(),
+                        listState = timelineListState,
+                        initialScrollApplied = initialTimelineScrollApplied,
+                        onInitialScrollApplied = { index, offset ->
+                            initialTimelineScrollApplied = true
+                            if (!removed && !taskDeleted) {
+                                app.taskScreenState.markInitialTimelineScrollApplied(taskRef)
+                                app.taskScreenState.saveTimelineScroll(taskRef, index, offset)
+                            }
+                        },
+                        onScrollPositionChanged = { index, offset ->
+                            initialTimelineScrollApplied = true
+                            if (!removed && !taskDeleted) {
+                                app.taskScreenState.saveTimelineScroll(taskRef, index, offset)
+                            }
+                        },
                         localeKey = localeKey,
                         busy = busy,
+                        dockNeedKey = dockNeedKey,
+                        onDockNeedKeyChange = { dockNeedKey = it },
                         stepNotes = stepNotes,
                         noteDraft = noteDraft,
                         onNoteDraftChange = { noteDraft = it },
@@ -433,6 +688,18 @@ fun TaskScreen(
                                 host.client.retryStep(currentView.id, stepId, note.trim().ifEmpty { null })
                             }
                         },
+                        canExtendCircuitBreaker = canExtendCircuitBreaker,
+                        onExtendCircuitBreaker = onExtendCircuitBreakerAction,
+                        cancelledInterruption = cancelledInterruption,
+                        cancelledContinueError = interruptedContinueError,
+                        canOpenStepSession = { targetHostId ->
+                            targetHostId.isNullOrBlank() || app.hostById(targetHostId) != null
+                        },
+                        onContinueInterrupted = onContinueInterruptedAction,
+                        onOpenRemoteSession = { targetHostId, sid ->
+                            val resolvedHostId = targetHostId?.takeIf { it.isNotBlank() && app.hostById(it) != null } ?: host.id
+                            onNavigate(AppRoute.Session(SessionRef(resolvedHostId, sid)))
+                        },
                         onReviewRound = { roundId, approve, note ->
                             runTaskAction(
                                 successToast = if (approve) KettuStrings.t("Approved") else KettuStrings.t("Sent back"),
@@ -445,19 +712,45 @@ fun TaskScreen(
                                 host.client.answerStep(currentView.id, roundId, outcome, note.trim().ifEmpty { null })
                             }
                         },
+                        onRemoveWorktree = { kept ->
+                            app.worktreeQuestions.askAboutTask(
+                                host = host,
+                                task = currentView,
+                                kept = kept,
+                                updated = { updated ->
+                                    taskView = updated
+                                    if (!removed && !taskDeleted) {
+                                        app.taskScreenState.saveSnapshot(taskRef, updated, sessions)
+                                    }
+                                },
+                                done = { said -> said?.let { app.showToast(it) } },
+                            )
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 } else {
                     val chartNeeds = remember(currentView.status, currentView.needs) { activeTaskNeeds(currentView) }
+                    val restoredFlowchartViewport = remember(taskRef) {
+                        app.taskScreenState.stateFor(taskRef)?.flowchartViewport
+                    }
                     LaunchedEffect(chartNeeds.isEmpty()) {
                         if (chartNeeds.isEmpty()) dockExpandedOnChart = false
                     }
                     TaskFlowchartContent(
                         view = currentView,
                         host = host,
+                        taskRef = taskRef,
+                        initialViewport = restoredFlowchartViewport,
+                        onViewportChange = { viewport ->
+                            if (!removed && !taskDeleted) {
+                                app.taskScreenState.saveFlowchartViewport(taskRef, viewport)
+                            }
+                        },
                         agents = hostUi.agents,
                         localeKey = localeKey,
                         busy = busy,
+                        dockNeedKey = dockNeedKey,
+                        onDockNeedKeyChange = { dockNeedKey = it },
                         selectedStepId = selectedFlowStepId,
                         dockExpanded = dockExpandedOnChart && chartNeeds.isNotEmpty(),
                         onSetDockExpanded = { dockExpandedOnChart = it },
@@ -467,6 +760,10 @@ fun TaskScreen(
                         },
                         onOpenSession = { sid ->
                             onNavigate(AppRoute.Session(SessionRef(host.id, sid)))
+                        },
+                        onOpenRemoteSession = { targetHostId, sid ->
+                            val resolvedHostId = targetHostId?.takeIf { it.isNotBlank() && app.hostById(it) != null } ?: host.id
+                            onNavigate(AppRoute.Session(SessionRef(resolvedHostId, sid)))
                         },
                         onPickStep = { pickingStepId = it },
                         onReviewRound = { roundId, approve, note ->
@@ -485,6 +782,12 @@ fun TaskScreen(
                             runTaskAction(successToast = KettuStrings.t("Retrying step")) {
                                 host.client.retryStep(currentView.id, stepId, note.trim().ifEmpty { null })
                             }
+                        },
+                        canExtendCircuitBreaker = canExtendCircuitBreaker,
+                        onExtendCircuitBreaker = onExtendCircuitBreakerAction,
+                        onShowKept = {
+                            savedViewModeRaw = TaskViewMode.Timeline.rawValue
+                            app.taskScreenState.setViewMode(taskRef, TaskViewMode.Timeline)
                         },
                         modifier = Modifier.weight(1f),
                     )
@@ -507,6 +810,8 @@ fun TaskScreen(
                 view = currentView,
                 step = flowStep,
                 agents = hostUi.agents,
+                clockOffsetMs = hostUi.clockOffsetMs,
+                nowMs = phoneNowMs.toDouble(),
                 localeKey = localeKey,
                 busy = busy,
                 noteValue = stepNotes[flowStep.id].orEmpty(),
@@ -518,6 +823,11 @@ fun TaskScreen(
                 onOpenSession = { sid ->
                     selectedFlowStepId = null
                     onNavigate(AppRoute.Session(SessionRef(host.id, sid)))
+                },
+                onOpenRemoteSession = { targetHostId, sid ->
+                    selectedFlowStepId = null
+                    val resolvedHostId = targetHostId?.takeIf { it.isNotBlank() && app.hostById(it) != null } ?: host.id
+                    onNavigate(AppRoute.Session(SessionRef(resolvedHostId, sid)))
                 },
                 onOpenDocument = { roundId ->
                     selectedFlowStepId = null
@@ -560,8 +870,7 @@ fun TaskScreen(
             StepPickSheet(
                 stepName = currentView.workflow.stepName(pickStep.id, localeKey),
                 currentPin = currentView.pins[pickStep.id],
-                agents = hostUi.agents.menuAgents(),
-                agentOptions = hostUi.agentOptions,
+                hostUi = hostUi,
                 onSelect = { pick ->
                     pickingStepId = null
                     runTaskAction(
@@ -687,6 +996,8 @@ fun TaskScreen(
                             afterSuccess = onBack,
                         ) {
                             host.client.deleteTask(currentView.id)
+                            taskDeleted = true
+                            app.taskScreenState.removeTask(taskRef)
                             null
                         }
                     },
@@ -794,14 +1105,14 @@ fun TaskDocumentScreen(
     suspend fun loadDocument() {
         loading = true
         errorText = null
-        runCatching {
+        runCatchingActive {
             val view = host.client.task(taskRef.taskId)
             taskView = view
             val round = view.rounds.firstOrNull { it.id == roundId }
             val doc = round?.document
             if (doc != null) {
                 markdown = loadVersionMarkdown(doc.artifactId, doc.version)
-                comments = runCatching { host.client.artifactComments(doc.artifactId) }.getOrDefault(emptyList())
+                comments = runCatchingActive { host.client.artifactComments(doc.artifactId) }.getOrDefault(emptyList())
             } else {
                 errorText = KettuStrings.t("No document")
             }
@@ -1022,6 +1333,12 @@ fun TaskDocumentScreen(
 
                 // Bottom review bar (`TaskReviewBar` in iOS `TaskDocumentScreen.swift`)
                 if (isReviewing) {
+                    val reviewPause = remember(taskRef, roundId) { AnswerPause() }
+                    reviewPause.show(
+                        item = AnswerableItem(id = roundId, group = taskRef.taskId, mayFollowAnswer = false),
+                        waiting = listOf(roundId),
+                    )
+                    val reviewPauseView = reviewPause.view()
                     val agentName = taskAgentName(currentRound, hostUi.agents)
                     val nextStepName = taskNextStepAfter(currentView, currentRound, localeKey)
                     val approveLabel = if (nextStepName != null) {
@@ -1103,8 +1420,11 @@ fun TaskDocumentScreen(
                             }
                         }
 
+                        AnswerPauseScope(reviewPauseView) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .dropsPausedTaps(reviewPause),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             KettuButton(
@@ -1159,6 +1479,7 @@ fun TaskDocumentScreen(
                                 },
                                 modifier = Modifier.weight(1f),
                             )
+                        }
                         }
                     }
                 }
@@ -1235,11 +1556,16 @@ fun TaskDocumentScreen(
 @Composable
 private fun TaskTopBar(
     view: TaskView?,
+    hostName: String,
+    pinSpec: PinMenuSpec?,
     localeKey: String,
     menuExpanded: Boolean,
     onMenuToggle: (Boolean) -> Unit,
+    pinPlacesExpanded: Boolean,
+    onPinPlacesToggle: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onTogglePin: () -> Unit,
+    onPickPinPlace: (PinPlace) -> Unit,
+    onUnpin: () -> Unit,
     onToggleUnread: () -> Unit,
     onToggleArchive: () -> Unit,
     onRename: () -> Unit,
@@ -1326,26 +1652,16 @@ private fun TaskTopBar(
                     modifier = Modifier.background(colors.card),
                 ) {
                     if (summary != null) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (summary.pinnedAt == null) KettuStrings.t("Pin") else KettuStrings.t("Unpin"),
-                                    style = KettuType.body,
-                                    color = colors.ink,
-                                )
-                            },
-                            leadingIcon = {
-                                KettuIconView(
-                                    icon = if (summary.pinnedAt == null) KettuIcon.Pin else KettuIcon.Unpin,
-                                    size = 18.dp,
-                                    tint = colors.ink,
-                                )
-                            },
-                            onClick = {
-                                onMenuToggle(false)
-                                onTogglePin()
-                            },
-                        )
+                        if (pinSpec != null) {
+                            PinMenuDropdownEntry(
+                                spec = pinSpec,
+                                enabled = true,
+                                onDismissParent = { onMenuToggle(false) },
+                                onOpenPlaces = { onPinPlacesToggle(true) },
+                                onPickPlace = onPickPinPlace,
+                                onUnpin = onUnpin,
+                            )
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -1418,6 +1734,16 @@ private fun TaskTopBar(
                         }
                     }
                 }
+                if (pinPlacesExpanded && pinSpec is PinMenuSpec.Places) {
+                    PinPlacesDropdownMenu(
+                        expanded = pinPlacesExpanded,
+                        spec = pinSpec,
+                        hostName = hostName,
+                        onDismiss = { onPinPlacesToggle(false) },
+                        onPickPlace = onPickPinPlace,
+                        onUnpin = onUnpin,
+                    )
+                }
             }
         }
         HorizontalDivider(thickness = 0.5.dp, color = colors.lineSubtle)
@@ -1435,8 +1761,16 @@ private fun TaskTimelineContent(
     agents: List<AgentStatus>,
     host: HostModel,
     taskRef: TaskRef,
+    clockOffsetMs: Long,
+    nowMs: Double,
+    listState: LazyListState,
+    initialScrollApplied: Boolean,
+    onInitialScrollApplied: (index: Int, offset: Int) -> Unit,
+    onScrollPositionChanged: (index: Int, offset: Int) -> Unit,
     localeKey: String,
     busy: Boolean,
+    dockNeedKey: String?,
+    onDockNeedKeyChange: (String) -> Unit,
     stepNotes: MutableMap<String, String>,
     noteDraft: String,
     onNoteDraftChange: (String) -> Unit,
@@ -1448,8 +1782,16 @@ private fun TaskTimelineContent(
     onOpenArtifact: (String) -> Unit,
     onOpenFile: (String) -> Unit,
     onRetryStep: (stepId: String, note: String) -> Unit,
+    canExtendCircuitBreaker: Boolean,
+    onExtendCircuitBreaker: (addRounds: Int?, addDurationMinutes: Int?, unlimited: Boolean, note: String) -> Unit,
+    cancelledInterruption: WorkflowTaskInterruption?,
+    cancelledContinueError: String?,
+    canOpenStepSession: (hostId: String?) -> Boolean,
+    onContinueInterrupted: (WorkflowTaskInterruption) -> Unit,
+    onOpenRemoteSession: (hostId: String?, sessionId: String) -> Unit,
     onReviewRound: (roundId: String, approve: Boolean, note: String) -> Unit,
     onAnswerStep: (roundId: String, outcome: String, note: String) -> Unit,
+    onRemoveWorktree: (TaskKeptWorktree) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
@@ -1462,9 +1804,119 @@ private fun TaskTimelineContent(
     val needsByStep = remember(view.needs) { view.needs.groupBy { it.stepIdOrNull } }
     val sessionsById = remember(sessions) { sessions.associateBy { it.id } }
 
+    var programmaticScrollActive by remember(taskRef) { mutableStateOf(false) }
+    val currentViewForInit by rememberUpdatedState(view)
+    val currentInitialScrollApplied by rememberUpdatedState(initialScrollApplied)
+    val currentOnInitialScrollApplied by rememberUpdatedState(onInitialScrollApplied)
+    val currentOnScrollPositionChanged by rememberUpdatedState(onScrollPositionChanged)
+
+    // First-entry auto-scroll: runs at most once per task when no scroll position was remembered,
+    // and never overrides manual scrolling or background TaskChanged refreshes.
+    LaunchedEffect(taskRef, listState) {
+        if (currentInitialScrollApplied) return@LaunchedEffect
+        val target = resolveInitialTimelineScrollTarget(currentViewForInit)
+        when (target) {
+            TimelineInitialScrollTarget.Top -> Unit
+            is TimelineInitialScrollTarget.Item -> {
+                programmaticScrollActive = true
+                try {
+                    listState.scrollToItem(target.index)
+                } finally {
+                    programmaticScrollActive = false
+                }
+                var userScrolled = false
+                withTimeoutOrNull(250L) {
+                    snapshotFlow {
+                        if (listState.isScrollInProgress && !programmaticScrollActive) {
+                            userScrolled = true
+                            true
+                        } else {
+                            bottomTrayHeightPx > 0 &&
+                                listState.layoutInfo.visibleItemsInfo.any { it.index == target.index }
+                        }
+                    }.first { it }
+                }
+                if (!userScrolled && !listState.isScrollInProgress) {
+                    val info = listState.layoutInfo
+                    val measured = info.visibleItemsInfo.firstOrNull { it.index == target.index }
+                    if (measured != null) {
+                        val visibleBottomPx = (info.viewportEndOffset - info.afterContentPadding).coerceAtLeast(0)
+                        val revealDelta = computeTimelineTargetRevealDeltaPx(
+                            itemOffsetPx = measured.offset,
+                            itemSizePx = measured.size,
+                            visibleBottomPx = visibleBottomPx,
+                        )
+                        if (revealDelta > 0) {
+                            programmaticScrollActive = true
+                            try {
+                                listState.scrollBy(revealDelta.toFloat())
+                            } finally {
+                                programmaticScrollActive = false
+                            }
+                        }
+                    }
+                }
+            }
+            TimelineInitialScrollTarget.Bottom -> {
+                var userScrolled = false
+                withTimeoutOrNull(250L) {
+                    snapshotFlow {
+                        if (listState.isScrollInProgress && !programmaticScrollActive) {
+                            userScrolled = true
+                            true
+                        } else {
+                            listState.layoutInfo.totalItemsCount > 0 && bottomTrayHeightPx > 0
+                        }
+                    }.first { it }
+                }
+                if (!userScrolled && !listState.isScrollInProgress) {
+                    programmaticScrollActive = true
+                    try {
+                        listState.scrollToEnd(animated = false)
+                    } finally {
+                        programmaticScrollActive = false
+                    }
+                }
+            }
+        }
+        currentOnInitialScrollApplied(
+            listState.firstVisibleItemIndex,
+            listState.firstVisibleItemScrollOffset,
+        )
+    }
+
+    // Persist scroll anchor on manual scroll and after initial positioning completes.
+    LaunchedEffect(taskRef, listState) {
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress,
+            )
+        }.collect { (index, offset, scrolling) ->
+            if (currentInitialScrollApplied || (scrolling && !programmaticScrollActive)) {
+                currentOnScrollPositionChanged(index, offset)
+            }
+        }
+    }
+
+    DisposableEffect(taskRef, listState) {
+        onDispose {
+            if (currentInitialScrollApplied) {
+                currentOnScrollPositionChanged(
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset,
+                )
+            }
+        }
+    }
+
+    val stepKeys = remember(view.workflow.steps) { TaskTimelineKeys.stepKeys(view.workflow.steps) }
+
     CompositionLocalProvider(LocalKettuHazeState provides hazeState) {
     Box(modifier = modifier.fillMaxWidth()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
@@ -1477,8 +1929,8 @@ private fun TaskTimelineContent(
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 需求说明与元数据摘要卡
-            item(key = "brief") {
+            // Task brief and metadata summary card
+            item(key = TaskTimelineKeys.BRIEF) {
                 KettuCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1517,10 +1969,18 @@ private fun TaskTimelineContent(
                 }
             }
 
-            // 交付物清单（若有）
+            // Worktrees of parallel branches the ended task left on disk
+            val kept = view.keptWorktrees.orEmpty()
+            if (kept.isNotEmpty()) {
+                item(key = TaskTimelineKeys.KEPT_WORKTREES) {
+                    TaskKeptWorktrees(kept = kept, connected = host.isOnline, onRemove = onRemoveWorktree)
+                }
+            }
+
+            // Deliverables card (when present)
             val deliverables = view.deliverables.orEmpty()
             if (deliverables.isNotEmpty()) {
-                item(key = "deliverables") {
+                item(key = TaskTimelineKeys.DELIVERABLES) {
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = KettuStrings.t("Deliverables"),
@@ -1547,8 +2007,8 @@ private fun TaskTimelineContent(
                 }
             }
 
-            // 步骤时间线标题
-            item(key = "steps_head") {
+            // Step timeline section header
+            item(key = TaskTimelineKeys.STEPS_HEAD) {
                 KettuSectionHeader(
                     title = KettuStrings.t("Steps"),
                     count = view.workflow.steps.size,
@@ -1556,15 +2016,17 @@ private fun TaskTimelineContent(
                 )
             }
 
-            // 每个步骤节点卡片
-            items(view.workflow.steps, key = { it.id }) { step ->
+            // Workflow step cards (scoped under `step:` so step IDs like "brief" never collide)
+            itemsIndexed(
+                items = view.workflow.steps,
+                key = { idx, _ -> stepKeys[idx] },
+            ) { idx, step ->
                 val stepSummary = summaryByStep[step.id]
                 val stepRounds = roundsByStep[step.id].orEmpty()
                 val stepNeeds = needsByStep[step.id].orEmpty()
                 val stepPin = view.pins[step.id]
                 val state = stepSummary?.state ?: StepState.NOT_REACHED
-                val stepIndex = view.workflow.stepIndex(step.id) ?: 0
-                val isLast = stepIndex == view.workflow.steps.lastIndex
+                val isLast = idx == view.workflow.steps.lastIndex
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1596,6 +2058,8 @@ private fun TaskTimelineContent(
                         state = state,
                         pin = stepPin,
                         rounds = stepRounds,
+                        clockOffsetMs = clockOffsetMs,
+                        nowMs = nowMs,
                         needs = if (activeTaskNeeds(view).isNotEmpty()) emptyList() else stepNeeds,
                         sessionsById = sessionsById,
                         agents = agents,
@@ -1604,6 +2068,7 @@ private fun TaskTimelineContent(
                         onNoteChange = { stepNotes[step.id] = it },
                         onPickWho = { onPickStep(step.id) },
                         onOpenSession = onOpenSession,
+                        onOpenRemoteSession = onOpenRemoteSession,
                         onOpenDocument = onOpenDocument,
                         onRetry = { onRetryStep(step.id, stepNotes[step.id].orEmpty()) },
                         onReview = { roundId, approve ->
@@ -1617,16 +2082,16 @@ private fun TaskTimelineContent(
                 }
             }
 
-            // 任务备注历史（Notes）
+            // Task note history
             if (view.notes.isNotEmpty()) {
-                item(key = "notes_head") {
+                item(key = TaskTimelineKeys.NOTES_HEAD) {
                     KettuSectionHeader(
                         title = KettuStrings.t("Task notes"),
                         count = view.notes.size,
                         modifier = Modifier.padding(horizontal = 0.dp),
                     )
                 }
-                items(view.notes.size, key = { idx -> "note_$idx" }) { idx ->
+                items(view.notes.size, key = { idx -> TaskTimelineKeys.noteKey(idx) }) { idx ->
                     val n = view.notes[idx]
                     KettuCard(modifier = Modifier.fillMaxWidth()) {
                         Text(text = n.text, style = KettuType.body, color = colors.ink)
@@ -1640,12 +2105,16 @@ private fun TaskTimelineContent(
                 }
             }
 
-            item { Spacer(Modifier.height(12.dp)) }
+            item(key = TaskTimelineKeys.BOTTOM_SPACER) { Spacer(Modifier.height(12.dp)) }
         }
 
         // Bottom dock overlay: iOS-style TaskReviewDock when needs await, note composer while running,
         // or TaskEndedBar once the task has finished.
         val timelineNeeds = remember(view.status, view.needs) { activeTaskNeeds(view) }
+        val timelineDockPause = remember(view.id) { AnswerPause() }
+        if (timelineNeeds.isEmpty()) {
+            timelineDockPause.composer(draft = noteDraft)
+        }
         ComposerBottomBackdrop(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1664,13 +2133,19 @@ private fun TaskTimelineContent(
                         agents = agents,
                         localeKey = localeKey,
                         busy = busy,
+                        shownKey = dockNeedKey,
+                        onShownKeyChange = onDockNeedKeyChange,
+                        pause = timelineDockPause,
                         onFold = null,
                         onOpenDocument = onOpenDocument,
                         onOpenSession = onOpenSession,
+                        onOpenRemoteSession = onOpenRemoteSession,
                         onPickStep = onPickStep,
                         onReviewRound = onReviewRound,
                         onAnswerStep = onAnswerStep,
                         onRetryStep = onRetryStep,
+                        canExtendCircuitBreaker = canExtendCircuitBreaker,
+                        onExtendCircuitBreaker = onExtendCircuitBreaker,
                     )
                 }
                 view.status == TaskStatus.RUNNING -> {
@@ -1736,6 +2211,23 @@ private fun TaskTimelineContent(
                         }
                     }
                 }
+                cancelledInterruption != null -> {
+                    WorkflowInterruptedCard(
+                        interruption = cancelledInterruption,
+                        currentSessionId = null,
+                        isOnline = host.isOnline,
+                        busy = busy,
+                        error = cancelledContinueError,
+                        canOpenStepSession = !cancelledInterruption.stepSessionId.isNullOrBlank() &&
+                            canOpenStepSession(cancelledInterruption.stepHostId),
+                        showTaskLink = false,
+                        onContinue = { onContinueInterrupted(cancelledInterruption) },
+                        onOpenStepSession = {
+                            val sid = cancelledInterruption.stepSessionId ?: return@WorkflowInterruptedCard
+                            onOpenRemoteSession(cancelledInterruption.stepHostId, sid)
+                        },
+                    )
+                }
                 else -> {
                     TaskEndedBar(view = view)
                 }
@@ -1753,6 +2245,8 @@ private fun TaskStepCard(
     state: StepState,
     pin: StepPick?,
     rounds: List<RoundView>,
+    clockOffsetMs: Long,
+    nowMs: Double,
     needs: List<TaskNeed>,
     sessionsById: Map<String, SessionSummary>,
     agents: List<AgentStatus>,
@@ -1761,6 +2255,7 @@ private fun TaskStepCard(
     onNoteChange: (String) -> Unit,
     onPickWho: () -> Unit,
     onOpenSession: (String) -> Unit,
+    onOpenRemoteSession: (hostId: String?, sessionId: String) -> Unit,
     onOpenDocument: (String) -> Unit,
     onRetry: () -> Unit,
     onReview: (roundId: String, approve: Boolean) -> Unit,
@@ -1878,7 +2373,7 @@ private fun TaskStepCard(
                                 )
                             }
                             Spacer(Modifier.weight(1f))
-                            val dur = formatRoundDuration(round.startedAt, round.endedAt)
+                            val dur = formatRoundDuration(round.startedAt, round.endedAt, clockOffsetMs, nowMs)
                             if (dur.isNotEmpty()) {
                                 Text(text = dur, style = KettuType.tag, color = colors.ink3)
                             }
@@ -1968,11 +2463,14 @@ private fun TaskStepCard(
                 TaskNeedActionBox(
                     need = need,
                     step = step,
+                    stepName = stepName,
+                    rounds = rounds,
                     busy = busy,
                     noteValue = noteValue,
                     onNoteChange = onNoteChange,
                     onOpenDocument = onOpenDocument,
-                    onOpenSession = onOpenSession,
+                    onOpenSession = { sid -> onOpenRemoteSession(null, sid) },
+                    onOpenRemoteSession = onOpenRemoteSession,
                     onReview = onReview,
                     onAnswer = onAnswer,
                     onRetry = onRetry,
@@ -2049,11 +2547,14 @@ private fun TaskStepCard(
 private fun TaskNeedActionBox(
     need: TaskNeed,
     step: WorkflowStep,
+    stepName: String,
+    rounds: List<RoundView>,
     busy: Boolean,
     noteValue: String,
     onNoteChange: (String) -> Unit,
     onOpenDocument: (String) -> Unit,
     onOpenSession: (String) -> Unit,
+    onOpenRemoteSession: (hostId: String?, sessionId: String) -> Unit = { _, sid -> onOpenSession(sid) },
     onReview: (roundId: String, approve: Boolean) -> Unit,
     onAnswer: (roundId: String, outcome: String) -> Unit,
     onRetry: () -> Unit,
@@ -2125,16 +2626,18 @@ private fun TaskNeedActionBox(
                             .fillMaxWidth()
                             .heightIn(min = 44.dp),
                     )
-                    KettuButton(
-                        text = KettuStrings.t("Document"),
-                        icon = KettuIcon.Doc,
-                        style = KettuButtonStyle.Ghost,
-                        maxLines = Int.MAX_VALUE,
-                        onClick = { onOpenDocument(need.roundId) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp),
-                    )
+                    if (taskReviewHasDocument(need, rounds)) {
+                        KettuButton(
+                            text = KettuStrings.t("Document"),
+                            icon = KettuIcon.Doc,
+                            style = KettuButtonStyle.Ghost,
+                            maxLines = Int.MAX_VALUE,
+                            onClick = { onOpenDocument(need.roundId) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp),
+                        )
+                    }
                 }
             }
             is TaskNeed.Person -> {
@@ -2188,18 +2691,39 @@ private fun TaskNeedActionBox(
                 }
             }
             is TaskNeed.Asking -> {
-                Text(
-                    text = KettuStrings.t("This step's session is waiting for your answer."),
-                    style = KettuType.facts,
-                    color = colors.att,
-                )
-                KettuButton(
-                    text = KettuStrings.t("Open session"),
-                    icon = KettuIcon.External,
-                    style = KettuButtonStyle.Primary,
-                    compact = true,
-                    onClick = { onOpenSession(need.sessionId) },
-                )
+                val question = need.question?.takeIf { it.isNotBlank() }
+                if (question != null) {
+                    Text(
+                        text = KettuStrings.tf("Waiting for you · %@ (step)", stepName),
+                        style = KettuType.buttonSmall,
+                        color = colors.att,
+                    )
+                    KettuMarkdown(
+                        markdown = question,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    KettuButton(
+                        text = KettuStrings.t("Open session to reply"),
+                        icon = KettuIcon.Chat,
+                        style = KettuButtonStyle.Primary,
+                        compact = true,
+                        maxLines = Int.MAX_VALUE,
+                        onClick = { onOpenRemoteSession(need.hostId, need.sessionId) },
+                    )
+                } else {
+                    Text(
+                        text = KettuStrings.t("This step's session is waiting for your answer."),
+                        style = KettuType.facts,
+                        color = colors.att,
+                    )
+                    KettuButton(
+                        text = KettuStrings.t("Open session"),
+                        icon = KettuIcon.External,
+                        style = KettuButtonStyle.Primary,
+                        compact = true,
+                        onClick = { onOpenRemoteSession(need.hostId, need.sessionId) },
+                    )
+                }
             }
             is TaskNeed.Stuck -> {
                 SelectionContainer {
@@ -2276,6 +2800,14 @@ private fun TaskNeedActionBox(
                 SelectionContainer {
                     Text(text = msg, style = KettuType.facts, color = colors.dangerStrong)
                 }
+            }
+            is TaskNeed.CircuitBreaker -> {
+                val msg = when (need.reason) {
+                    CircuitBreakerKind.MAX_ROUNDS -> KettuStrings.t("Paused by global round limit")
+                    CircuitBreakerKind.MAX_DURATION -> KettuStrings.t("Paused by global duration limit")
+                    CircuitBreakerKind.UNKNOWN -> KettuStrings.t("Task paused by circuit breaker")
+                }
+                Text(text = msg, style = KettuType.facts, color = colors.warning)
             }
             TaskNeed.Unknown -> Unit
         }
@@ -2632,19 +3164,28 @@ private fun wrapCanvasNodeTitle(text: String, paint: Paint, maxWidthPx: Float): 
 private fun TaskFlowchartContent(
     view: TaskView,
     host: HostModel,
+    taskRef: TaskRef,
+    initialViewport: FlowchartViewportState?,
+    onViewportChange: (FlowchartViewportState) -> Unit,
     agents: List<AgentStatus>,
     localeKey: String,
     busy: Boolean,
+    dockNeedKey: String?,
+    onDockNeedKeyChange: (String) -> Unit,
     selectedStepId: String?,
     dockExpanded: Boolean,
     onSetDockExpanded: (Boolean) -> Unit,
     onSelectStep: (String) -> Unit,
     onOpenDocument: (roundId: String) -> Unit,
     onOpenSession: (sessionId: String) -> Unit,
+    onOpenRemoteSession: (hostId: String?, sessionId: String) -> Unit,
     onPickStep: (stepId: String) -> Unit,
     onReviewRound: (roundId: String, approve: Boolean, note: String) -> Unit,
     onAnswerStep: (roundId: String, outcome: String, note: String) -> Unit,
     onRetryStep: (stepId: String, note: String) -> Unit,
+    canExtendCircuitBreaker: Boolean,
+    onExtendCircuitBreaker: (addRounds: Int?, addDurationMinutes: Int?, unlimited: Boolean, note: String) -> Unit,
+    onShowKept: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
@@ -2653,20 +3194,43 @@ private fun TaskFlowchartContent(
     val activeNeeds = remember(view.status, view.needs) { activeTaskNeeds(view) }
     val firstNeed = activeNeeds.firstOrNull()
 
-    var scale by remember(view.id) { mutableFloatStateOf(1f) }
-    var panOffset by remember(view.id) { mutableStateOf(Offset.Zero) }
+    var scale by remember(taskRef) { mutableFloatStateOf(initialViewport?.scale ?: 1f) }
+    var panOffset by remember(taskRef) {
+        mutableStateOf(
+            if (initialViewport != null) Offset(initialViewport.panX, initialViewport.panY) else Offset.Zero,
+        )
+    }
+    var viewportInitialized by remember(taskRef) { mutableStateOf(initialViewport != null) }
     var viewportSize by remember { mutableStateOf(Size.Zero) }
+    val currentOnViewportChange by rememberUpdatedState(onViewportChange)
 
-    // Fit width on initial measure
-    LaunchedEffect(viewportSize, layout.width) {
-        if (viewportSize.width > 0f && layout.width > 0f && panOffset == Offset.Zero && scale == 1f) {
+    // Fit width on initial measure when no saved viewport exists for this task
+    LaunchedEffect(taskRef, viewportSize, layout.width) {
+        if (!viewportInitialized && viewportSize.width > 0f && layout.width > 0f) {
             val contentPxW = with(density) { layout.width.dp.toPx() }
             val fitScale = min(1.0f, (viewportSize.width * 0.94f) / contentPxW).coerceIn(0.45f, 1.15f)
-            scale = fitScale
-            panOffset = Offset(
+            val fitOffset = Offset(
                 x = (viewportSize.width - contentPxW * fitScale) / 2f,
                 y = with(density) { 12.dp.toPx() },
             )
+            scale = fitScale
+            panOffset = fitOffset
+            viewportInitialized = true
+            currentOnViewportChange(FlowchartViewportState(fitScale, fitOffset.x, fitOffset.y))
+        }
+    }
+
+    LaunchedEffect(taskRef, viewportInitialized, scale, panOffset) {
+        if (viewportInitialized) {
+            currentOnViewportChange(FlowchartViewportState(scale, panOffset.x, panOffset.y))
+        }
+    }
+
+    DisposableEffect(taskRef) {
+        onDispose {
+            if (viewportInitialized) {
+                currentOnViewportChange(FlowchartViewportState(scale, panOffset.x, panOffset.y))
+            }
         }
     }
 
@@ -2686,6 +3250,7 @@ private fun TaskFlowchartContent(
                         val zoomFactor = nextScale / oldScale
                         panOffset = centroid - (centroid - panOffset) * zoomFactor + pan
                         scale = nextScale
+                        viewportInitialized = true
                     }
                 }
                 .pointerInput(layout, scale, panOffset) {
@@ -2912,7 +3477,7 @@ private fun TaskFlowchartContent(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Bottom-left zoom capsule (Out, In, Fit — matching iOS TaskFlowchart.swift)
@@ -2929,7 +3494,10 @@ private fun TaskFlowchartContent(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .clickable { scale = (scale * 0.8f).coerceIn(0.35f, 2.2f) },
+                            .clickable {
+                                scale = (scale * 0.8f).coerceIn(0.35f, 2.2f)
+                                viewportInitialized = true
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         KettuIconView(icon = KettuIcon.ZoomOut, size = 16.dp, tint = colors.ink2)
@@ -2938,7 +3506,10 @@ private fun TaskFlowchartContent(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .clickable { scale = (scale * 1.25f).coerceIn(0.35f, 2.2f) },
+                            .clickable {
+                                scale = (scale * 1.25f).coerceIn(0.35f, 2.2f)
+                                viewportInitialized = true
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         KettuIconView(icon = KettuIcon.ZoomIn, size = 16.dp, tint = colors.ink2)
@@ -2959,6 +3530,7 @@ private fun TaskFlowchartContent(
                                     x = (viewportSize.width - contentPxW * fitScale) / 2f,
                                     y = with(density) { 12.dp.toPx() },
                                 )
+                                viewportInitialized = true
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2966,20 +3538,51 @@ private fun TaskFlowchartContent(
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
-
-                // Bottom-right Wait Pill opens the Review Dock over the Flowchart
-                if (firstNeed != null) {
-                    TaskWaitPill(
-                        title = taskNeedTitle(firstNeed, view, agents, localeKey),
-                        onOpen = { onSetDockExpanded(true) },
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
+                // Bottom-right Wait Pill opens the Review Dock over the Flowchart; for a stopped
+                // task, show the "Workflow stopped" pill alongside TaskKeptPill so kept worktrees
+                // remain reachable. Use a single weighted Box instead of Spacer + weighted child so
+                // right-aligned pills can use the full remaining width without premature truncation.
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.BottomEnd,
+                ) {
+                    if (firstNeed != null) {
+                        TaskWaitPill(
+                            title = taskNeedTitle(firstNeed, view, agents, localeKey),
+                            onOpen = {
+                                onDockNeedKeyChange(taskNeedKey(firstNeed))
+                                onSetDockExpanded(true)
+                            },
+                        )
+                    } else if (view.status == TaskStatus.CANCELLED || !view.keptWorktrees.isNullOrEmpty()) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (!view.keptWorktrees.isNullOrEmpty()) {
+                                TaskKeptPill(
+                                    count = view.keptWorktrees!!.size,
+                                    onOpen = onShowKept,
+                                )
+                            }
+                            if (view.status == TaskStatus.CANCELLED) {
+                                TaskWaitPill(
+                                    title = KettuStrings.t("Workflow stopped"),
+                                    dotColor = colors.warning,
+                                    onOpen = onShowKept,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
         // Expanded Review Dock overlay on Flowchart (tapping header folds back into Wait Pill)
+        val chartDockPause = remember(view.id) { AnswerPause() }
+        if (!dockExpanded || activeNeeds.isEmpty()) {
+            chartDockPause.show(null, emptyList())
+        }
         if (dockExpanded && activeNeeds.isNotEmpty()) {
             Box(
                 modifier = Modifier
@@ -2995,13 +3598,19 @@ private fun TaskFlowchartContent(
                     agents = agents,
                     localeKey = localeKey,
                     busy = busy,
+                    shownKey = dockNeedKey,
+                    onShownKeyChange = onDockNeedKeyChange,
+                    pause = chartDockPause,
                     onFold = { onSetDockExpanded(false) },
                     onOpenDocument = onOpenDocument,
                     onOpenSession = onOpenSession,
+                    onOpenRemoteSession = onOpenRemoteSession,
                     onPickStep = onPickStep,
                     onReviewRound = onReviewRound,
                     onAnswerStep = onAnswerStep,
                     onRetryStep = onRetryStep,
+                    canExtendCircuitBreaker = canExtendCircuitBreaker,
+                    onExtendCircuitBreaker = onExtendCircuitBreaker,
                 )
             }
         }
@@ -3017,12 +3626,15 @@ private fun FlowNodeDetailSheet(
     view: TaskView,
     step: WorkflowStep,
     agents: List<AgentStatus>,
+    clockOffsetMs: Long,
+    nowMs: Double,
     localeKey: String,
     busy: Boolean,
     noteValue: String,
     onNoteChange: (String) -> Unit,
     onPickAgent: () -> Unit,
     onOpenSession: (String) -> Unit,
+    onOpenRemoteSession: (hostId: String?, sessionId: String) -> Unit,
     onOpenDocument: (String) -> Unit,
     onRetry: (String) -> Unit,
     onReview: (roundId: String, approve: Boolean, note: String) -> Unit,
@@ -3079,20 +3691,39 @@ private fun FlowNodeDetailSheet(
             )
         }
 
-        needs.forEach { need ->
-            TaskNeedActionBox(
-                need = need,
-                step = step,
-                busy = busy,
-                noteValue = noteValue,
-                onNoteChange = onNoteChange,
-                onOpenDocument = onOpenDocument,
-                onOpenSession = onOpenSession,
-                onReview = { roundId, approve -> onReview(roundId, approve, noteValue) },
-                onAnswer = { roundId, outcome -> onAnswer(roundId, outcome, noteValue) },
-                onRetry = { onRetry(noteValue) },
-                onPickWho = onPickAgent,
-            )
+        val sheetPause = remember(view.id, step.id) { AnswerPause() }
+        val needKeys = needs.map(::taskNeedKey)
+        sheetPause.show(
+            item = needKeys.firstOrNull()?.let { AnswerableItem(id = it, group = view.id, mayFollowAnswer = false) },
+            waiting = needKeys,
+        )
+        val sheetPauseView = sheetPause.view()
+        AnswerPauseScope(sheetPauseView) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .dropsPausedTaps(sheetPause),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                needs.forEach { need ->
+                    TaskNeedActionBox(
+                        need = need,
+                        step = step,
+                        stepName = view.workflow.stepName(step.id, localeKey),
+                        rounds = rounds,
+                        busy = busy,
+                        noteValue = noteValue,
+                        onNoteChange = onNoteChange,
+                        onOpenDocument = onOpenDocument,
+                        onOpenSession = onOpenSession,
+                        onOpenRemoteSession = onOpenRemoteSession,
+                        onReview = { roundId, approve -> onReview(roundId, approve, noteValue) },
+                        onAnswer = { roundId, outcome -> onAnswer(roundId, outcome, noteValue) },
+                        onRetry = { onRetry(noteValue) },
+                        onPickWho = onPickAgent,
+                    )
+                }
+            }
         }
 
         if (rounds.isNotEmpty()) {
@@ -3115,7 +3746,7 @@ private fun FlowNodeDetailSheet(
                         )
                         val meta = listOfNotNull(
                             r.outcome,
-                            formatRoundDuration(r.startedAt, r.endedAt).takeIf { it.isNotEmpty() },
+                            formatRoundDuration(r.startedAt, r.endedAt, clockOffsetMs, nowMs).takeIf { it.isNotEmpty() },
                         ).joinToString(" · ")
                         if (meta.isNotEmpty()) {
                             Text(text = meta, style = KettuType.facts, color = colors.ink3)
@@ -3161,13 +3792,15 @@ private fun FlowNodeDetailSheet(
 private fun StepPickSheet(
     stepName: String,
     currentPin: StepPick?,
-    agents: List<AgentStatus>,
-    agentOptions: List<AgentOptions>,
+    hostUi: HostUiState,
     onSelect: (StepPick?) -> Unit,
 ) {
     val colors = Palette.colors
     var expandedAgentId by remember { mutableStateOf(currentPin?.agentId) }
-    val optionsByAgent = remember(agentOptions) { agentOptions.associateBy { it.agentId } }
+    val agents = remember(hostUi.agents) { hostUi.agents.menuAgents() }
+    val modelsByAgent = remember(hostUi.agents, hostUi.agentOptions) {
+        agents.associate { it.id to hostUi.ownListedModels(it.id) }
+    }
 
     Column(
         modifier = Modifier
@@ -3219,9 +3852,7 @@ private fun StepPickSheet(
         // 各可用 Agent 选项
         agents.forEach { agent ->
             val isPickedAgent = currentPin?.agentId == agent.id
-            val modelChoices = optionsByAgent[agent.id]?.config
-                ?.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
-                ?.choices.orEmpty()
+            val modelChoices = modelsByAgent[agent.id].orEmpty()
 
             Column(
                 modifier = Modifier
@@ -3246,7 +3877,7 @@ private fun StepPickSheet(
                     AgentMark(agentId = agent.id, size = 20.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = agent.name, style = KettuType.rowTitle, color = colors.ink)
-                        val detail = currentPin?.takeIf { isPickedAgent }?.model
+                        val detail = currentPin?.takeIf { isPickedAgent }?.let { hostUi.formatModelChoiceLabel(agent.id, it.model) }
                             ?: agent.account?.label
                             ?: agent.version
                         if (!detail.isNullOrBlank()) {
@@ -3292,14 +3923,7 @@ private fun StepPickSheet(
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = choice.name,
-                                style = KettuType.facts,
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            ModelMenuText(choice, Modifier.weight(1f))
                             if (isPickedAgent && currentPin?.model == choice.value) {
                                 KettuIconView(icon = KettuIcon.Check, size = 15.dp, tint = colors.control)
                             }
@@ -3441,6 +4065,7 @@ private fun stuckReasonText(reason: StuckReason, detail: String?): String {
         StuckReason.SESSION_GONE -> KettuStrings.t("The step's session is gone")
         StuckReason.START_FAILED -> KettuStrings.t("Could not start the step")
         StuckReason.MERGE_FAILED -> KettuStrings.t("Could not merge step branches")
+        StuckReason.PATHS_OUTSIDE -> KettuStrings.t("The step changed files outside its allowed paths.")
         StuckReason.UNKNOWN -> KettuStrings.t("This step is stuck")
     }
     return if (detail.isNullOrBlank()) head else "$head: $detail"
@@ -3455,9 +4080,14 @@ private fun blockedReasonText(reason: BlockedReason): String = when (reason) {
     BlockedReason.Unknown -> KettuStrings.t("This step is blocked")
 }
 
-private fun formatRoundDuration(startedAt: Double?, endedAt: Double?): String {
+internal fun formatRoundDuration(
+    startedAt: Double?,
+    endedAt: Double?,
+    clockOffsetMs: Long = 0L,
+    nowMs: Double = System.currentTimeMillis().toDouble(),
+): String {
     if (startedAt == null || startedAt <= 0.0) return ""
-    val end = endedAt ?: System.currentTimeMillis().toDouble()
+    val end = endedAt ?: (nowMs - clockOffsetMs)
     val sec = ((end - startedAt) / 1000.0).toLong().coerceAtLeast(0L)
     val isZh = KettuStrings.isChinese()
     return when {

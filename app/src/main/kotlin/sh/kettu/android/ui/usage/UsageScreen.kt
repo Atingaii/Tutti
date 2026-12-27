@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.usage
+import cn.sparkon.tutti.app.CountForms
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.compose.foundation.BorderStroke
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +72,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -109,10 +110,6 @@ import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
 import sh.kettu.kit.client.refreshLimits
 import sh.kettu.kit.client.spendReset
 import sh.kettu.kit.client.syncUsage
-import sh.kettu.kit.client.usageStatus
-import sh.kettu.kit.client.usageSummary
-import sh.kettu.kit.client.usageTotal
-import sh.kettu.kit.core.str
 import sh.kettu.kit.model.AccountResets
 import sh.kettu.kit.model.AgentProvider
 import sh.kettu.kit.model.AgentStatus
@@ -120,13 +117,11 @@ import sh.kettu.kit.model.BalanceTotal
 import sh.kettu.kit.model.BreakdownRow
 import sh.kettu.kit.model.CardGroup
 import sh.kettu.kit.model.CardWindow
-import sh.kettu.kit.model.ClockRequest
 import sh.kettu.kit.model.DayRange
 import sh.kettu.kit.model.DayTotal
 import sh.kettu.kit.model.DayUsage
 import sh.kettu.kit.model.HostPlanSnapshot
 import sh.kettu.kit.model.HourUsage
-import sh.kettu.kit.model.HourlyUsageSnapshot
 import sh.kettu.kit.model.ModelUsage
 import sh.kettu.kit.model.PlanLimit
 import sh.kettu.kit.model.PlanLimitDisplayMode
@@ -140,25 +135,22 @@ import sh.kettu.kit.model.TrendSeries
 import sh.kettu.kit.model.TrendUnit
 import sh.kettu.kit.model.UsageCalendar
 import sh.kettu.kit.model.UsageMetric
-import sh.kettu.kit.model.UsagePageSnapshot
 import sh.kettu.kit.model.UsagePreset
 import sh.kettu.kit.model.UsageRange
 import sh.kettu.kit.model.UsageScope
 import sh.kettu.kit.model.UsageSource
-import sh.kettu.kit.model.UsageStatus
 import sh.kettu.kit.model.UsageSummary
-import sh.kettu.kit.model.UsageTotal
 import sh.kettu.kit.model.cardGroups
 import sh.kettu.kit.model.cardWindows
 import sh.kettu.kit.model.hasMultiWindowModelGroups
 import sh.kettu.kit.model.hasTimedBasePool
 import sh.kettu.kit.model.isStale
 import sh.kettu.kit.model.listedAgents
-import sh.kettu.kit.model.mergeUsagePageSnapshots
-import sh.kettu.kit.model.offlineCachedUsagePage
 import sh.kettu.kit.model.planName
+import sh.kettu.kit.model.planSummary
 import sh.kettu.kit.model.resetsSoon
 import sh.kettu.kit.model.summarizePlanLimitSources
+import sh.kettu.kit.model.scope
 import sh.kettu.kit.model.tightest
 import sh.kettu.kit.model.total
 import sh.kettu.kit.model.usesModelGroupPresentation
@@ -256,50 +248,6 @@ private fun buildPlanCards(hosts: List<HostModel>): List<PlanCardItem> {
     }
 }
 
-/** Per-host cached usage snapshot & filter persistence across tab switches and offline fallback. */
-private data class SavedHostUsage(
-    val page: UsagePageSnapshot,
-    val status: UsageStatus?,
-    val readAtMs: Double,
-)
-
-private data class CachedTodayTotal(
-    val dayMs: Double,
-    val total: UsageTotal,
-)
-
-private object UsageSessionCache {
-    val saved: MutableMap<String, SavedHostUsage> = mutableMapOf()
-    val todayKept: MutableMap<String, CachedTodayTotal> = mutableMapOf()
-    var keptRange: UsageRange = UsageRange.Days(1)
-    var keptAgent: String? = null
-    var keptScope: UsageScope = UsageScope.COMPUTER
-    var keptMetric: UsageMetric = UsageMetric.TOKENS
-
-    fun todayTotal(hostId: String, todayMs: Double): UsageTotal? {
-        val kept = todayKept[hostId] ?: return null
-        return if (kept.dayMs == todayMs) kept.total else null
-    }
-
-    fun offlineSnapshotForHosts(hosts: List<HostModel>, requestedRange: UsageRange, cal: UsageCalendar): UsagePageSnapshot? {
-        val pages = hosts.mapNotNull { host ->
-            saved[host.id]?.page?.let { cached -> offlineCachedUsagePage(cached, requestedRange) }
-        }
-        return mergeUsagePageSnapshots(pages, cal)
-    }
-
-    fun offlineStatusesForHosts(hosts: List<HostModel>): List<UsageStatus> =
-        hosts.mapNotNull { saved[it.id]?.status }
-}
-
-private data class HostUsageFetchResult(
-    val hostId: String,
-    val page: UsagePageSnapshot?,
-    val todayTotal: UsageTotal?,
-    val status: UsageStatus?,
-    val error: String?,
-)
-
 // ============================================================================
 // 1. Usage Tab Screen (Hello + Plan Limits + 6-Segment Range Bar + Overview + Trend + Breakdown + Time of Day + Heatmap)
 // ============================================================================
@@ -340,14 +288,32 @@ fun UsageTabScreen(
         UsageSessionCache.keptMetric = metric
     }
 
-    // Atomic usage snapshot state (always keeps starts aligned with summary.days indices)
-    var pageSnapshot by remember { mutableStateOf<UsagePageSnapshot?>(null) }
-    var statuses by remember { mutableStateOf<List<UsageStatus>>(emptyList()) }
-    var todayByHost by remember { mutableStateOf<Map<String, CachedTodayTotal>>(UsageSessionCache.todayKept.toMap()) }
-    var loading by remember { mutableStateOf(false) }
+    // Generation-tracked usage loader (atomic snapshot, cancellation-safe, timeout-bounded)
+    val coordinator = remember(scope, cal) {
+        UsagePageCoordinator(
+            scope = scope,
+            calendar = cal,
+            cache = UsageSessionCache,
+        )
+    }
+    DisposableEffect(coordinator) {
+        onDispose { coordinator.cancel() }
+    }
+    val pageState by coordinator.state.collectAsState()
+    val pageSnapshot = pageState.pageSnapshot
+    val statuses = pageState.statuses
+    val todayByHost = pageState.todayByHost
+    val loading = pageState.loading
+    val loadError = pageState.loadError
     var syncing by remember { mutableStateOf(false) }
-    var loadError by remember { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(pageState.effectiveRangeOverride) {
+        val override = pageState.effectiveRangeOverride
+        if (override != null && usageRange != override) {
+            usageRange = override
+        }
+    }
 
     // Interactive chart state
     var hiddenAgents by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -374,257 +340,37 @@ fun UsageTabScreen(
     val todayMs = remember(nowMs) { cal.day(nowMs) }
 
     // Observe each target host's state stream for live plan limits and connectivity changes
-    val hostStatesKey = targetHosts.map { it.state.collectAsState().value }
+    val hostStatesKey = targetHosts.map { host ->
+        key(host.id) { host.state.collectAsState().value }
+    }
     val planCards = remember(targetHosts, hostStatesKey) { buildPlanCards(targetHosts) }
     val anyOnline = targetHosts.any { it.isOnline }
     val offlineHosts = remember(targetHosts, hostStatesKey) { targetHosts.filter { !it.isOnline } }
 
-    // Subscribe to usage.changed / usage.status events (supporting both envelope name and payload type) with burst debounce.
+    // Subscribe to usage.changed / usage.status events without starving active range switches
     targetHosts.forEach { host ->
-        LaunchedEffect(host.id) {
-            var pendingReloadJob: kotlinx.coroutines.Job? = null
-            host.channel.events.collect { ev ->
-                val eventType = ev.payload.str("type") ?: ev.name
-                if (eventType == "usage.changed" || eventType == "usage.status") {
-                    pendingReloadJob?.cancel()
-                    pendingReloadJob = launch {
-                        delay(450L)
-                        reloadNonce++
+        key(host.id) {
+            LaunchedEffect(host.id, coordinator) {
+                host.channel.events.collect { ev ->
+                    if (ev.name == "usage.changed" || ev.name == "usage.status") {
+                        coordinator.notifyHostEvent(ev.name)
                     }
                 }
             }
         }
     }
 
-    // Auto-refresh stale usage snapshots on foreground resume (>60s old) and stale plan limits (>5m old or past reset).
-    LifecycleResumeEffect(targetHosts.map { it.id }) {
-        val now = System.currentTimeMillis().toDouble()
-        val hasStaleUsage = targetHosts.any { host ->
-            host.isOnline && (now - (UsageSessionCache.saved[host.id]?.readAtMs ?: 0.0)) >= 60_000.0
-        }
-        if (hasStaleUsage) {
-            reloadNonce++
-        }
-        onPauseOrDispose { }
-    }
-
-    val staleLimitRefreshKey = remember(targetHosts, hostStatesKey) {
-        targetHosts.filter { it.isOnline }.joinToString(",") { it.id }
-    }
-    LaunchedEffect(staleLimitRefreshKey) {
-        val online = targetHosts.filter { it.isOnline }
-        if (online.isEmpty()) return@LaunchedEffect
-        val now = System.currentTimeMillis().toDouble()
-        val staleHosts = online.mapNotNull { host ->
-            val staleAgentIds = host.state.value.agents.listedAgents()
-                .filter { ag ->
-                    val hasAccountLimits = ag.limits.isNotEmpty() || ag.account?.kind == "account"
-                    if (!hasAccountLimits) return@filter false
-                    val readAt = ag.limitsReadAt ?: 0.0
-                    ag.limits.any { it.isStale(now) } || (now - readAt) >= 5 * 60_000.0
-                }
-                .map { it.id }
-            if (staleAgentIds.isEmpty()) null else host to staleAgentIds
-        }
-        if (staleHosts.isEmpty()) return@LaunchedEffect
-        coroutineScope {
-            staleHosts.map { (host, agentIds) ->
-                async {
-                    for (agentId in agentIds) {
-                        runCatching { host.client.refreshLimits(agentId) }
-                    }
-                }
-            }.awaitAll()
-        }
-    }
-
-    // Fetch online hosts with 2-pass All-range expansion & 53-week unified starts, or safely re-slice cache offline
+    // Fetch online hosts with generation tracking, bounded timeouts, and offline fallback
     val onlineKey = targetHosts.joinToString(",") { "${it.id}:${it.isOnline}" }
     LaunchedEffect(onlineKey, usageRange, usageScope, todayMs, reloadNonce) {
         selectedTrendIndex = null
         selectedHour = null
-
-        val onlineHosts = targetHosts.filter { it.isOnline }
-        if (onlineHosts.isEmpty()) {
-            // Never present yesterday's cached figures as "Today" when all computers are offline.
-            val effectiveRange = if (usageRange == UsageRange.Days(1)) {
-                usageRange = UsageRange.Days(7)
-                UsageRange.Days(7)
-            } else {
-                usageRange
-            }
-            pageSnapshot = UsageSessionCache.offlineSnapshotForHosts(targetHosts, effectiveRange, cal)
-            statuses = UsageSessionCache.offlineStatusesForHosts(targetHosts)
-            loadError = null
-            loading = false
-            return@LaunchedEffect
-        }
-
-        // Show cached snapshot immediately if available while online refresh runs
-        if (pageSnapshot == null) {
-            pageSnapshot = UsageSessionCache.offlineSnapshotForHosts(targetHosts, usageRange, cal)
-            statuses = UsageSessionCache.offlineStatusesForHosts(targetHosts)
-        }
-        loading = true
-        loadError = null
-
-        suspend fun fetchHostPage(host: HostModel, seedFirst: Double?): HostUsageFetchResult {
-            var first = seedFirst
-            var finalPage: UsagePageSnapshot? = null
-            var lastErr: String? = null
-            val heat = cal.heatmapRange(todayMs)
-
-            for (pass in 0 until 2) {
-                val resolvedRange = cal.range(usageRange, todayMs, first)
-                val fullSpan = DayRange(
-                    from = min(resolvedRange.from, heat.from),
-                    to = max(resolvedRange.to, heat.to),
-                )
-                val starts = cal.dayStarts(fullSpan)
-                val clockR = cal.clockRange(resolvedRange)
-                val clockReq = ClockRequest(
-                    from = clockR.from,
-                    to = clockR.to,
-                    zones = cal.clockZones(clockR.from, clockR.to),
-                )
-                val sumRes = runCatching {
-                    host.client.usageSummary(
-                        dayStarts = starts,
-                        from = resolvedRange.from,
-                        to = resolvedRange.to,
-                        scope = usageScope,
-                        clock = clockReq,
-                    )
-                }
-                val sum = sumRes.getOrNull()
-                if (sum == null) {
-                    lastErr = sumRes.exceptionOrNull()?.message
-                    break
-                }
-                val knownFirst = listOfNotNull(first, sum.first)
-                    .filter { it.isFinite() && it > 0.0 }
-                    .minOrNull()
-                if (pass == 0 && cal.range(usageRange, todayMs, knownFirst).from != resolvedRange.from) {
-                    first = knownFirst
-                    continue
-                }
-                val hourlySnap = if (cal.isOneDay(resolvedRange)) {
-                    val hStarts = cal.hourStarts(resolvedRange)
-                    runCatching {
-                        host.client.usageSummary(
-                            dayStarts = hStarts,
-                            from = resolvedRange.from,
-                            to = resolvedRange.to,
-                            scope = usageScope,
-                            clock = null,
-                        )
-                    }.getOrNull()?.let { HourlyUsageSnapshot(starts = hStarts, summary = it) }
-                } else {
-                    null
-                }
-                finalPage = UsagePageSnapshot(
-                    calendar = cal,
-                    todayMs = todayMs,
-                    starts = starts,
-                    range = resolvedRange,
-                    summary = sum,
-                    hourly = hourlySnap,
-                    clockRange = clockR,
-                )
-                lastErr = null
-                break
-            }
-
-            val todayTot = runCatching {
-                host.client.usageTotal(from = todayMs, to = cal.addDays(1, todayMs))
-            }.getOrNull()
-            val statusVal = runCatching { host.client.usageStatus() }.getOrNull()
-            return HostUsageFetchResult(
-                hostId = host.id,
-                page = finalPage,
-                todayTotal = todayTot,
-                status = statusVal,
-                error = lastErr,
-            )
-        }
-
-        val seedFirst = targetHosts.mapNotNull { UsageSessionCache.saved[it.id]?.page?.summary?.first }
-            .filter { it.isFinite() && it > 0.0 }
-            .minOrNull()
-
-        val initialResults = coroutineScope {
-            onlineHosts.map { host -> async { fetchHostPage(host, seedFirst) } }.awaitAll()
-        }
-
-        // Catch-up pass for All time when multiple hosts report different earliest history dates
-        val globalEarliest = initialResults.mapNotNull { it.page?.summary?.first }
-            .filter { it.isFinite() && it > 0.0 }
-            .minOrNull()
-        val finalResults = if (usageRange == UsageRange.All && globalEarliest != null) {
-            val wantedFrom = cal.range(UsageRange.All, todayMs, globalEarliest).from
-            coroutineScope {
-                initialResults.map { res ->
-                    val host = onlineHosts.firstOrNull { it.id == res.hostId }
-                    if (host != null && res.page != null && res.page.range.from > wantedFrom) {
-                        async { fetchHostPage(host, globalEarliest) }
-                    } else {
-                        async { res }
-                    }
-                }.awaitAll()
-            }
-        } else {
-            initialResults
-        }
-
-        val nowReadMs = System.currentTimeMillis().toDouble()
-        val onlinePagesById = mutableMapOf<String, UsagePageSnapshot>()
-        val collectedStatuses = mutableListOf<UsageStatus>()
-        var anyOnlineSuccess = false
-
-        for (res in finalResults) {
-            if (res.page != null) {
-                anyOnlineSuccess = true
-                onlinePagesById[res.hostId] = res.page
-                UsageSessionCache.saved[res.hostId] = SavedHostUsage(
-                    page = res.page,
-                    status = res.status ?: UsageSessionCache.saved[res.hostId]?.status,
-                    readAtMs = nowReadMs,
-                )
-            }
-            if (res.todayTotal != null) {
-                UsageSessionCache.todayKept[res.hostId] = CachedTodayTotal(todayMs, res.todayTotal)
-            }
-            if (res.status != null) {
-                collectedStatuses.add(res.status)
-            }
-        }
-        todayByHost = UsageSessionCache.todayKept.toMap()
-
-        // Include cached snapshots from offline hosts that are part of the current filter
-        val mergedInputs = mutableListOf<UsagePageSnapshot>()
-        for (host in targetHosts) {
-            val livePage = onlinePagesById[host.id]
-            if (livePage != null) {
-                mergedInputs.add(livePage)
-            } else if (!host.isOnline) {
-                UsageSessionCache.saved[host.id]?.page?.let { cached ->
-                    mergedInputs.add(offlineCachedUsagePage(cached, usageRange))
-                }
-                UsageSessionCache.saved[host.id]?.status?.let { collectedStatuses.add(it) }
-            }
-        }
-
-        if (!anyOnlineSuccess && finalResults.isNotEmpty()) {
-            loadError = finalResults.firstNotNullOfOrNull { it.error }
-                ?: KettuStrings.t("Could not load usage data")
-            if (mergedInputs.isNotEmpty()) {
-                pageSnapshot = mergeUsagePageSnapshots(mergedInputs, cal)
-            }
-        } else {
-            pageSnapshot = mergeUsagePageSnapshots(mergedInputs, cal)
-            statuses = collectedStatuses
-        }
-        loading = false
+        coordinator.load(
+            hosts = targetHosts.map { it.toUsageHostTarget() },
+            range = usageRange,
+            usageScope = usageScope,
+            todayMs = todayMs,
+        )
     }
 
     // Derived chart data computed strictly from the atomic pageSnapshot
@@ -722,22 +468,25 @@ fun UsageTabScreen(
         if (online.isEmpty() || syncing) return
         syncing = true
         scope.launch {
-            coroutineScope {
-                online.map { h ->
-                    async {
-                        runCatching { h.client.syncUsage() }
-                        h.state.value.agents.listedAgents().forEach { ag ->
-                            if (ag.limits.isNotEmpty() || ag.account?.kind == "account") {
-                                runCatching { h.client.refreshLimits(ag.id) }
+            try {
+                coroutineScope {
+                    online.map { h ->
+                        async {
+                            runSuspendCatching { h.client.syncUsage() }
+                            h.state.value.agents.listedAgents().forEach { ag ->
+                                if (ag.limits.isNotEmpty() || ag.account?.kind == "account") {
+                                    runSuspendCatching { h.client.refreshLimits(ag.id) }
+                                }
                             }
+                            runSuspendCatching { h.refreshAll() }
                         }
-                        runCatching { h.refreshAll() }
-                    }
-                }.awaitAll()
+                    }.awaitAll()
+                }
+                reloadNonce++
+                app.showToast(trU(isZh, "Usage synced", "已同步最新用量与限额"))
+            } finally {
+                syncing = false
             }
-            reloadNonce++
-            syncing = false
-            app.showToast(trU(isZh, "Usage synced", "已同步最新用量与限额"))
         }
     }
 
@@ -772,23 +521,11 @@ fun UsageTabScreen(
         reportTopBarScrolled?.invoke(allHosts.isNotEmpty() && listScrolled)
     }
 
-    val latestUsageReadAtMs = remember(targetHosts, activeSnapshot, reloadNonce, syncing) {
-        targetHosts.mapNotNull { UsageSessionCache.saved[it.id]?.readAtMs }.maxOrNull()
-    }
-    val freshnessLabel = remember(latestUsageReadAtMs, nowMs, isZh, loading, syncing) {
-        when {
-            syncing || loading -> null
-            latestUsageReadAtMs == null -> null
-            else -> formatUsageFreshness(latestUsageReadAtMs, nowMs, isZh)
-        }
-    }
-
     val usageSubtitle = buildUsageSubtitle(
         hosts = targetHosts,
         effectiveHostId = effectiveHostId,
         agentName = selectedAgentFilter?.let { agentNameMap[it] ?: it },
         scope = usageScope,
-        freshness = freshnessLabel,
         isZh = isZh,
     )
 
@@ -1053,6 +790,18 @@ fun UsageTabScreen(
                                         style = KettuType.facts.tabular,
                                         color = colors.control,
                                     )
+                                } else if (loading) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        DotMatrix(size = 11.dp, color = colors.fox, animated = true)
+                                        Text(
+                                            text = KettuStrings.t("Loading…"),
+                                            style = KettuType.facts.tabular,
+                                            color = colors.ink3,
+                                        )
+                                    }
                                 } else if (lastSynced != null) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1111,7 +860,7 @@ fun UsageTabScreen(
                             figures = figures,
                             hasAgentFilter = selectedAgentFilter != null,
                             scope = usageScope,
-                            loading = loading && figures.tokens == 0L,
+                            loading = loading,
                             isZh = isZh,
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
@@ -1362,11 +1111,14 @@ private fun UsageHelloHeader(
         )
         if (fullest != null) {
             val (card, window) = fullest
+            val pools = card.limits.planSummary(nowMs)?.pools.orEmpty()
             val shownPct = window.shownPercent(displayMode)
+            val scope = window.limit.scope.takeIf { pools.size <= 1 }
+            val subject = scope?.let { "${card.title} · $it" } ?: card.title
             val prefix = if (displayMode == PlanLimitDisplayMode.LEFT) {
-                KettuStrings.tf("Plan limit hello left", card.title)
+                KettuStrings.tf("Plan limit hello left", subject)
             } else {
-                KettuStrings.tf("%@ is at", card.title)
+                KettuStrings.tf("%@ is at", subject)
             }
             val periodLabel = shortWindowLabel(window.limit, isZh)
             val suffix = if (displayMode == PlanLimitDisplayMode.LEFT) {
@@ -1386,29 +1138,38 @@ private fun UsageHelloHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                ConcentricLimitRings(
-                    ratios = listOf(window.percent / 100f),
-                    size = 15.dp,
-                    strokeWidth = 2.dp,
-                    showRemaining = displayMode.showsRemaining,
-                )
-                Text(
-                    text = suffix,
-                    style = KettuType.facts.copy(fontWeight = FontWeight.Medium).tabular,
-                    color = colors.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val shown = if (pools.size > 1) {
+                    // The number first: with large text the end of each is cut off.
+                    pools.map { it.window to "${it.window.formattedPercent(displayMode)} ${it.name}" }
+                } else {
+                    listOf(window to suffix)
+                }
+                shown.forEach { (reading, text) ->
+                    ConcentricLimitRings(
+                        ratios = listOf(reading.percent / 100f),
+                        size = 15.dp,
+                        strokeWidth = 2.dp,
+                        showRemaining = displayMode.showsRemaining,
+                    )
+                    Text(
+                        text = text,
+                        style = KettuType.facts.copy(fontWeight = FontWeight.Medium).tabular,
+                        color = colors.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
         }
         offlineHosts.forEach { host ->
             val hState by host.state.collectAsState()
-            val saved = UsageSessionCache.saved[host.id]
-            val note = if (saved != null) {
+            val savedReadAt = UsageSessionCache.lastReadAtMs(host.id)
+            val note = if (savedReadAt != null) {
                 trU(
                     isZh,
-                    "is offline · as read ${formatUsageClockShort(saved.readAtMs)}",
-                    "已离线 · 缓存于 ${formatUsageClockShort(saved.readAtMs)}",
+                    "is offline · as read ${formatUsageClockShort(savedReadAt)}",
+                    "已离线 · 缓存于 ${formatUsageClockShort(savedReadAt)}",
                 )
             } else {
                 KettuStrings.t("is offline · its usage shows once it is back")
@@ -1960,7 +1721,11 @@ private fun PlanLimitCardView(
                         KettuIconView(KettuIcon.Refresh, size = 12.dp, tint = colors.primaryInk)
                         Text(
                             text = if (resets.count > 0) {
-                                trU(isZh, "${resets.count} reset credits", "${resets.count} 次重置额度")
+                                trU(
+                                    isZh,
+                                    CountForms.english("%lld reset {credit|credits}", resets.count),
+                                    "${resets.count} 次重置额度",
+                                )
                             } else {
                                 trU(isZh, "Reset credits", "重置额度")
                             },
@@ -2085,7 +1850,7 @@ internal fun planDetailGroupHeaderTitle(
     hasTimedBasePool: Boolean,
     isZh: Boolean,
 ): String = group.scope?.let {
-    trU(isZh, "$it limits", "$it 专属窗口")
+    trU(isZh, "$it limits", "$it 专属窗口") // not a count: a name
 } ?: if (hasTimedBasePool) {
     trU(isZh, "Usage windows", "限额窗口")
 } else {
@@ -2258,7 +2023,11 @@ private fun OverviewMetricsCard(
                 MetricTile(
                     label = trU(isZh, "Total tokens", "Token 总量"),
                     value = formatCompactNumber(totalTokens.toDouble()),
-                    sub = trU(isZh, "${figures.activeDays}/${max(1, figures.days)} active days", "活跃 ${figures.activeDays}/${max(1, figures.days)} 天"),
+                    sub = trU(
+                        isZh,
+                        CountForms.english("%lld/%lld active {day|days}", figures.activeDays, max(1, figures.days)),
+                        "活跃 ${figures.activeDays}/${max(1, figures.days)} 天",
+                    ),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -2273,7 +2042,11 @@ private fun OverviewMetricsCard(
                     trU(isZh, "Sessions / Turns", "请求 / 轮次")
                 }
                 val activitySub = if (scope == UsageScope.COMPUTER && turnsCount > 0L && reqsCount > 0L) {
-                    trU(isZh, "$turnsCount turns · $reqsCount reqs", "$turnsCount 轮 · $reqsCount 次请求")
+                    trU(
+                        isZh,
+                        CountForms.english("%lld {turn|turns} · %lld {req|reqs}", turnsCount, reqsCount),
+                        "$turnsCount 轮 · $reqsCount 次请求",
+                    )
                 } else {
                     null
                 }
@@ -3468,7 +3241,7 @@ private fun YearActivityHeatmapCard(
                     }
                     Text(
                         text = if (selectedDay.total > 0) {
-                            "${formatCompactNumber(selectedDay.total.toDouble())} tokens$costPart"
+                            "${formatCompactNumber(selectedDay.total.toDouble())} tokens$costPart" // not a count: shortened, such as 1.2M
                         } else {
                             trU(isZh, "No recorded usage on this day", "当日无用量记录")
                         },
@@ -3945,7 +3718,7 @@ fun PlanLimitsDetailScreen(
                                 Text(
                                     text = trU(
                                         isZh,
-                                        "${resets.count} credits available",
+                                        CountForms.english("%lld {credit|credits} available", resets.count),
                                         "当前持有 ${resets.count} 次重置额度",
                                     ),
                                     style = KettuType.rowTitle.tabular,
@@ -4633,7 +4406,7 @@ private fun UsageFilterSheet(
                 KettuSegmentedControl(
                     options = listOf(
                         UsageScope.COMPUTER to trU(isZh, "All computer logs", "整机日志"),
-                        UsageScope.KETTU to trU(isZh, "Only Tutti", "仅 Tutti 会话"),
+                        UsageScope.KETTU to trU(isZh, "Only Kettu", "仅 Kettu 会话"),
                     ),
                     selected = scope,
                     onSelect = onSelectScope,
@@ -4712,7 +4485,11 @@ private fun ResetCreditsSheet(
                     Text(
                         text = trU(
                             isZh,
-                            "${resets.count} credits remaining. Spending one resets your active rate limit window immediately.",
+                            CountForms.english(
+                                "%lld {credit|credits} remaining. " +
+                                    "Spending one resets your active rate limit window immediately.",
+                                resets.count,
+                            ),
                             "剩余 ${resets.count} 次额度。消耗 1 次将立即重置当前已用速率限额窗口。",
                         ),
                         style = KettuType.facts.tabular,
@@ -4783,49 +4560,52 @@ private fun ResetCreditsSheet(
                         spending = true
                         feedback = null
                         scope.launch {
-                            runCatching {
-                                host.client.spendReset(
-                                    agentId = resets.agentId,
-                                    creditId = credit.id,
-                                    requestId = requestId,
-                                )
-                            }.onSuccess { code ->
-                                when (code) {
-                                    ResetSpendCode.RESET, ResetSpendCode.ALREADY_REDEEMED -> {
-                                        requestId = UUID.randomUUID()
-                                        haptics.confirm()
-                                        onSpent()
+                            try {
+                                runSuspendCatching {
+                                    host.client.spendReset(
+                                        agentId = resets.agentId,
+                                        creditId = credit.id,
+                                        requestId = requestId,
+                                    )
+                                }.onSuccess { code ->
+                                    when (code) {
+                                        ResetSpendCode.RESET, ResetSpendCode.ALREADY_REDEEMED -> {
+                                            requestId = UUID.randomUUID()
+                                            haptics.confirm()
+                                            onSpent()
+                                        }
+                                        ResetSpendCode.NOTHING_TO_RESET -> {
+                                            haptics.reject()
+                                            feedback = trU(
+                                                isZh,
+                                                "No active limit window needs resetting right now.",
+                                                "当前窗口无需重置。",
+                                            )
+                                        }
+                                        ResetSpendCode.NO_CREDIT -> {
+                                            haptics.reject()
+                                            feedback = trU(
+                                                isZh,
+                                                "This reset credit is no longer available.",
+                                                "该重置额度已不可用。",
+                                            )
+                                        }
+                                        ResetSpendCode.OTHER -> {
+                                            haptics.reject()
+                                            feedback = trU(
+                                                isZh,
+                                                "Reset could not be completed. Please try again.",
+                                                "未能完成重置，请稍后重试。",
+                                            )
+                                        }
                                     }
-                                    ResetSpendCode.NOTHING_TO_RESET -> {
-                                        haptics.reject()
-                                        feedback = trU(
-                                            isZh,
-                                            "No active limit window needs resetting right now.",
-                                            "当前窗口无需重置。",
-                                        )
-                                    }
-                                    ResetSpendCode.NO_CREDIT -> {
-                                        haptics.reject()
-                                        feedback = trU(
-                                            isZh,
-                                            "This reset credit is no longer available.",
-                                            "该重置额度已不可用。",
-                                        )
-                                    }
-                                    ResetSpendCode.OTHER -> {
-                                        haptics.reject()
-                                        feedback = trU(
-                                            isZh,
-                                            "Reset could not be completed. Please try again.",
-                                            "未能完成重置，请稍后重试。",
-                                        )
-                                    }
+                                }.onFailure { err ->
+                                    haptics.reject()
+                                    feedback = err.message ?: trU(isZh, "Request failed", "请求失败")
                                 }
-                            }.onFailure { err ->
-                                haptics.reject()
-                                feedback = err.message ?: trU(isZh, "Request failed", "请求失败")
+                            } finally {
+                                spending = false
                             }
-                            spending = false
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -4871,38 +4651,21 @@ private fun SmallOptionPill(
 
 private fun trU(isZh: Boolean, en: String, zh: String): String = if (isZh) zh else en
 
-private fun formatUsageFreshness(readAtMs: Double, nowMs: Double, isZh: Boolean): String {
-    val ageSec = ((nowMs - readAtMs) / 1000.0).toLong().coerceAtLeast(0L)
-    return when {
-        ageSec < 60L -> trU(isZh, "Updated just now", "刚刚更新")
-        ageSec < 3600L -> {
-            val mins = (ageSec / 60L).toInt()
-            trU(isZh, "Updated ${mins}m ago", "${mins} 分钟前更新")
-        }
-        else -> {
-            val hours = (ageSec / 3600L).toInt()
-            trU(isZh, "Updated ${hours}h ago", "${hours} 小时前更新")
-        }
-    }
-}
-
 private fun buildUsageSubtitle(
     hosts: List<HostModel>,
     effectiveHostId: String?,
     agentName: String?,
     scope: UsageScope,
-    freshness: String? = null,
     isZh: Boolean,
 ): String {
     val parts = mutableListOf<String>()
     if (effectiveHostId != null) {
         hosts.firstOrNull { it.id == effectiveHostId }?.state?.value?.name?.let { parts.add(it) }
     } else if (hosts.size > 1) {
-        parts.add(trU(isZh, "${hosts.size} computers", "${hosts.size} 台电脑汇总"))
+        parts.add(trU(isZh, CountForms.english("%lld {computer|computers}", hosts.size), "${hosts.size} 台电脑汇总"))
     }
     if (!agentName.isNullOrBlank()) parts.add(agentName)
-    if (scope == UsageScope.KETTU) parts.add(trU(isZh, "Only Tutti", "仅 Tutti"))
-    if (!freshness.isNullOrBlank()) parts.add(freshness)
+    if (scope == UsageScope.KETTU) parts.add(trU(isZh, "Only Kettu", "仅 Kettu"))
     return parts.joinToString(" · ")
 }
 

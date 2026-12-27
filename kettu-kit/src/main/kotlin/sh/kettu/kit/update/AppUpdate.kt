@@ -78,9 +78,66 @@ object AppUpdateHelper {
     const val DEFAULT_LATEST_URL: String = "https://tutti.sparkon.cn/workspace/android/current.json"
 
     private const val TRUSTED_HOST: String = "tutti.sparkon.cn"
-    private val SEMVER_REGEX = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?(?:\\+.*)?$")
+    private val SEMVER_REGEX = Regex(
+        "^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?(?:\\+([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?$",
+    )
     private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
     private val strictJson = Json { ignoreUnknownKeys = true; isLenient = false }
+
+    private data class ParsedSemVer(
+        val major: Long,
+        val minor: Long,
+        val patch: Long,
+        val prerelease: List<String>,
+    )
+
+    private fun parseSemVer(version: String): ParsedSemVer? {
+        val m = SEMVER_REGEX.matchEntire(version.trim()) ?: return null
+        val major = m.groupValues[1].toLongOrNull() ?: return null
+        val minor = m.groupValues[2].toLongOrNull() ?: return null
+        val patch = m.groupValues[3].toLongOrNull() ?: return null
+        val rawPre = m.groupValues[4]
+        val prerelease = if (rawPre.isEmpty()) emptyList() else rawPre.split('.')
+        return ParsedSemVer(major = major, minor = minor, patch = patch, prerelease = prerelease)
+    }
+
+    private fun isAllAsciiDigits(value: String): Boolean =
+        value.isNotEmpty() && value.all { it in '0'..'9' }
+
+    /** Compares two non-empty ASCII unsigned digit strings numerically without integer overflow. */
+    private fun compareNumericStrings(a: String, b: String): Int {
+        val normA = a.trimStart('0').ifEmpty { "0" }
+        val normB = b.trimStart('0').ifEmpty { "0" }
+        val lenDiff = normA.length.compareTo(normB.length)
+        return if (lenDiff != 0) lenDiff else normA.compareTo(normB)
+    }
+
+    private fun compareParsedVersions(a: ParsedSemVer, b: ParsedSemVer): Int {
+        a.major.compareTo(b.major).let { if (it != 0) return it }
+        a.minor.compareTo(b.minor).let { if (it != 0) return it }
+        a.patch.compareTo(b.patch).let { if (it != 0) return it }
+        val preA = a.prerelease
+        val preB = b.prerelease
+        if (preA.isEmpty() && preB.isEmpty()) return 0
+        if (preA.isEmpty()) return 1
+        if (preB.isEmpty()) return -1
+        // SemVer 2.0.0 section 11.4: compare dot-separated prerelease identifiers left to right.
+        val shared = minOf(preA.size, preB.size)
+        for (i in 0 until shared) {
+            val idA = preA[i]
+            val idB = preB[i]
+            val numA = isAllAsciiDigits(idA)
+            val numB = isAllAsciiDigits(idB)
+            val diff = when {
+                numA && numB -> compareNumericStrings(idA, idB)
+                numA -> -1
+                numB -> 1
+                else -> idA.compareTo(idB)
+            }
+            if (diff != 0) return diff
+        }
+        return preA.size.compareTo(preB.size)
+    }
 
     /**
      * 严格解析 `/android/latest.json` 响应体。
@@ -124,31 +181,23 @@ object AppUpdateHelper {
     }
 
     /** 校验字符串是否为合法的 `x.y.z` 语义版本号。 */
-    fun isValidVersion(version: String): Boolean = SEMVER_REGEX.matches(version.trim())
+    fun isValidVersion(version: String): Boolean = parseSemVer(version) != null
 
     /**
      * 按语义版本规则比较两个版本号：
      * 返回正数表示 [a] 高于 [b]，0 表示相等，负数表示 [a] 低于 [b]。
      */
     fun compareVersions(a: String, b: String): Int {
-        val ma = SEMVER_REGEX.matchEntire(a.trim()) ?: return a.compareTo(b)
-        val mb = SEMVER_REGEX.matchEntire(b.trim()) ?: return a.compareTo(b)
-        for (i in 1..3) {
-            val diff = ma.groupValues[i].toLong().compareTo(mb.groupValues[i].toLong())
-            if (diff != 0) return diff
-        }
-        val preA = ma.groupValues[4]
-        val preB = mb.groupValues[4]
-        if (preA.isEmpty() && preB.isEmpty()) return 0
-        if (preA.isEmpty()) return 1
-        if (preB.isEmpty()) return -1
-        return preA.compareTo(preB)
+        val pa = parseSemVer(a) ?: return a.compareTo(b)
+        val pb = parseSemVer(b) ?: return a.compareTo(b)
+        return compareParsedVersions(pa, pb)
     }
 
     /** 判断远端版本 [remoteVersion] 是否严格高于本机版本 [currentVersion]。 */
     fun isNewer(remoteVersion: String, currentVersion: String): Boolean {
-        if (!isValidVersion(remoteVersion) || !isValidVersion(currentVersion)) return false
-        return compareVersions(remoteVersion, currentVersion) > 0
+        val remote = parseSemVer(remoteVersion) ?: return false
+        val current = parseSemVer(currentVersion) ?: return false
+        return compareParsedVersions(remote, current) > 0
     }
 
     /** 校验下载地址协议与域名，防止重定向或篡改到非官方来源。 */

@@ -392,4 +392,239 @@ class LocalFileLinkTest {
         )
         assertEquals(MediaRead.NotFound, fallbackFailure)
     }
+
+    @Test
+    fun `normalizes and deduplicates multi-root project lists across POSIX, Windows, and macOS private aliases`() {
+        val posixRoots = LocalFileLink.normalizeProjectRoots(
+            listOf(
+                " /workspace/app/ ",
+                "/workspace/app",
+                "/workspace//app///",
+                "/workspace/shared/",
+                "",
+                "   ",
+            ),
+        )
+        assertEquals(listOf("/workspace/app/", "/workspace/shared/"), posixRoots)
+
+        val windowsRoots = LocalFileLink.normalizeProjectRoots(
+            listOf(
+                """C:\Work\App""",
+                "c:/work/app/",
+                """C:\Work\\App\""",
+                """D:\Libs\Shared""",
+            ),
+        )
+        assertEquals(listOf("""C:\Work\App""", """D:\Libs\Shared"""), windowsRoots)
+
+        assertTrue(LocalFileLink.sameProjectRoot("/private/tmp/proj", "/tmp/proj/"))
+        assertTrue(LocalFileLink.sameProjectRoot("/private/var/folders/a/proj", "/var/folders/a/proj"))
+        assertFalse(LocalFileLink.sameProjectRoot("/private/Users/alice/proj", "/Users/alice/proj"))
+        assertFalse(LocalFileLink.sameProjectRoot("/workspace/app", "/workspace/app-other"))
+    }
+
+    @Test
+    fun `resolves and classifies multi-root and worktree paths with strict boundary enforcement`() {
+        val roots = listOf(
+            "/workspace/project/.worktrees/feat-1",
+            "/workspace/project",
+            "/workspace/shared",
+        )
+
+        // Nested worktree root takes precedence for files inside the worktree.
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.ProjectFile("src/Main.kt", 42),
+                projectPath = "/workspace/project/.worktrees/feat-1",
+            ),
+            LocalFileLink.classify("/workspace/project/.worktrees/feat-1/src/Main.kt:42", roots),
+        )
+        // Base project root matches files outside the worktree.
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.ProjectFile("README.md", null),
+                projectPath = "/workspace/project",
+            ),
+            LocalFileLink.classify("/workspace/project/README.md", roots),
+        )
+        // Secondary folder matches files inside it and reports the matched root.
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.ProjectFile("lib/Util.kt", 7),
+                projectPath = "/workspace/shared",
+            ),
+            LocalFileLink.classify("/workspace/shared/lib/Util.kt#L7", roots),
+        )
+        // Relative paths always bind to the primary root (index 0).
+        assertEquals(
+            LocalFileLink.ResolvedProjectPath(
+                root = "/workspace/project/.worktrees/feat-1",
+                relativePath = "src/App.kt",
+            ),
+            LocalFileLink.resolveProjectPath("./src/sub/../App.kt", roots),
+        )
+        // Out-of-project and sibling-prefix paths are rejected across all roots.
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.Unreadable(
+                    "/tmp/opencode/canterlot_white_follow_20261220_0637/source/before.cs.txt",
+                    LocalFileLink.UnreadableReason.OUTSIDE_PROJECT,
+                ),
+                projectPath = null,
+            ),
+            LocalFileLink.classify(
+                "/tmp/opencode/canterlot_white_follow_20261220_0637/source/before.cs.txt",
+                roots,
+            ),
+        )
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.Unreadable(
+                    "/workspace/shared-other/secret.kt",
+                    LocalFileLink.UnreadableReason.OUTSIDE_PROJECT,
+                ),
+                projectPath = null,
+            ),
+            LocalFileLink.classify("/workspace/shared-other/secret.kt", roots),
+        )
+        // Traversal out of root 0 into another root is rejected as traversal.
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.Unreadable(
+                    "/workspace/shared/../project/README.md",
+                    LocalFileLink.UnreadableReason.TRAVERSAL,
+                ),
+                projectPath = "/workspace/shared",
+            ),
+            LocalFileLink.classify("/workspace/shared/../project/README.md", roots),
+        )
+        // Pointing at any exact root directory itself is invalid, never outside or empty-relative.
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.Unreadable(
+                    "/workspace/shared",
+                    LocalFileLink.UnreadableReason.INVALID,
+                ),
+                projectPath = null,
+            ),
+            LocalFileLink.classify("/workspace/shared", roots),
+        )
+        assertNull(LocalFileLink.resolveProjectPath("/workspace/shared", roots))
+    }
+
+    @Test
+    fun `handles Windows multi-root, drive roots, backslash-leading POSIX rejection, and macOS private aliases`() {
+        val winRoots = listOf("""C:\Work\App""", """D:\Libs\Core""", """E:\""")
+
+        assertEquals(
+            LocalFileLink.ResolvedProjectPath("""D:\Libs\Core""", "src/Util.kt"),
+            LocalFileLink.resolveFileSystemPath("""d:/libs/core/src\Util.kt""", winRoots),
+        )
+        assertEquals(
+            LocalFileLink.ResolvedProjectPath("""E:\""", "tools/run.ps1"),
+            LocalFileLink.resolveFileSystemPath("""E:\tools\run.ps1""", winRoots),
+        )
+        assertEquals(
+            LocalFileLink.FileSystemPathResolution.Unreadable(
+                """F:\Other\secret.txt""",
+                LocalFileLink.UnreadableReason.OUTSIDE_PROJECT,
+            ),
+            LocalFileLink.resolveFileSystemPathWithReason("""F:\Other\secret.txt""", winRoots),
+        )
+        assertEquals(
+            LocalFileLink.FileSystemPathResolution.Unreadable(
+                """C:relative.txt""",
+                LocalFileLink.UnreadableReason.INVALID,
+            ),
+            LocalFileLink.resolveFileSystemPathWithReason("""C:relative.txt""", winRoots),
+        )
+        // Single leading backslash must not match a POSIX root.
+        assertEquals(
+            LocalFileLink.FileSystemPathResolution.Unreadable(
+                """\workspace\project\src\Main.kt""",
+                LocalFileLink.UnreadableReason.OUTSIDE_PROJECT,
+            ),
+            LocalFileLink.resolveFileSystemPathWithReason(
+                """\workspace\project\src\Main.kt""",
+                listOf("/workspace/project"),
+            ),
+        )
+        // macOS /private/tmp and /private/var aliases resolve safely without widening /Users.
+        assertEquals(
+            LocalFileLink.ResolvedProjectPath("/private/tmp/proj", "src/Main.kt"),
+            LocalFileLink.resolveFileSystemPath("/tmp/proj/src/Main.kt", listOf("/private/tmp/proj")),
+        )
+        assertEquals(
+            LocalFileLink.ResolvedProjectPath("/var/folders/x/proj", "src/Main.kt"),
+            LocalFileLink.resolveFileSystemPath("/private/var/folders/x/proj/src/Main.kt", listOf("/var/folders/x/proj")),
+        )
+        assertNull(
+            LocalFileLink.resolveFileSystemPath(
+                "/private/Users/alice/proj/src/Main.kt",
+                listOf("/Users/alice/proj"),
+            ),
+        )
+    }
+
+    @Test
+    fun `classifyFilePath and resolveFileSystemPath preserve literal hash and percent in non-URI paths`() {
+        val roots = listOf("/home/meny/Code/DLMTP-Template")
+
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.ProjectFile("C#/Program.cs", 18),
+                projectPath = "/home/meny/Code/DLMTP-Template",
+            ),
+            LocalFileLink.classifyFilePath(
+                rawPath = "/home/meny/Code/DLMTP-Template/C#/Program.cs",
+                projectRoots = roots,
+                explicitLine = 18,
+            ),
+        )
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.ProjectFile("docs/100%20real.txt", null),
+                projectPath = "/home/meny/Code/DLMTP-Template",
+            ),
+            LocalFileLink.classifyFilePath(
+                rawPath = "/home/meny/Code/DLMTP-Template/docs/100%20real.txt",
+                projectRoots = roots,
+            ),
+        )
+        // Explicit file: URIs still decode percent escapes and honor explicitLine overrides.
+        assertEquals(
+            LocalFileLink.ClassifiedLink(
+                action = LocalFileLink.Action.ProjectFile("My Notes/plan.md", 25),
+                projectPath = "/home/meny/Code/DLMTP-Template",
+            ),
+            LocalFileLink.classifyFilePath(
+                rawPath = "file:///home/meny/Code/DLMTP-Template/My%20Notes/plan.md#L7",
+                projectRoots = roots,
+                explicitLine = 25,
+            ),
+        )
+        // FileViewer mode (rejectGlobs = false) preserves literal colon/question-mark relative names while blocking traversal.
+        assertEquals(
+            LocalFileLink.FileSystemPathResolution.InsideProject(
+                root = "/home/meny/Code/DLMTP-Template",
+                relativePath = "logs/run:12.log",
+            ),
+            LocalFileLink.resolveFileSystemPathWithReason(
+                rawPath = "logs/run:12.log",
+                projectRoots = roots,
+                rejectGlobs = false,
+            ),
+        )
+        assertEquals(
+            LocalFileLink.FileSystemPathResolution.Unreadable(
+                path = "../../etc/passwd",
+                reason = LocalFileLink.UnreadableReason.TRAVERSAL,
+            ),
+            LocalFileLink.resolveFileSystemPathWithReason(
+                rawPath = "../../etc/passwd",
+                projectRoots = roots,
+                rejectGlobs = false,
+            ),
+        )
+    }
 }

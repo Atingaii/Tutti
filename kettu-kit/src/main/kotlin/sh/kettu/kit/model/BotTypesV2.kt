@@ -940,6 +940,12 @@ private object BotDeliveryActionSerializer : KSerializer<BotDeliveryAction> {
         BotDeliveryAction.fromRaw(decoder.decodeString()) ?: BotDeliveryAction.PUSH_PR
 }
 
+/** The step of a delivery that failed or stopped short of finishing. */
+data class BotDeliveryStuck(
+    val step: BotDeliveryStep,
+    val failed: Boolean,
+)
+
 /** Code delivery state reported by a work session back to its Bot chat. */
 @Serializable
 data class BotDelivery(
@@ -957,23 +963,75 @@ data class BotDelivery(
     val cleanedAt: Double? = null,
     val empty: Boolean? = null,
     val stoppedAt: Double? = null,
+    /** When the user moved on in chat, or its session went back to work, so the delivery stops waiting. */
+    val passedAt: Double? = null,
     val reportedAt: Double = 0.0,
 ) {
-    /** True when the work turn stopped with undelivered changes still awaiting action. */
-    val isUnfinished: Boolean
-        get() = stoppedAt != null && cleanedAt == null && empty != true && choice == null
+    /** True once the `merge` step has completed, even if worktree cleanup is still deferred. */
+    val isMerged: Boolean
+        get() = steps.any { it.kind == BotDeliveryStepKind.MERGE && it.state == BotDeliveryStepState.DONE }
 
-    /** True when no automatic delivery rule exists and the owner has not chosen yet. */
+    /** Pull request number opened by this delivery, from its `pr` step. */
+    val prNumber: Int?
+        get() = steps.firstOrNull { it.kind == BotDeliveryStepKind.PR }?.pr
+
+    /** Nothing is decided yet: the user has not gone on in chat, and it is not merged, discarded or cleaned up. */
+    private val isOpen: Boolean
+        get() = empty != true && choice != BotDeliveryChoice.DISCARD && cleanedAt == null && passedAt == null && !isMerged
+
+    /** The user went on in chat, or its session is back at work, so nothing is answered on it any more. */
+    val isPassed: Boolean
+        get() = passedAt != null && choice != BotDeliveryChoice.DISCARD && cleanedAt == null && !isMerged
+
+    /**
+     * First non-cleanup step that failed, or (once `stoppedAt` is set) remains unfinished while
+     * not intentionally held at `merge`. Matches desktop `botDeliveryStuck`.
+     */
+    val stuck: BotDeliveryStuck?
+        get() {
+            if (!isOpen) return null
+            val nonCleanup = steps.filter { it.kind != BotDeliveryStepKind.CLEANUP }
+            val failed = nonCleanup.firstOrNull { it.state == BotDeliveryStepState.FAILED }
+            if (failed != null) return BotDeliveryStuck(step = failed, failed = true)
+            if (stoppedAt == null) return null
+            val left = nonCleanup.firstOrNull {
+                it.state != BotDeliveryStepState.DONE && !(held == true && it.kind == BotDeliveryStepKind.MERGE)
+            }
+            return left?.let { BotDeliveryStuck(step = it, failed = false) }
+        }
+
+    /** True when the work turn stopped or failed on a non-cleanup step still needing action. */
+    val isUnfinished: Boolean
+        get() = stuck != null
+
+    /** True when no step delivers the change by itself and the user has not picked what happens to it. */
     val awaitsChoice: Boolean
-        get() = rule == null && choice == null && empty != true && cleanedAt == null && stoppedAt == null
+        get() = isOpen && choice == null && steps.none { it.kind != BotDeliveryStepKind.CLEANUP }
+
+    /**
+     * Whether it waits for the user, matching desktop `botDeliveryWaits`. Its card in the thread, the
+     * Bot's page and the timeline all go by this.
+     */
+    val waits: Boolean
+        get() = awaitsChoice || isUnfinished
+
+    /** True while the user holds it before its merge. */
+    val isHeld: Boolean
+        get() = isOpen && held == true
+
+    /**
+     * Whether this delivery is waiting on a user decision (`Merge` / `Push & open PR` / `Discard` / `Continue`),
+     * matching desktop `isBotDeliveryPendingDecision`.
+     */
+    val isPendingDecision: Boolean
+        get() = isHeld || waits
 
     /** True while an automatic delivery rule is progressing and can still be held. */
     val canHold: Boolean
-        get() = rule != null &&
+        get() = isOpen &&
+            rule != null &&
             held != true &&
             stoppedAt == null &&
-            cleanedAt == null &&
-            empty != true &&
             steps.any { it.state == BotDeliveryStepState.TODO || it.state == BotDeliveryStepState.RUNNING }
 }
 
@@ -1139,6 +1197,21 @@ data class BotChannelConnectionSpec(
     fun shownHelp(locale: String): String? {
         val map = help?.takeIf { it.isNotEmpty() } ?: return null
         return PluginText.pick(map, "", locale).takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * What each field of the form starts at: the value the connection keeps, else the plugin's own
+     * default. A secret starts empty, and a kept choice the
+     * plugin no longer offers falls back to the default.
+     */
+    fun startingValues(existing: BotChannelConnectionView?): Map<String, String> = fields.associate { field ->
+        val start = if (field.isSecret) {
+            null
+        } else {
+            existing?.fields?.get(field.key)?.takeIf(field::offers)
+                ?: (field.defaultValue as? PluginSettingValue.TextVal)?.value
+        }
+        field.key to start.orEmpty()
     }
 }
 
@@ -1572,6 +1645,8 @@ data class BotWorkspaceFileContent(
     val truncated: Boolean = false,
     val size: Long = 0L,
     val binary: Boolean = false,
+    val workspacePath: String? = null,
+    val mediaFile: MediaFile? = null,
 )
 
 /** Three-partition Bot space listing returned by `bots.spaceList`. */

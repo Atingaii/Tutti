@@ -1,5 +1,6 @@
 package sh.kettu.kit.model
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -10,7 +11,12 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import sh.kettu.kit.client.FixtureChannel
+import sh.kettu.kit.client.HostClient
+import sh.kettu.kit.client.setAgentOfficialDisabled
 import sh.kettu.kit.core.KettuJson
+import sh.kettu.kit.core.bool
+import sh.kettu.kit.core.str
 import kotlin.math.abs
 
 class ProvidersSshThemesTest {
@@ -289,6 +295,379 @@ class ProvidersSshThemesTest {
         assertEquals("prov/a" to "gpt-6.3-astra", decoded)
     }
 
+    @Test
+    fun `AgentProviderRouting aligns Pi custom provider thinking levels with desktop`() {
+        val piProvider = HostModelProvider(
+            id = "prov_relay",
+            name = "Relay",
+            endpoints = ProviderEndpoints(anthropic = "https://relay.example.com/anthropic"),
+            models = listOf(
+                ProviderModel(id = "relay-unspecified", reasoning = null, enabled = true),
+                ProviderModel(id = "relay-reasoning", reasoning = true, enabled = true),
+                ProviderModel(id = "relay-no-think", reasoning = false, enabled = true),
+                ProviderModel(
+                    id = "relay-max-tiers",
+                    reasoning = true,
+                    reasoningLevels = listOf("low", "high", "max"),
+                    enabled = true,
+                ),
+                ProviderModel(
+                    id = "relay-full-tiers",
+                    reasoning = null,
+                    reasoningLevels = listOf("none", "low", "xhigh", "max"),
+                    enabled = true,
+                ),
+                ProviderModel(
+                    id = "relay-unknown-tiers",
+                    reasoning = null,
+                    reasoningLevels = listOf("unsupported"),
+                    enabled = true,
+                ),
+            ),
+        )
+        val expectedDefaults = listOf("off", "minimal", "low", "medium", "high")
+
+        // reasoning == null falls back to Pi default levels (off..high)
+        assertEquals(
+            expectedDefaults,
+            AgentProviderRouting.effortLevels("pi", piProvider.models[0]),
+        )
+        assertEquals(
+            expectedDefaults,
+            AgentProviderRouting.effortLevels("pi", null),
+        )
+        val unspecifiedOption = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = SessionProviderView("prov_relay", "relay-unspecified", ProviderProtocol.ANTHROPIC),
+            providerRecord = piProvider,
+        )
+        assertEquals("thought_level", unspecifiedOption?.id)
+        assertEquals("Thinking", unspecifiedOption?.name)
+        assertEquals("medium", unspecifiedOption?.stringValue)
+        assertEquals(expectedDefaults, unspecifiedOption?.choices?.map { it.value })
+        assertEquals("Thinking: minimal", unspecifiedOption?.choices?.get(1)?.name)
+
+        // reasoning == true resolves to Pi default levels (off..high)
+        assertEquals(
+            expectedDefaults,
+            AgentProviderRouting.effortLevels("pi", piProvider.models[1]),
+        )
+        val reasoningOption = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi~custom",
+            providerView = SessionProviderView("prov_relay", "relay-reasoning", ProviderProtocol.ANTHROPIC),
+            providerRecord = piProvider,
+        )
+        assertEquals(expectedDefaults, reasoningOption?.choices?.map { it.value })
+        assertEquals("medium", reasoningOption?.stringValue)
+
+        // reasoning == false returns empty levels and null effort option
+        assertEquals(
+            emptyList<String>(),
+            AgentProviderRouting.effortLevels("pi", piProvider.models[2]),
+        )
+        val usableCached = ConfigOption(
+            id = "thought_level",
+            name = "Thinking",
+            category = ConfigOption.Category.THOUGHT_LEVEL,
+            type = "select",
+            value = ConfigValue.Text("high"),
+            choices = listOf(
+                ConfigOption.Choice("off", "Thinking: off"),
+                ConfigOption.Choice("low", "Thinking: low"),
+                ConfigOption.Choice("high", "Thinking: high"),
+            ),
+        )
+        assertNull(
+            AgentProviderRouting.resolveEffortOption(
+                agentId = "pi",
+                providerView = SessionProviderView("prov_relay", "relay-no-think", ProviderProtocol.ANTHROPIC),
+                providerRecord = piProvider,
+                knownLevels = mapOf("relay-no-think" to usableCached),
+                fallbackOption = usableCached,
+            ),
+        )
+
+        // Explicit reasoningLevels preserve max without remapping to xhigh, and remap none -> off
+        assertEquals(
+            listOf("low", "high", "max"),
+            AgentProviderRouting.effortLevels("pi", piProvider.models[3]),
+        )
+        val maxTierOption = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = SessionProviderView("prov_relay", "relay-max-tiers", ProviderProtocol.ANTHROPIC),
+            providerRecord = piProvider,
+            pickedValue = "max",
+        )
+        assertEquals(listOf("low", "high", "max"), maxTierOption?.choices?.map { it.value })
+        assertEquals("max", maxTierOption?.stringValue)
+
+        assertEquals(
+            listOf("off", "low", "xhigh", "max"),
+            AgentProviderRouting.effortLevels("pi", piProvider.models[4]),
+        )
+        val fullTierOption = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = SessionProviderView("prov_relay", "relay-full-tiers", ProviderProtocol.ANTHROPIC),
+            providerRecord = piProvider,
+            pickedValue = "xhigh",
+        )
+        assertEquals(listOf("off", "low", "xhigh", "max"), fullTierOption?.choices?.map { it.value })
+        assertEquals("xhigh", fullTierOption?.stringValue)
+
+        // Unrecognized reasoningLevels fall back to Pi defaults
+        assertEquals(
+            expectedDefaults,
+            AgentProviderRouting.effortLevels("pi", piProvider.models[5]),
+        )
+    }
+
+    @Test
+    fun `keeps Codex's modes above the levels a provider lists`() {
+        val listed = listOf("low", "medium", "high", "xhigh", "max")
+        val own = listed + listOf("ultra", "persistent")
+        fun levels(marks: String = "", list: List<String> = listed, known: List<String> = own): List<String>? {
+            val levels = list.joinToString { "\"$it\"" }
+            val model = ModelJson.decodeFromJsonElement<ProviderModel>(
+                KettuJson.parseToJsonElement(
+                    """{"id":"gpt","enabled":true,"source":"synced","reasoning":true,"reasoningLevels":[$levels]$marks}""",
+                ),
+            )
+            val option = ConfigOption(
+                id = "reasoning_effort",
+                name = "Reasoning effort",
+                category = ConfigOption.Category.THOUGHT_LEVEL,
+                type = "select",
+                value = ConfigValue.Text("medium"),
+                choices = known.map { ConfigOption.Choice(it, it) },
+            )
+            return AgentProviderRouting.resolveEffortOption(
+                agentId = "codex",
+                providerView = SessionProviderView("relay", "gpt", ProviderProtocol.RESPONSES),
+                providerRecord = HostModelProvider(
+                    id = "relay",
+                    name = "Relay",
+                    endpoints = ProviderEndpoints(responses = "https://relay.example.com/v1"),
+                    models = listOf(model),
+                ),
+                knownLevels = if (known.isEmpty()) emptyMap() else mapOf("gpt" to option),
+            )?.choices?.map { it.value }
+        }
+
+        assertEquals(own, levels())
+        assertEquals(own, levels(""","userModified":true,"onlyTicked":true"""))
+        assertEquals(own, levels(""","userModified":true,"edits":{"name":true}"""))
+        // Levels the user set, a list that ends below them, and a model Codex does not know.
+        assertEquals(listed, levels(""","userModified":true,"edits":{"reasoning":true}"""))
+        assertEquals(listed, levels(""","userModified":true,"edits":{"reasoning":"maybe"}"""))
+        assertEquals(listed, levels(""","userModified":true"""))
+        assertEquals(listOf("low", "high"), levels(list = listOf("low", "high")))
+        assertEquals(listed, levels(known = emptyList()))
+    }
+
+    @Test
+    fun `leaves out a length Codex does not go by`() {
+        fun length(agentId: String, marks: String = ""): Int? = ModelJson.decodeFromJsonElement<ProviderModel>(
+            KettuJson.parseToJsonElement("""{"id":"gpt","source":"synced","contextWindow":1050000$marks}"""),
+        ).contextWindow(agentId)
+
+        assertEquals(null, length("codex~work", ""","codexKeepsWindow":true"""))
+        assertEquals(1_050_000, length("claude-code", ""","codexKeepsWindow":true"""))
+        assertEquals(1_050_000, length("codex"))
+    }
+
+    @Test
+    fun `AgentProviderRouting ignores degenerate cached knownLevels and fallbackOption choices`() {
+        val piProvider = HostModelProvider(
+            id = "prov_relay",
+            name = "Relay",
+            endpoints = ProviderEndpoints(anthropic = "https://relay.example.com/anthropic"),
+            models = listOf(
+                ProviderModel(id = "relay-model", reasoning = null, enabled = true),
+            ),
+        )
+        val providerView = SessionProviderView("prov_relay", "relay-model", ProviderProtocol.ANTHROPIC)
+        val expectedDefaults = listOf("off", "minimal", "low", "medium", "high")
+
+        val degenerateOff = ConfigOption(
+            id = "thought_level",
+            name = "Thinking",
+            category = ConfigOption.Category.THOUGHT_LEVEL,
+            type = "select",
+            value = ConfigValue.Text("off"),
+            choices = listOf(ConfigOption.Choice("off", "Thinking: off")),
+        )
+        val degenerateNone = ConfigOption(
+            id = "thought_level",
+            name = "Thinking",
+            category = ConfigOption.Category.THOUGHT_LEVEL,
+            type = "select",
+            value = ConfigValue.Text("none"),
+            choices = listOf(
+                ConfigOption.Choice(" NONE ", "None"),
+                ConfigOption.Choice("Default", "Default"),
+                ConfigOption.Choice("", "Empty"),
+            ),
+        )
+        val nonSelectOption = ConfigOption(
+            id = "thought_level",
+            name = "Thinking",
+            category = ConfigOption.Category.THOUGHT_LEVEL,
+            type = "boolean",
+            value = ConfigValue.Bool(true),
+            choices = listOf(ConfigOption.Choice("high", "High")),
+        )
+        val usableCached = ConfigOption(
+            id = "thought_level",
+            name = "Thinking",
+            category = ConfigOption.Category.THOUGHT_LEVEL,
+            type = "select",
+            value = ConfigValue.Text("high"),
+            choices = listOf(
+                ConfigOption.Choice("off", "Thinking: off"),
+                ConfigOption.Choice("low", "Thinking: low"),
+                ConfigOption.Choice("high", "Thinking: high"),
+            ),
+        )
+
+        assertFalse(AgentProviderRouting.hasUsableEffortChoices(null))
+        assertFalse(AgentProviderRouting.hasUsableEffortChoices(degenerateOff))
+        assertFalse(AgentProviderRouting.hasUsableEffortChoices(degenerateNone))
+        assertFalse(AgentProviderRouting.hasUsableEffortChoices(nonSelectOption))
+        assertTrue(AgentProviderRouting.hasUsableEffortChoices(usableCached))
+
+        // Degenerate cached ["off"] and degenerate fallbackOption are ignored; defaults to medium
+        val resolvedFromDegenerateOff = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = providerView,
+            providerRecord = piProvider,
+            knownLevels = mapOf("relay-model" to degenerateOff),
+            fallbackOption = degenerateOff,
+        )
+        assertEquals(expectedDefaults, resolvedFromDegenerateOff?.choices?.map { it.value })
+        assertEquals("medium", resolvedFromDegenerateOff?.stringValue)
+
+        // Degenerate cached [" NONE ", "Default", ""] is ignored
+        val resolvedFromDegenerateNone = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = providerView,
+            providerRecord = piProvider,
+            knownLevels = mapOf("relay-model" to degenerateNone),
+        )
+        assertEquals(expectedDefaults, resolvedFromDegenerateNone?.choices?.map { it.value })
+        assertEquals("medium", resolvedFromDegenerateNone?.stringValue)
+
+        // Explicit pickedValue is still respected when fallbackOption is degenerate
+        val resolvedWithExplicitPick = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = providerView,
+            providerRecord = piProvider,
+            knownLevels = mapOf("relay-model" to degenerateOff),
+            fallbackOption = degenerateOff,
+            pickedValue = "off",
+        )
+        assertEquals(expectedDefaults, resolvedWithExplicitPick?.choices?.map { it.value })
+        assertEquals("off", resolvedWithExplicitPick?.stringValue)
+
+        // Usable fallbackOption value carries over into synthesized levels
+        val resolvedWithUsableFallback = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = providerView,
+            providerRecord = piProvider,
+            knownLevels = mapOf("relay-model" to degenerateOff),
+            fallbackOption = usableCached,
+        )
+        assertEquals(expectedDefaults, resolvedWithUsableFallback?.choices?.map { it.value })
+        assertEquals("high", resolvedWithUsableFallback?.stringValue)
+
+        // Usable cached knownLevels is reused when model declares no explicit reasoningLevels
+        val resolvedFromUsableCache = AgentProviderRouting.resolveEffortOption(
+            agentId = "pi",
+            providerView = providerView,
+            providerRecord = piProvider,
+            knownLevels = mapOf("relay-model" to usableCached),
+        )
+        assertEquals(listOf("off", "low", "high"), resolvedFromUsableCache?.choices?.map { it.value })
+        assertEquals("high", resolvedFromUsableCache?.stringValue)
+    }
+
+    @Test
+    fun `AgentProvidersConfig decodes and encodes officialDisabled with backward compatibility`() {
+        val legacy = ModelJson.decodeFromJsonElement<AgentProvidersConfig>(
+            KettuJson.parseToJsonElement("""{"bindings":[{"providerId":"prov_1"}]}"""),
+        )
+        assertNull(legacy.officialDisabled)
+        assertFalse(legacy.isOfficialDisabled)
+
+        val disabledFalse = ModelJson.decodeFromJsonElement<AgentProvidersConfig>(
+            KettuJson.parseToJsonElement("""{"bindings":[],"officialDisabled":false}"""),
+        )
+        assertEquals(false, disabledFalse.officialDisabled)
+        assertFalse(disabledFalse.isOfficialDisabled)
+
+        val disabledTrue = ModelJson.decodeFromJsonElement<AgentProvidersConfig>(
+            KettuJson.parseToJsonElement(
+                """
+                {
+                  "bindings": [{"providerId": "prov_deepseek", "mainModel": "deepseek-chat"}],
+                  "defaultSelection": {"kind": "provider", "providerId": "prov_deepseek", "model": "deepseek-chat"},
+                  "officialDisabled": true
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(true, disabledTrue.officialDisabled)
+        assertTrue(disabledTrue.isOfficialDisabled)
+        assertEquals("prov_deepseek", disabledTrue.bindings.single().providerId)
+        assertEquals("deepseek-chat", disabledTrue.defaultSelection?.model)
+
+        val reencoded = KettuJson.parseToJsonElement(ModelJson.encodeToString(disabledTrue)) as JsonObject
+        assertEquals(true, reencoded.bool("officialDisabled"))
+        val roundTripped = ModelJson.decodeFromJsonElement<AgentProvidersConfig>(reencoded)
+        assertEquals(disabledTrue, roundTripped)
+        assertTrue(roundTripped.isOfficialDisabled)
+    }
+
+    @Test
+    fun `HostClient setAgentOfficialDisabled sends agentProviders setOfficialDisabled and handles legacy hosts`() = runTest {
+        val channel = FixtureChannel()
+        val client = HostClient(channel)
+
+        channel.respondJson(
+            "agentProviders.setOfficialDisabled",
+            """
+            {
+              "bindings": [{"providerId": "prov_deepseek", "mainModel": "deepseek-chat"}],
+              "defaultSelection": {"kind": "provider", "providerId": "prov_deepseek", "model": "deepseek-chat"},
+              "officialDisabled": true
+            }
+            """.trimIndent(),
+        )
+        val disabledCfg = client.setAgentOfficialDisabled("claude-code", true)
+        assertNotNull(disabledCfg)
+        assertTrue(disabledCfg!!.isOfficialDisabled)
+        assertEquals("prov_deepseek", disabledCfg.defaultSelection?.providerId)
+        assertEquals("agentProviders.setOfficialDisabled", channel.lastRequest?.method)
+        assertEquals("claude-code", channel.lastRequest?.params?.str("agentId"))
+        assertEquals(true, channel.lastRequest?.params?.bool("disabled"))
+
+        channel.respondJson(
+            "agentProviders.setOfficialDisabled",
+            """
+            {
+              "bindings": [{"providerId": "prov_deepseek", "mainModel": "deepseek-chat"}]
+            }
+            """.trimIndent(),
+        )
+        val reenabledCfg = client.setAgentOfficialDisabled("claude-code", false)
+        assertNotNull(reenabledCfg)
+        assertFalse(reenabledCfg!!.isOfficialDisabled)
+        assertEquals(false, channel.lastRequest?.params?.bool("disabled"))
+
+        channel.fail("agentProviders.setOfficialDisabled", "method_not_found")
+        val legacyResult = client.setAgentOfficialDisabled("claude-code", true)
+        assertNull(legacyResult)
+    }
+
     // ------------------------------------------------------------------------
     // Managed SSH Vault (`sshVault.*` & `ssh.*`)
     // ------------------------------------------------------------------------
@@ -475,33 +854,81 @@ class ProvidersSshThemesTest {
     }
 
     @Test
-    fun `HostThemes, ThemeCatalogState and ThemeInstallResponse decode cleanly`() {
-        val catalog = ModelJson.decodeFromJsonElement<ThemeCatalogState>(
+    fun `HostThemes, MarketThemeSummary and ThemeInstallResponse decode cleanly`() {
+        val hostThemes = ModelJson.decodeFromJsonElement<HostThemes>(
             KettuJson.parseToJsonElement(
                 """
                 {
-                  "status": "ok",
-                  "themes": [
+                  "installed": [
                     {
                       "id": "catppuccin",
-                      "name": "Catppuccin",
-                      "author": "Catppuccin",
-                      "version": "1.2.0",
-                      "license": "MIT",
-                      "preview": {"light": {"bg-app": "#eff1f5"}, "dark": {"bg-app": "#1e1e2e"}},
-                      "action": "install"
+                      "theme": {
+                        "kettuTheme": 2,
+                        "name": "Catppuccin",
+                        "author": "Catppuccin",
+                        "version": "2.0.0",
+                        "dark": { "colors": { "bg-app": "#1e1e2e", "text-primary": "#cdd6f4" } }
+                      },
+                      "marketplace": { "listingId": "listing-catppuccin", "version": "2.0.0" },
+                      "hasCss": true,
+                      "assets": ["assets/bg.png"]
+                    }
+                  ],
+                  "failed": [
+                    { "id": "broken-theme", "failure": { "code": "invalid", "error": { "code": "not-json", "file": "broken.json", "line": 4 } } }
+                  ],
+                  "failedPlugins": [
+                    {
+                      "id": "plugin:acme-pack:neon",
+                      "plugin": { "id": "acme-pack", "title": "Acme Pack" },
+                      "failure": { "code": "invalid", "error": { "code": "missing-asset", "asset": "assets/bg.png" } }
                     }
                   ]
                 }
                 """.trimIndent(),
             ),
         )
-        assertTrue(catalog.isOk)
-        assertEquals("catppuccin", catalog.themes.first().id)
+        assertEquals(1, hostThemes.installed.size)
+        val installed = hostThemes.installed.first()
+        assertEquals("catppuccin", installed.id)
+        assertEquals("listing-catppuccin", installed.marketplace?.listingId)
+        assertEquals(true, installed.hasCss)
+        assertEquals(listOf("assets/bg.png"), installed.assets)
+        assertEquals(KettuThemeMode.DARK, installed.theme.pinnedMode)
+        assertEquals(1, hostThemes.failed.size)
+        assertEquals("broken-theme", hostThemes.failed.first().id)
+        assertEquals(1, hostThemes.failedPlugins.size)
+        assertEquals("acme-pack", hostThemes.failedPlugins.first().plugin.id)
+
+        val summary = ModelJson.decodeFromJsonElement<MarketThemeSummary>(
+            KettuJson.parseToJsonElement(
+                """
+                {
+                  "modes": ["dark"],
+                  "preview": { "dark": { "bg-app": "#1e1e2e", "text-primary": "#cdd6f4" } },
+                  "parts": ["colors", "fonts", "background", "sounds", "future-part"],
+                  "contrast": { "dark": 2 },
+                  "css": true
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(KettuThemeMode.DARK, summary.pinnedMode)
+        assertEquals(2, summary.totalContrastIssues)
+        assertTrue(summary.css)
+        assertEquals(
+            listOf(
+                MarketThemePart.COLORS,
+                MarketThemePart.FONTS,
+                MarketThemePart.BACKGROUND,
+                MarketThemePart.SOUNDS,
+            ),
+            summary.knownParts,
+        )
 
         val conflict = ModelJson.decodeFromJsonElement<ThemeInstallResponse>(
             KettuJson.parseToJsonElement(
-                """{"status":"conflict","token":"tok-1","name":"Catppuccin","installedName":"Catppuccin Old","file":"catppuccin.json"}""",
+                """{"status":"conflict","token":"tok-1","name":"Catppuccin","installedName":"Catppuccin Old","file":"catppuccin.zip"}""",
             ),
         )
         assertEquals("conflict", conflict.status)

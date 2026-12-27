@@ -1,15 +1,20 @@
 package cn.sparkon.tutti.ui.marketplace
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import cn.sparkon.tutti.ui.common.KettuRaise
+import cn.sparkon.tutti.ui.common.kettuRaised
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.Base64
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,7 +49,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,8 +63,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.theme.AgentMark
@@ -70,7 +72,10 @@ import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.AccountAvatar
+import cn.sparkon.tutti.ui.common.BoundedDataUrlImageCache
+import cn.sparkon.tutti.ui.common.DataUrlImageProfile
 import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.secretFieldKeyboardOptions
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuTag
@@ -84,7 +89,6 @@ import sh.kettu.kit.model.McpCheck
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Collections
 import java.util.Locale
 import kotlin.math.abs
 
@@ -92,34 +96,17 @@ import kotlin.math.abs
 // Marketplace 共享基础组件（零转圈 spinner，统一使用 3×3 九点阵 DotMatrix）
 // ============================================================================
 
-/** 内存中对 data URL 插件图标位图的轻量 LRU 缓存，避免滑动反复解码。 */
+/** Byte- and entry-bounded LRU cache for base64 `data:image/...` plugin, market, and theme icons. */
 internal object MarketDataUrlImageCache {
-    private const val MAX_ENTRIES = 96
-    private val map = Collections.synchronizedMap(
-        object : LinkedHashMap<String, ImageBitmap>(32, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?): Boolean =
-                size > MAX_ENTRIES
-        },
-    )
+    private val cache = BoundedDataUrlImageCache()
 
-    fun peek(key: String): ImageBitmap? = synchronized(map) { map[key] }
+    fun peek(key: String, profile: DataUrlImageProfile = DataUrlImageProfile.ICON): ImageBitmap? =
+        cache.peek(key, profile)
 
-    suspend fun decode(dataUrl: String): ImageBitmap? {
-        peek(dataUrl)?.let { return it }
-        val comma = dataUrl.indexOf(',')
-        if (comma <= 0) return null
-        val header = dataUrl.substring(0, comma)
-        if (!header.contains(";base64", ignoreCase = true)) return null
-        val encoded = dataUrl.substring(comma + 1)
-        val bitmap = withContext(Dispatchers.Default) {
-            runCatching {
-                val bytes = Base64.decode(encoded, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-            }.getOrNull()
-        } ?: return null
-        synchronized(map) { map[dataUrl] = bitmap }
-        return bitmap
-    }
+    suspend fun decode(
+        dataUrl: String,
+        profile: DataUrlImageProfile = DataUrlImageProfile.ICON,
+    ): ImageBitmap? = cache.decode(dataUrl, profile)
 }
 
 /** Marketplace navigation bar: circular back button, title, optional computer capsule, and trailing actions. */
@@ -482,6 +469,7 @@ internal fun MarketTextField(
             textStyle = style,
             cursorBrush = SolidColor(colors.control),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = secretFieldKeyboardOptions(secret),
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -966,6 +954,60 @@ internal fun MarketGroupedCard(
     )
 }
 
+/**
+ * One row's part of a [MarketGroupedCard] that is spread over the entries of a lazy list. Each part
+ * draws the card as if it went on past the edges it shares with its neighbours, and cuts it there, so
+ * the parts together look like the one card.
+ */
+@Composable
+internal fun MarketCardSlice(
+    first: Boolean,
+    last: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawWithContent {
+                val beyond = CardSliceOverlap.toPx()
+                clipRect(
+                    left = -beyond,
+                    top = if (first) -beyond else 0f,
+                    right = size.width + beyond,
+                    bottom = if (last) size.height + beyond else size.height,
+                ) { this@drawWithContent.drawContent() }
+            },
+    ) {
+        Box(
+            Modifier
+                .matchParentSize()
+                .layout { measurable, constraints ->
+                    val above = if (first) 0 else CardSliceOverlap.roundToPx()
+                    val below = if (last) 0 else CardSliceOverlap.roundToPx()
+                    val card = measurable.measure(
+                        Constraints.fixed(constraints.maxWidth, constraints.maxHeight + above + below),
+                    )
+                    layout(constraints.maxWidth, constraints.maxHeight) { card.place(0, -above) }
+                }
+                .kettuRaised(raise = KettuRaise.Card, shape = shape, fill = Palette.colors.card),
+        )
+        // The first and last row's pressed look keeps to the card's corners.
+        val top = if (first) 16.dp else 0.dp
+        val bottom = if (last) 16.dp else 0.dp
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)),
+            content = content,
+        )
+    }
+}
+
+/** More than the card's corners and its shadow, so neither shows where two parts meet. */
+private val CardSliceOverlap = 24.dp
+
 /** Discover section header with optional count, subtitle, and right-aligned "See all >" link. */
 @Composable
 internal fun MarketSectionHeader(
@@ -1168,6 +1210,7 @@ internal fun kindDisplayLabel(kind: DiscoverKindFilter): String = when (kind) {
     DiscoverKindFilter.Skills -> KettuStrings.t("Skill")
     DiscoverKindFilter.Mcp -> KettuStrings.t("MCP server")
     DiscoverKindFilter.Workflows -> KettuStrings.t("Workflow")
+    DiscoverKindFilter.Themes -> KettuStrings.t("Theme")
     DiscoverKindFilter.All -> ""
 }
 
@@ -1177,7 +1220,30 @@ internal fun kindFallbackIcon(kind: DiscoverKindFilter): KettuIcon = when (kind)
     DiscoverKindFilter.Skills -> KettuIcon.Sparkles
     DiscoverKindFilter.Mcp -> KettuIcon.Mcp
     DiscoverKindFilter.Workflows -> KettuIcon.Workflow
+    DiscoverKindFilter.Themes -> KettuIcon.Appearance
     DiscoverKindFilter.All -> KettuIcon.Marketplace
+}
+
+/** Compact lock + "Private" pill identifying `ListingVisibility.ONLY_ME` entries in Discover & search. */
+@Composable
+internal fun MarketPrivateBadge() {
+    val colors = Palette.colors
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(colors.subtle)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        KettuIconView(icon = KettuIcon.Lock, size = 10.dp, tint = colors.ink2)
+        Text(
+            text = KettuStrings.t("Private"),
+            style = KettuType.tag.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+            color = colors.ink2,
+            maxLines = 1,
+        )
+    }
 }
 
 /**
@@ -1251,15 +1317,26 @@ internal fun MarketDiscoverRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (metaParts.isNotEmpty()) {
-                Text(
-                    text = metaParts,
-                    style = KettuType.facts.copy(fontSize = 12.5.sp),
-                    color = colors.faint,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (entry.isPrivate || metaParts.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 2.dp),
-                )
+                ) {
+                    if (entry.isPrivate) {
+                        MarketPrivateBadge()
+                    }
+                    if (metaParts.isNotEmpty()) {
+                        Text(
+                            text = metaParts,
+                            style = KettuType.facts.copy(fontSize = 12.5.sp),
+                            color = colors.faint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    }
+                }
             }
         }
         if (entry.isInstalled) {
@@ -1387,7 +1464,7 @@ internal fun MarketRadioRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),

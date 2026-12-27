@@ -56,6 +56,7 @@ import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.DotMatrix
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.composer.formatAttachmentSize
 
 /** Handle for launching the zero-permission Android system Photo Picker sized to remaining slots. */
@@ -162,6 +163,9 @@ internal fun ReportScreenshotsSection(
         ),
         contentPadding = PaddingValues(14.dp),
     ) {
+        val screenshotKeys = remember(screenshots) {
+            LazyListKeyUtils.uniqueScopedKeys("shot", screenshots) { it.id }
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -169,7 +173,7 @@ internal fun ReportScreenshotsSection(
         ) {
             itemsIndexed(
                 items = screenshots,
-                key = { _, shot -> shot.id },
+                key = { idx, _ -> screenshotKeys[idx] },
             ) { index, shot ->
                 ReportScreenshotThumbnailCard(
                     attachment = shot,

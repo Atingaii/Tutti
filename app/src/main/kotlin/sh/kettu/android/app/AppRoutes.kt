@@ -46,6 +46,8 @@ data class NewSessionTarget(
     val projectPath: String? = null,
     val agentId: String? = null,
     val draft: String = "",
+    /** The user wrote [draft], as with a share's note, so it is kept like what they type on the page. */
+    val draftIsTyped: Boolean = false,
     val sharedFiles: List<SharedFile> = emptyList(),
     val noProject: Boolean = false,
 )
@@ -115,7 +117,12 @@ enum class MarketTabKind {
 @Serializable
 sealed interface AppRoute {
     @Serializable data class Session(val ref: SessionRef) : AppRoute
-    @Serializable data class SessionPanel(val ref: SessionRef, val kind: SessionPanelKind) : AppRoute
+    @Serializable data class SessionPanel(
+        val ref: SessionRef,
+        val kind: SessionPanelKind,
+        /** The terminal to show first, when [kind] is [SessionPanelKind.Terminal]. */
+        val terminalId: String? = null,
+    ) : AppRoute
     @Serializable data class ProjectPanel(
         val hostId: String,
         val projectPath: String,
@@ -146,7 +153,10 @@ sealed interface AppRoute {
     @Serializable data class PhoneReport(val includeCrash: Boolean = false) : AppRoute
     @Serializable data object Hosts : AppRoute
     @Serializable data object AddComputer : AppRoute
-    @Serializable data class Pairing(val initialLink: String? = null) : AppRoute
+    @Serializable data class Pairing(
+        val initialLink: String? = null,
+        val confirmExternalLink: Boolean = false,
+    ) : AppRoute
     @Serializable data class Host(val hostId: String) : AppRoute
     @Serializable data class HostProjects(val hostId: String) : AppRoute
     @Serializable data class HostSessions(val hostId: String, val filter: String = "all") : AppRoute
@@ -169,6 +179,7 @@ sealed interface AppRoute {
     @Serializable data class SshServers(val hostId: String) : AppRoute
     @Serializable data class HostNotifications(val hostId: String) : AppRoute
     @Serializable data class HostLoad(val hostId: String) : AppRoute
+    @Serializable data class RemoteDesktop(val hostId: String) : AppRoute
     @Serializable data class Project(val hostId: String, val path: String) : AppRoute
     @Serializable data class NoProject(val hostId: String) : AppRoute
     @Serializable data class ProjectWorktreeSettings(val hostId: String, val path: String) : AppRoute
@@ -193,6 +204,7 @@ sealed interface AppRoute {
     @Serializable data class MarketListing(val hostId: String, val listingId: String) : AppRoute
     @Serializable data class MarketPublisher(val hostId: String, val handle: String) : AppRoute
     @Serializable data class PluginHome(val hostId: String, val pluginId: String) : AppRoute
+    @Serializable data class InstalledThemeDetail(val hostId: String? = null, val themeId: String) : AppRoute
     @Serializable data class McpServerDetail(val hostId: String, val serverId: String) : AppRoute
     @Serializable data class MarketSkillDetail(val hostId: String, val skillId: String) : AppRoute
     @Serializable data class MarketBuiltin(val hostId: String) : AppRoute

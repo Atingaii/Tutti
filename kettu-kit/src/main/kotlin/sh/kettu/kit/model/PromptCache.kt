@@ -21,6 +21,7 @@ enum class PromptCachePhase {
 data class KnownPromptCacheExpiry(
     val lastRequestAtMs: Long,
     val ttlMs: Long,
+    /** By the computer's clock, until [onPhoneClock]. */
     val expiresAtMs: Long,
     /** True when [ttlMs] comes from the provider's documented minimum rather than the agent transcript. */
     val estimate: Boolean,
@@ -28,6 +29,10 @@ data class KnownPromptCacheExpiry(
     /** Final countdown window before expiry: 5 minutes for >= 1 hour TTLs, else 1 minute. */
     val endingWindowMs: Long
         get() = if (ttlMs >= CACHE_HOUR_MS) 5L * CACHE_MINUTE_MS else CACHE_MINUTE_MS
+
+    /** The same end by a phone's clock that is [clockOffsetMs] ahead of the computer's. */
+    fun onPhoneClock(clockOffsetMs: Long): KnownPromptCacheExpiry =
+        copy(expiresAtMs = expiresAtMs + clockOffsetMs)
 
     fun remainingMs(nowMs: Long): Long = (expiresAtMs - nowMs).coerceAtLeast(0L)
 
@@ -246,13 +251,18 @@ fun knownPromptCacheExpiry(
     )
 }
 
-/** Resolves the unified [PromptCacheSnapshot] for a session view, optional summary, and agent account. */
+/**
+ * Resolves the unified [PromptCacheSnapshot] for a session view, optional summary, and agent account.
+ * Its expiry is by the clock of a phone that is [clockOffsetMs] ahead of the computer's.
+ */
 fun resolvePromptCacheSnapshot(
     session: SessionView?,
     summary: SessionSummary?,
     account: AgentAccount?,
+    clockOffsetMs: Long,
 ): PromptCacheSnapshot = PromptCacheSnapshot(
-    expiry = knownPromptCacheExpiry(session = session, summary = summary, account = account),
+    expiry = knownPromptCacheExpiry(session = session, summary = summary, account = account)
+        ?.onPhoneClock(clockOffsetMs),
     hit = resolvePromptCacheHit(session),
     drop = session?.cacheDrop,
     cachedContextTokens = (session?.usage?.used ?: 0).coerceAtLeast(0),

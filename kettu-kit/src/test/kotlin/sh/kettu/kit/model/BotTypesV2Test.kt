@@ -296,6 +296,65 @@ class BotTypesV2Test {
             reportedAt = 900.0,
         )
         assertTrue(autoRunning.canHold)
+
+        // Merged worktree kept open (merge: done, cleanedAt == null) must NOT await choice or look unfinished.
+        val mergedKept = BotDelivery(
+            summary = "Merged into dev",
+            rule = null,
+            steps = listOf(
+                BotDeliveryStep(kind = BotDeliveryStepKind.MERGE, state = BotDeliveryStepState.DONE, into = "dev"),
+                BotDeliveryStep(kind = BotDeliveryStepKind.CLEANUP, state = BotDeliveryStepState.TODO),
+            ),
+            stoppedAt = 1000.0,
+            reportedAt = 900.0,
+        )
+        assertTrue(mergedKept.isMerged)
+        assertFalse(mergedKept.awaitsChoice)
+        assertFalse(mergedKept.isUnfinished)
+        assertFalse(mergedKept.canHold)
+
+        // Held merge with stoppedAt and only merge + cleanup remaining is not unfinished.
+        val heldMerge = BotDelivery(
+            summary = "Held before merge",
+            rule = "Merge into dev",
+            steps = listOf(
+                BotDeliveryStep(kind = BotDeliveryStepKind.PUSH, state = BotDeliveryStepState.DONE),
+                BotDeliveryStep(kind = BotDeliveryStepKind.MERGE, state = BotDeliveryStepState.TODO),
+                BotDeliveryStep(kind = BotDeliveryStepKind.CLEANUP, state = BotDeliveryStepState.TODO),
+            ),
+            held = true,
+            stoppedAt = 1000.0,
+            reportedAt = 900.0,
+        )
+        assertFalse(heldMerge.isUnfinished)
+
+        // Failed non-cleanup step is unfinished even before stoppedAt is set.
+        val failedStep = BotDelivery(
+            summary = "CI failed",
+            rule = "Push and merge",
+            steps = listOf(
+                BotDeliveryStep(kind = BotDeliveryStepKind.PUSH, state = BotDeliveryStepState.DONE),
+                BotDeliveryStep(kind = BotDeliveryStepKind.CI, state = BotDeliveryStepState.FAILED),
+            ),
+            reportedAt = 900.0,
+        )
+        assertTrue(failedStep.isUnfinished)
+        assertEquals(true, failedStep.stuck?.failed)
+        assertEquals(BotDeliveryStepKind.CI, failedStep.stuck?.step?.kind)
+
+        // Live botRequests overlay resolves stale entry snapshots so resolved deliveries clear from pending dock.
+        val staleEntry = ThreadEntry.BotDelivery(
+            BotDeliveryEntry(
+                id = "bd-1",
+                botId = "b1",
+                requestId = "req-live",
+                title = "Fix",
+                projectName = "repo",
+                delivery = needsPick,
+            ),
+        )
+        assertTrue(staleEntry.toPendingRequest() is ThreadRequest.BotDelivery)
+        assertNull(staleEntry.toPendingRequest { reqId -> if (reqId == "req-live") mergedKept else null })
     }
 
     @Test
@@ -725,5 +784,38 @@ class BotTypesV2Test {
             registerProject = false,
         )
         assertFalse("registerProject" in (channel.lastRequest?.params ?: emptyMap()))
+    }
+
+    @Test
+    fun `a delivery its session went back to work on asks for nothing`() {
+        val push = BotDeliveryStep(kind = BotDeliveryStepKind.PUSH, state = BotDeliveryStepState.TODO)
+        val waiting = listOf(
+            BotDelivery(summary = "Ready", reportedAt = 1.0),
+            BotDelivery(summary = "Checks only", rule = "Run the checks", reportedAt = 1.0),
+            BotDelivery(summary = "Stopped", rule = "Push", steps = listOf(push), stoppedAt = 2.0, reportedAt = 1.0),
+            BotDelivery(
+                summary = "Failed",
+                rule = "Push",
+                steps = listOf(push.copy(state = BotDeliveryStepState.FAILED)),
+                reportedAt = 1.0,
+            ),
+        )
+        fun asks(delivery: BotDelivery) = ThreadEntry.BotDelivery(
+            BotDeliveryEntry(id = "d", botId = "b", requestId = "r", delivery = delivery),
+        ).toPendingRequest() != null
+
+        for (delivery in waiting) {
+            assertTrue(delivery.waits && delivery.isPendingDecision && asks(delivery), delivery.summary)
+            val passed = delivery.copy(passedAt = 3.0)
+            assertTrue(passed.isPassed, delivery.summary)
+            assertFalse(passed.waits || passed.isPendingDecision || passed.canHold || asks(passed), delivery.summary)
+            // What the session reports next is a delivery of its own again.
+            assertTrue(delivery.copy(reportedAt = 4.0).waits, delivery.summary)
+        }
+        val held = BotDelivery(rule = "Merge", steps = listOf(push), held = true, reportedAt = 1.0)
+        assertTrue(held.isHeld && held.isPendingDecision)
+        assertFalse(held.copy(passedAt = 3.0).run { isHeld || isPendingDecision })
+        // Steps under way deliver it by themselves.
+        assertFalse(BotDelivery(steps = listOf(push), reportedAt = 1.0).waits)
     }
 }

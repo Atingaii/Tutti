@@ -139,7 +139,13 @@ data class HostSyncKeyHandoffRequest(
     /** `pending`, `approved`, `rejected`, `expired`, `completed`, or `failed`. */
     val status: String = "pending",
     val error: String? = null,
-)
+) {
+    /** True when another device requested the sync key from this host. */
+    val isIncoming: Boolean get() = direction == "incoming"
+
+    /** True when this host requested the sync key from a paired peer computer. */
+    val isOutgoing: Boolean get() = direction == "outgoing"
+}
 
 @Serializable
 data class HostConfigSyncState(
@@ -234,29 +240,38 @@ data class FileArchiveResult(
 
 @Serializable
 data class HostFsRoot(
-    val id: String,
+    val id: String? = null,
     val label: String,
     val path: String,
     val kind: String = "folder",
-)
+) {
+    /** Stable identity key for UI selection and lists; falls back to [path] when hosts omit `id`. */
+    val stableId: String get() = id?.takeIf { it.isNotBlank() } ?: path
+}
 
 @Serializable
 data class HostFsRootsResult(
     val roots: List<HostFsRoot> = emptyList(),
+    val home: String = "",
+    val sep: String = "",
     val platform: String = "",
     val separator: String = "/",
-)
+) {
+    /** Path separator reported by the host (`sep`, falling back to legacy `separator`). */
+    val effectiveSeparator: String get() = sep.ifBlank { separator.ifBlank { "/" } }
+}
 
 @Serializable
 data class HostFsEntry(
     val name: String,
     val path: String,
     val kind: String = "file",
+    val targetKind: String? = null,
     val size: Long = 0L,
     val mtimeMs: Double = 0.0,
     val hidden: Boolean = false,
 ) {
-    val isDirectory: Boolean get() = kind == "dir"
+    val isDirectory: Boolean get() = kind == "dir" || (kind == "symlink" && targetKind == "dir")
 }
 
 @Serializable
@@ -267,9 +282,10 @@ data class HostFsListDirResult(
     val truncated: Boolean = false,
 )
 
+/** Result of `fs.write` (`FileWritten`): the saved file's new SHA-256 [version] and byte [size]. */
 @Serializable
 data class HostFsWriteResult(
-    val path: String,
-    val size: Long = 0L,
-    val version: String? = null,
+    val version: String,
+    val size: Long,
+    val path: String? = null,
 )

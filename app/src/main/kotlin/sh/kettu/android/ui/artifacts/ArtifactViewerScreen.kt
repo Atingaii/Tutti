@@ -2,8 +2,11 @@ package cn.sparkon.tutti.ui.artifacts
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.view.ViewGroup
@@ -11,7 +14,6 @@ import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
@@ -19,6 +21,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -26,10 +33,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +49,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +63,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuItem
@@ -59,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -87,24 +103,60 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ParentDataModifier
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.pageLeft
+import androidx.compose.ui.semantics.pageRight
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,16 +175,19 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionRef
+import cn.sparkon.tutti.system.copySensitiveText
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.tabular
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.AllowLandscapeEffect
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.DropdownMenu
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
@@ -142,6 +197,8 @@ import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.applyKettuSandboxDefaults
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
 import sh.kettu.kit.client.answerConsent
 import sh.kettu.kit.client.artifactComments
 import sh.kettu.kit.client.artifactFile
@@ -163,6 +220,7 @@ import sh.kettu.kit.client.reply
 import sh.kettu.kit.client.resolve
 import sh.kettu.kit.client.restoreArtifactVersion
 import sh.kettu.kit.client.setShareAccess
+import sh.kettu.kit.client.setShareCode
 import sh.kettu.kit.client.shareVisitors
 import sh.kettu.kit.client.sharingStatus
 import sh.kettu.kit.client.undeleteArtifact
@@ -197,13 +255,17 @@ import sh.kettu.kit.model.LocalFileLink
 import sh.kettu.kit.model.PublishedArtifact
 import sh.kettu.kit.model.SessionSummary
 import sh.kettu.kit.model.ShareAccess
+import sh.kettu.kit.model.ShareAccessCode
 import sh.kettu.kit.model.SharingFailureException
 import sh.kettu.kit.model.SharingStatus
 import sh.kettu.kit.model.SharingTarget
 import sh.kettu.kit.model.Slide
+import sh.kettu.kit.model.SlideBox
 import sh.kettu.kit.model.SlideDeck
+import sh.kettu.kit.model.SlideElement
 import sh.kettu.kit.model.UserContent
 import sh.kettu.kit.model.VersionSummary
+import sh.kettu.kit.model.Workbook
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -223,7 +285,10 @@ private sealed interface ViewerPayload {
     ) : ViewerPayload
     data class Document(val content: ArtifactContent, val markdown: String) : ViewerPayload
     data class Slides(val content: ArtifactContent, val deck: SlideDeck) : ViewerPayload
+    data class Sheet(val content: ArtifactContent, val workbook: Workbook) : ViewerPayload
+    data class Diagram(val content: ArtifactContent, val diagram: sh.kettu.kit.model.Diagram) : ViewerPayload
     data class Board(val content: ArtifactContent, val document: CanvasDocument, val files: Set<String>) : ViewerPayload
+    data class UnknownType(val content: ArtifactContent, val typeName: String? = null) : ViewerPayload
     data class Unreadable(val reason: String) : ViewerPayload
 }
 
@@ -349,7 +414,10 @@ fun ArtifactViewerScreen(
         is ViewerPayload.Page -> p.content.version
         is ViewerPayload.Document -> p.content.version
         is ViewerPayload.Slides -> p.content.version
+        is ViewerPayload.Sheet -> p.content.version
+        is ViewerPayload.Diagram -> p.content.version
         is ViewerPayload.Board -> p.content.version
+        is ViewerPayload.UnknownType -> p.content.version
         else -> pickedVersion ?: headVersion ?: 1
     }
     val viewingEarlier = pickedVersion != null && headVersion != null && pickedVersion!! < headVersion
@@ -358,7 +426,10 @@ fun ArtifactViewerScreen(
             is ViewerPayload.Page -> p.content.title
             is ViewerPayload.Document -> p.content.title
             is ViewerPayload.Slides -> p.content.title
+            is ViewerPayload.Sheet -> p.content.title
+            is ViewerPayload.Diagram -> p.content.title
             is ViewerPayload.Board -> p.content.title
+            is ViewerPayload.UnknownType -> p.content.title
             else -> KettuStrings.t("Artifact")
         }
     val placeName = summary?.let { artifactHostProjectName(host, it.project, it.scratch) } ?: hostUi.name
@@ -374,16 +445,19 @@ fun ArtifactViewerScreen(
         try {
             val content = host.client.readArtifact(artifactId, version = version)
             val resolved: ViewerPayload = when {
+                content.isUnknown || (content.type == null && summary?.isUnknownType == true && content.html.isBlank()) -> {
+                    val rawType = content.unknownTypeName ?: summary?.unknownTypeName
+                    ViewerPayload.UnknownType(content, rawType)
+                }
                 content.type != null -> {
-                    val typeName = content.type?.name
-                    when (typeName) {
-                        ArtifactTypeName.DOCUMENT.rawValue -> {
+                    when (ArtifactTypeName.fromRaw(content.type?.name)) {
+                        ArtifactTypeName.DOCUMENT -> {
                             val md = runCatching {
                                 String(fetchArtifactFile(content.version, ArtifactTypeName.DOCUMENT.entry), Charsets.UTF_8)
                             }.getOrElse { content.html }
                             ViewerPayload.Document(content, md)
                         }
-                        ArtifactTypeName.SLIDES.rawValue -> {
+                        ArtifactTypeName.SLIDES -> {
                             val jsonStr = runCatching {
                                 String(fetchArtifactFile(content.version, ArtifactTypeName.SLIDES.entry), Charsets.UTF_8)
                             }.getOrNull()
@@ -394,7 +468,29 @@ fun ArtifactViewerScreen(
                                 ViewerPayload.Unreadable(KettuStrings.t("This slide deck could not be parsed."))
                             }
                         }
-                        else -> ViewerPayload.Page(content, content.html)
+                        ArtifactTypeName.SHEET -> {
+                            val jsonStr = runCatching {
+                                String(fetchArtifactFile(content.version, ArtifactTypeName.SHEET.entry), Charsets.UTF_8)
+                            }.getOrNull()
+                            val workbook = jsonStr?.let { runCatching { Workbook.parse(it) }.getOrNull() }
+                            if (workbook != null) {
+                                ViewerPayload.Sheet(content, workbook)
+                            } else {
+                                ViewerPayload.Unreadable(KettuStrings.t("This spreadsheet could not be parsed."))
+                            }
+                        }
+                        ArtifactTypeName.DIAGRAM -> {
+                            val jsonStr = runCatching {
+                                String(fetchArtifactFile(content.version, ArtifactTypeName.DIAGRAM.entry), Charsets.UTF_8)
+                            }.getOrNull()
+                            val diagram = jsonStr?.let { sh.kettu.kit.model.Diagram.parseLenient(it) }
+                            if (diagram != null) {
+                                ViewerPayload.Diagram(content, diagram)
+                            } else {
+                                ViewerPayload.Unreadable(KettuStrings.t("This diagram could not be parsed."))
+                            }
+                        }
+                        null -> ViewerPayload.UnknownType(content, content.unknownTypeName ?: summary?.unknownTypeName)
                     }
                 }
                 content.isCanvasDocument -> {
@@ -466,14 +562,17 @@ fun ArtifactViewerScreen(
         }
     }
 
+    val isUnknownType = payload is ViewerPayload.UnknownType ||
+        (payload == null && summary?.isUnknownType == true)
+
     // 打开时自动展开调用方指定的 initialSheet
-    LaunchedEffect(initialSheet, loading) {
+    LaunchedEffect(initialSheet, loading, isUnknownType, supportsSharing, publishedRecord, openCommentsCount) {
         if (!initialSheetApplied && !loading && initialSheet != null) {
             initialSheetApplied = true
             activeSheet = when (initialSheet.lowercase()) {
-                "comments" -> ViewerSheetKind.COMMENTS
+                "comments" -> if (!isUnknownType || openCommentsCount > 0) ViewerSheetKind.COMMENTS else null
                 "versions" -> ViewerSheetKind.VERSIONS
-                "share" -> ViewerSheetKind.SHARE
+                "share" -> if (supportsSharing && (!isUnknownType || publishedRecord != null)) ViewerSheetKind.SHARE else null
                 else -> null
             }
         }
@@ -605,134 +704,212 @@ fun ArtifactViewerScreen(
         }
     }
 
+    val exportKind: ArtifactKind? = when (payload) {
+        is ViewerPayload.Document -> ArtifactKind.DOCUMENT
+        is ViewerPayload.Slides -> ArtifactKind.SLIDES
+        is ViewerPayload.Sheet -> ArtifactKind.SHEET
+        is ViewerPayload.Diagram -> ArtifactKind.DIAGRAM
+        is ViewerPayload.Board -> ArtifactKind.CANVAS
+        is ViewerPayload.Page -> if (summary?.kind == ArtifactKind.CANVAS) ArtifactKind.CANVAS else ArtifactKind.WEB
+        is ViewerPayload.UnknownType -> ArtifactKind.UNKNOWN
+        is ViewerPayload.Unreadable, null -> summary?.kind
+    }
+
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        configuration.screenWidthDp > configuration.screenHeightDp
+    val isSlidesPayload = payload is ViewerPayload.Slides
+    var slidesChromeHidden by remember(host.id, artifactId) { mutableStateOf(false) }
+    val hasModalOverlay = activeSheet != null ||
+        renameDialogOpen ||
+        pendingExternalLink != null ||
+        pendingConsentPrompt != null ||
+        hostConsentQueue.isNotEmpty() ||
+        moreMenuExpanded
+    val slidesImmersive = shouldEnableSlidesImmersive(
+        isSlides = isSlidesPayload,
+        isLandscape = isLandscape,
+        chromeHidden = slidesChromeHidden,
+        hasModalOverlay = hasModalOverlay,
+    )
+
+    // Restore bars automatically whenever rotating back to portrait or leaving a slides payload.
+    LaunchedEffect(isSlidesPayload, isLandscape) {
+        slidesChromeHidden = slidesChromeHiddenAfterEnvironmentChange(
+            currentHidden = slidesChromeHidden,
+            isSlides = isSlidesPayload,
+            isLandscape = isLandscape,
+            isForeground = true,
+        )
+    }
+
+    // Back exits hidden-bars landscape mode first before leaving the viewer screen.
+    BackHandler(enabled = slidesImmersive) {
+        val (nextHidden, _) = slidesChromeHiddenAfterBack(
+            currentHidden = slidesChromeHidden,
+            isSlides = isSlidesPayload,
+            isLandscape = isLandscape,
+            hasModalOverlay = hasModalOverlay,
+        )
+        slidesChromeHidden = nextHidden
+    }
+
+    if (isSlidesPayload) {
+        SlidesImmersiveSystemBarsEffect(
+            immersive = slidesImmersive,
+            darkTheme = colors.isDark,
+            onExitToBackground = {
+                slidesChromeHidden = slidesChromeHiddenAfterEnvironmentChange(
+                    currentHidden = slidesChromeHidden,
+                    isSlides = isSlidesPayload,
+                    isLandscape = isLandscape,
+                    isForeground = false,
+                )
+            },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.app),
+            .background(if (slidesImmersive) colors.desk else colors.app),
     ) {
         // 顶部查看器工具栏（独立子组件，避免巨型 Composable 寄存器溢出）
-        ArtifactViewerTopBar(
-            titleText = titleText,
-            placeName = placeName,
-            shownVersion = shownVersion,
-            headVersion = headVersion,
-            viewingEarlier = viewingEarlier,
-            payload = payload,
-            summary = summary,
-            desktopView = desktopView,
-            showDocumentSource = showDocumentSource,
-            activeSheet = activeSheet,
-            openCommentsCount = openCommentsCount,
-            publishedRecord = publishedRecord,
-            supportsSharing = supportsSharing,
-            exporting = exporting,
-            moreMenuExpanded = moreMenuExpanded,
-            onBack = onBack,
-            onOpenVersions = { activeSheet = ViewerSheetKind.VERSIONS },
-            onToggleDesktopView = {
-                desktopView = !desktopView
-                app.showToast(
-                    if (desktopView) KettuStrings.t("Desktop view (1024px)") else KettuStrings.t("Mobile view"),
-                )
-            },
-            onToggleDocumentSource = { showDocumentSource = !showDocumentSource },
-            onOpenComments = { activeSheet = ViewerSheetKind.COMMENTS },
-            onOpenShare = { activeSheet = ViewerSheetKind.SHARE },
-            onOpenPublishedInBrowser = { pub ->
-                scope.launch {
-                    val targetUrl = if (pub.target == SharingTarget.KETTU) {
-                        runCatching { host.client.openSharedLink(artifactId) }.getOrNull() ?: pub.url
-                    } else {
-                        pub.url
-                    }
-                    pendingExternalLink = targetUrl
-                }
-            },
-            onCopyPublishedLink = { url ->
-                clipboard.setText(AnnotatedString(url))
-                app.showToast(KettuStrings.t("Copied link"))
-            },
-            onExportFormat = { fmt ->
-                if (!exporting) {
-                    exporting = true
+        if (!slidesImmersive) {
+            ArtifactViewerTopBar(
+                titleText = titleText,
+                placeName = placeName,
+                host = host,
+                shownVersion = shownVersion,
+                headVersion = headVersion,
+                viewingEarlier = viewingEarlier,
+                payload = payload,
+                summary = summary,
+                exportKind = exportKind,
+                desktopView = desktopView,
+                showDocumentSource = showDocumentSource,
+                activeSheet = activeSheet,
+                openCommentsCount = openCommentsCount,
+                publishedRecord = publishedRecord,
+                supportsSharing = supportsSharing,
+                exporting = exporting,
+                moreMenuExpanded = moreMenuExpanded,
+                onBack = onBack,
+                onOpenVersions = { activeSheet = ViewerSheetKind.VERSIONS },
+                onToggleDesktopView = {
+                    desktopView = !desktopView
+                    app.showToast(
+                        if (desktopView) KettuStrings.t("Desktop view (1024px)") else KettuStrings.t("Mobile view"),
+                    )
+                },
+                onToggleDocumentSource = { showDocumentSource = !showDocumentSource },
+                onOpenComments = { activeSheet = ViewerSheetKind.COMMENTS },
+                onOpenShare = { activeSheet = ViewerSheetKind.SHARE },
+                onOpenPublishedInBrowser = { pub ->
                     scope.launch {
-                        exportAndShareArtifact(
-                            context = context,
-                            host = host,
-                            artifactId = artifactId,
-                            title = titleText,
-                            version = shownVersion,
-                            format = fmt,
-                        ).onFailure { err ->
-                            app.showToast(err.message ?: KettuStrings.t("Failed"))
+                        val targetUrl = if (pub.target == SharingTarget.KETTU) {
+                            runCatching { host.client.openSharedLink(artifactId) }.getOrNull() ?: pub.url
+                        } else {
+                            pub.url
                         }
-                        exporting = false
+                        pendingExternalLink = targetUrl
                     }
-                }
-            },
-            onCopyPath = { realPath ->
-                clipboard.setText(AnnotatedString(realPath))
-                app.showToast(KettuStrings.t("Copied"))
-            },
-            onMoreMenuExpandedChange = { moreMenuExpanded = it },
-            onRequestRename = {
-                renameDraft = titleText
-                renameDialogOpen = true
-            },
-            onOpenSession = { sid -> onNavigate(AppRoute.Session(SessionRef(host.id, sid))) },
-            onReload = { reloadNonce++ },
-            onUndelete = {
-                scope.launch {
-                    runCatching { host.client.undeleteArtifact(artifactId) }
-                        .onSuccess {
-                            refreshMeta()
-                            app.showToast(KettuStrings.t("Restored"))
+                },
+                onCopyPublishedLink = { url ->
+                    clipboard.setText(AnnotatedString(url))
+                    app.showToast(KettuStrings.t("Copied link"))
+                },
+                onExportFormat = { fmt ->
+                    val targetKind = exportKind
+                    if (!exporting && targetKind != null) {
+                        exporting = true
+                        scope.launch {
+                            exportAndShareArtifact(
+                                context = context,
+                                host = host,
+                                artifactId = artifactId,
+                                title = titleText,
+                                version = shownVersion,
+                                kind = targetKind,
+                                format = fmt,
+                                entryPath = (payload as? ViewerPayload.Page)?.entryPath ?: ArtifactPaths.ENTRY,
+                                runtimeScript = runtimeScript,
+                                fileCache = fileCache,
+                            ).onFailure { err ->
+                                app.showToast(err.message ?: KettuStrings.t("Failed"))
+                            }
+                            exporting = false
                         }
-                        .onFailure { app.showToast(it.message ?: KettuStrings.t("Failed")) }
-                }
-            },
-            onDelete = {
-                scope.launch {
-                    runCatching { host.client.deleteArtifact(artifactId, permanently = false) }
-                        .onSuccess {
-                            app.showToast(
-                                message = KettuStrings.tf("Moved “%@” to Recently deleted", titleText),
-                                actionLabel = KettuStrings.t("Undo"),
-                                onAction = {
-                                    scope.launch {
+                    }
+                },
+                onCopyPath = { realPath ->
+                    clipboard.setText(AnnotatedString(realPath))
+                    app.showToast(KettuStrings.t("Copied"))
+                },
+                onMoreMenuExpandedChange = { moreMenuExpanded = it },
+                onRequestRename = {
+                    renameDraft = titleText
+                    renameDialogOpen = true
+                },
+                onOpenSession = { sid -> onNavigate(AppRoute.Session(SessionRef(host.id, sid))) },
+                onReload = { reloadNonce++ },
+                onUndelete = {
+                    scope.launch {
+                        runCatching { host.client.undeleteArtifact(artifactId) }
+                            .onSuccess {
+                                refreshMeta()
+                                app.showToast(KettuStrings.t("Restored"))
+                            }
+                            .onFailure { app.showToast(it.message ?: KettuStrings.t("Failed")) }
+                    }
+                },
+                onDelete = {
+                    scope.launch {
+                        runCatching { host.client.deleteArtifact(artifactId, permanently = false) }
+                            .onSuccess {
+                                app.showAsyncToast(
+                                    message = KettuStrings.tf("Moved “%@” to Recently deleted", titleText),
+                                    actionLabel = KettuStrings.t("Undo"),
+                                    onAction = {
                                         runCatching { host.client.undeleteArtifact(artifactId) }
-                                    }
-                                },
-                            )
-                            onBack()
-                        }
-                        .onFailure { app.showToast(it.message ?: KettuStrings.t("Failed")) }
-                }
-            },
-            onRestoreEarlier = { head ->
-                scope.launch {
-                    runCatching {
-                        host.client.restoreArtifactVersion(artifactId, shownVersion, head)
-                    }.onSuccess {
-                        pickedVersion = null
-                        refreshMeta()
-                        loadContent(null)
-                        app.showToast(KettuStrings.t("Restored as new version"))
-                    }.onFailure { app.showToast(it.message ?: KettuStrings.t("Failed")) }
-                }
-            },
-            onBackToLatest = {
-                pickedVersion = null
-                scope.launch { loadContent(null) }
-            },
-        )
+                                            .onFailure { err ->
+                                                if (err is kotlinx.coroutines.CancellationException) throw err
+                                                app.showToast(
+                                                    err.message?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Undo failed"),
+                                                )
+                                            }
+                                    },
+                                )
+                                onBack()
+                            }
+                            .onFailure { app.showToast(it.message ?: KettuStrings.t("Failed")) }
+                    }
+                },
+                onRestoreEarlier = { head ->
+                    scope.launch {
+                        runCatching {
+                            host.client.restoreArtifactVersion(artifactId, shownVersion, head)
+                        }.onSuccess {
+                            pickedVersion = null
+                            refreshMeta()
+                            loadContent(null)
+                            app.showToast(KettuStrings.t("Restored as new version"))
+                        }.onFailure { app.showToast(it.message ?: KettuStrings.t("Failed")) }
+                    }
+                },
+                onBackToLatest = {
+                    pickedVersion = null
+                    scope.launch { loadContent(null) }
+                },
+            )
+        }
 
         // 主体内容隔离查看区
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .navigationBarsPadding(),
+                .then(if (slidesImmersive) Modifier else Modifier.navigationBarsPadding()),
         ) {
             when {
                 loading && payload == null -> {
@@ -774,6 +951,8 @@ fun ArtifactViewerScreen(
                     when (val p = payload) {
                         is ViewerPayload.Page -> {
                             SandboxedArtifactWebView(
+                                hostId = host.id,
+                                artifactId = artifactId,
                                 html = p.html,
                                 version = p.content.version,
                                 desktopView = desktopView,
@@ -802,7 +981,32 @@ fun ArtifactViewerScreen(
                             }
                             SlidesArtifactView(
                                 deck = p.deck,
+                                version = p.content.version,
+                                fetchFile = { v, path -> fetchArtifactFile(v, path) },
                                 initialSlideIndex = startSlideIndex,
+                                isLandscape = isLandscape,
+                                chromeHidden = slidesImmersive,
+                                onToggleChrome = {
+                                    slidesChromeHidden = slidesChromeHiddenAfterTap(
+                                        currentHidden = slidesChromeHidden,
+                                        isLandscape = isLandscape,
+                                    )
+                                },
+                                onLinkClick = ::handleArtifactLink,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        is ViewerPayload.Sheet -> {
+                            SheetArtifactView(
+                                workbook = p.workbook,
+                                initialRange = parsedInitialPlace as? KettuLink.Artifact.Place.Range,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        is ViewerPayload.Diagram -> {
+                            DiagramArtifactView(
+                                diagram = p.diagram,
+                                initialPageId = (parsedInitialPlace as? KettuLink.Artifact.Place.Page)?.id,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -812,6 +1016,7 @@ fun ArtifactViewerScreen(
                                 p.document.layout(activeSheetId) { it in p.files }
                             }
                             InteractiveCanvasArtifactView(
+                                artifactId = artifactId,
                                 document = p.document,
                                 layout = layout,
                                 version = p.content.version,
@@ -833,6 +1038,13 @@ fun ArtifactViewerScreen(
                                 onOpenSession = { sid ->
                                     onNavigate(AppRoute.Session(SessionRef(host.id, sid)))
                                 },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        is ViewerPayload.UnknownType -> {
+                            UnknownArtifactTypeView(
+                                title = titleText,
+                                typeName = p.typeName,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -945,16 +1157,87 @@ fun ArtifactViewerScreen(
     )
 }
 
+/**
+ * Notice shown when an artifact's type or format version is not supported by this Android build.
+ * Displays the artifact's name (and raw type identifier when reported) plus instructions to open
+ * it on the computer rather than rendering an empty WebView.
+ */
+@Composable
+private fun UnknownArtifactTypeView(
+    title: String,
+    typeName: String?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = Palette.colors
+    val safeType = typeName?.trim()?.takeIf { it.isNotEmpty() }?.take(32)
+    Box(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 28.dp, vertical = 32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.widthIn(max = 360.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.subtle)
+                    .border(0.5.dp, colors.line, RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.Artifacts,
+                    size = 26.dp,
+                    tint = colors.ink2,
+                )
+            }
+            Text(
+                text = title.ifBlank { KettuStrings.t("Artifact") },
+                style = KettuType.navTitle,
+                color = colors.ink,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (safeType != null) {
+                KettuTag(
+                    text = safeType,
+                    color = colors.ink2,
+                    background = colors.subtle,
+                )
+            }
+            Text(
+                text = KettuStrings.t("This Kettu can't show it yet"),
+                style = KettuType.rowTitle,
+                color = colors.ink,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = KettuStrings.t("It was made with a newer Kettu. Update this app to see it, or open it on your computer."),
+                style = KettuType.facts,
+                color = colors.ink3,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
 /** 顶部查看器工具栏与历史版本提示条。 */
 @Composable
 private fun ArtifactViewerTopBar(
     titleText: String,
     placeName: String,
+    host: HostModel,
     shownVersion: Int,
     headVersion: Int?,
     viewingEarlier: Boolean,
     payload: ViewerPayload?,
     summary: ArtifactSummary?,
+    exportKind: ArtifactKind?,
     desktopView: Boolean,
     showDocumentSource: Boolean,
     activeSheet: ViewerSheetKind?,
@@ -984,15 +1267,12 @@ private fun ArtifactViewerTopBar(
 ) {
     val colors = Palette.colors
     val isDeleted = summary?.deletedAt != null
+    val isUnknown = payload is ViewerPayload.UnknownType || (payload == null && summary?.isUnknownType == true)
     val isPublished = publishedRecord != null
     val publishedAccess = publishedRecord?.access
-    val exportKind = summary?.kind ?: when (payload) {
-        is ViewerPayload.Document -> ArtifactKind.DOCUMENT
-        is ViewerPayload.Slides -> ArtifactKind.SLIDES
-        is ViewerPayload.Board -> ArtifactKind.CANVAS
-        else -> ArtifactKind.WEB
-    }
     val copyPathValue = summary?.copyablePath()
+    val showCommentsAction = !isDeleted && (!isUnknown || openCommentsCount > 0)
+    val showShareAction = !isDeleted && supportsSharing && (!isUnknown || isPublished)
 
     Column(
         modifier = Modifier
@@ -1003,8 +1283,8 @@ private fun ArtifactViewerTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp)
-                .padding(horizontal = 10.dp),
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1056,6 +1336,9 @@ private fun ArtifactViewerTopBar(
                     payload is ViewerPayload.Slides -> {
                         "${KettuStrings.tf("%lld slides", payload.deck.slides.size)} · $placeName"
                     }
+                    payload is ViewerPayload.Diagram && payload.diagram.pages.size > 1 -> {
+                        "${KettuStrings.tf("%lld pages", payload.diagram.pages.size)} · $placeName"
+                    }
                     else -> "v$shownVersion · $placeName"
                 }
                 Text(
@@ -1067,7 +1350,7 @@ private fun ArtifactViewerTopBar(
                 )
             }
 
-            if (!isDeleted) {
+            if (showCommentsAction) {
                 Box {
                     ViewerBarButton(
                         icon = KettuIcon.Comment,
@@ -1094,15 +1377,15 @@ private fun ArtifactViewerTopBar(
                         }
                     }
                 }
+            }
 
-                if (supportsSharing) {
-                    ViewerBarButton(
-                        icon = if (publishedAccess == ShareAccess.PUBLIC) KettuIcon.Globe else KettuIcon.Share,
-                        active = isPublished,
-                        contentDescription = KettuStrings.t("Share"),
-                        onClick = onOpenShare,
-                    )
-                }
+            if (showShareAction) {
+                ViewerBarButton(
+                    icon = if (publishedAccess == ShareAccess.PUBLIC) KettuIcon.Globe else KettuIcon.Share,
+                    active = isPublished,
+                    contentDescription = KettuStrings.t("Share"),
+                    onClick = onOpenShare,
+                )
             }
 
             Box {
@@ -1189,7 +1472,7 @@ private fun ArtifactViewerTopBar(
                             },
                         )
                     }
-                    if (!isDeleted && supportsSharing) {
+                    if (showShareAction) {
                         DropdownMenuItem(
                             text = {
                                 Row(
@@ -1221,7 +1504,7 @@ private fun ArtifactViewerTopBar(
                             onOpenVersions()
                         },
                     )
-                    if (!isDeleted) {
+                    if (!isDeleted && exportKind != null) {
                         exportFormatsForKind(exportKind).forEach { fmt ->
                             DropdownMenuItem(
                                 text = {
@@ -1297,21 +1580,23 @@ private fun ArtifactViewerTopBar(
                             },
                         )
                     }
-                    DropdownMenuItem(
-                        text = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                KettuIconView(icon = KettuIcon.Refresh, size = 16.dp, tint = colors.ink2)
-                                Text(KettuStrings.t("Reload"), color = colors.ink)
-                            }
-                        },
-                        onClick = {
-                            onMoreMenuExpandedChange(false)
-                            onReload()
-                        },
-                    )
+                    if (!isUnknown) {
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    KettuIconView(icon = KettuIcon.Refresh, size = 16.dp, tint = colors.ink2)
+                                    Text(KettuStrings.t("Reload"), color = colors.ink)
+                                }
+                            },
+                            onClick = {
+                                onMoreMenuExpandedChange(false)
+                                onReload()
+                            },
+                        )
+                    }
                     HorizontalDivider(color = colors.line, thickness = 0.5.dp)
                     if (isDeleted) {
                         DropdownMenuItem(
@@ -1352,7 +1637,7 @@ private fun ArtifactViewerTopBar(
 
         val deletedAt = summary?.deletedAt
         if (deletedAt != null) {
-            val daysLeft = Artifacts.daysLeft(deletedAt, System.currentTimeMillis().toDouble())
+            val daysLeft = Artifacts.daysLeft(deletedAt, host.state.value.hostNow())
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1645,6 +1930,7 @@ private fun ArtifactViewerSheetsAndDialogs(
 
 /** 主文档快照，供 WebViewClient 在 IO 线程安全响应主 HTML 与版本路径匹配。 */
 private data class ArtifactMainDocumentState(
+    val sandboxHost: String,
     val version: Int,
     val entryPath: String,
     val htmlBytes: ByteArray,
@@ -1653,13 +1939,15 @@ private data class ArtifactMainDocumentState(
 /**
  * 隔离沙箱 WebView：
  * - 显式指定 MATCH_PARENT 布局参数，避免 Compose AndroidViewHolder 以 WRAP_CONTENT 触发 Chromium 0px 布局高度塌陷
- * - 彻底禁用 file:// 本地文件访问与跨域读取，并统一经虚拟 HTTPS 域名拦截主文档与同版本附属资源
+ * - 彻底禁用 file:// 本地文件访问与跨域读取，并统一经每产物独立虚拟 HTTPS 域名拦截主文档与同版本附属资源
  * - 自动注入 assets/page-runtime.js 并挂载 @JavascriptInterface 拦截 /_kettu/v1 受控能力请求
  * - 支持 Mobile 自适应宽度、Desktop 1024px 视图与画布单页聚焦宽度精准适配
  */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 private fun SandboxedArtifactWebView(
+    hostId: String,
+    artifactId: String,
     html: String,
     version: Int,
     desktopView: Boolean,
@@ -1675,7 +1963,10 @@ private fun SandboxedArtifactWebView(
     val density = LocalDensity.current
     val mark = remember(version, entryPath, html) { ArtifactSource.newMark() }
     val cleanEntryPath = entryPath.trimStart('/').ifEmpty { ArtifactPaths.ENTRY }
-    val pageUrl = remember(version, cleanEntryPath) { buildArtifactSandboxUrl(version, cleanEntryPath) }
+    val sandboxHost = remember(hostId, artifactId) { artifactSandboxHost(hostId, artifactId) }
+    val pageUrl = remember(sandboxHost, version, cleanEntryPath) {
+        buildArtifactSandboxUrl(sandboxHost, version, cleanEntryPath)
+    }
     val targetViewportWidth = fixedViewportWidth?.takeIf { it > 0 } ?: if (desktopView) 1024 else null
 
     val preparedHtml = remember(html, version, targetViewportWidth, runtimeScript, mark, cleanEntryPath) {
@@ -1694,6 +1985,7 @@ private fun SandboxedArtifactWebView(
     val mainDocRef = remember {
         AtomicReference(
             ArtifactMainDocumentState(
+                sandboxHost = sandboxHost,
                 version = version,
                 entryPath = cleanEntryPath,
                 htmlBytes = preparedHtml.toByteArray(Charsets.UTF_8),
@@ -1702,6 +1994,7 @@ private fun SandboxedArtifactWebView(
     }
     mainDocRef.set(
         ArtifactMainDocumentState(
+            sandboxHost = sandboxHost,
             version = version,
             entryPath = cleanEntryPath,
             htmlBytes = preparedHtml.toByteArray(Charsets.UTF_8),
@@ -1709,7 +2002,8 @@ private fun SandboxedArtifactWebView(
     )
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var lastLoadedKey by remember { mutableStateOf("") }
+    var lastLoadedKey by remember { mutableStateOf<SandboxedArtifactLoadKey?>(null) }
+    var lastAppliedScale by remember { mutableStateOf<Int?>(null) }
     var renderRecoveryNonce by remember { mutableIntStateOf(0) }
 
     BoxWithConstraints(modifier = modifier.background(Color.White)) {
@@ -1726,22 +2020,13 @@ private fun SandboxedArtifactWebView(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
                         setBackgroundColor(AndroidColor.WHITE)
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = true
-                            cacheMode = WebSettings.LOAD_NO_CACHE
-                            // 严格禁用 file:// 与 content:// 本地文件读写访问，防止沙箱逃逸
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            @Suppress("DEPRECATION")
-                            allowFileAccessFromFileURLs = false
-                            @Suppress("DEPRECATION")
-                            allowUniversalAccessFromFileURLs = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            setSupportMultipleWindows(false)
-                            javaScriptCanOpenWindowsAutomatically = false
-                            displayZoomControls = false
-                        }
+                        settings.applyKettuSandboxDefaults(
+                            javaScriptEnabled = true,
+                            domStorageEnabled = true,
+                            blockNetworkLoads = false,
+                            allowFileAccess = false,
+                            allowFileAccessFromFileURLs = false,
+                        )
                         addJavascriptInterface(
                             object {
                                 @JavascriptInterface
@@ -1759,8 +2044,20 @@ private fun SandboxedArtifactWebView(
                         )
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                val url = request?.url?.toString() ?: return true
-                                if (url.startsWith("https://$ARTIFACT_SANDBOX_HOST/")) return false
+                                val uri = request?.url ?: return true
+                                val snapshot = mainDocRef.get()
+                                if (
+                                    isSameArtifactOriginUri(
+                                        scheme = uri.scheme,
+                                        host = uri.host,
+                                        port = uri.port,
+                                        userInfo = uri.userInfo,
+                                        expectedHost = snapshot.sandboxHost,
+                                    )
+                                ) {
+                                    return false
+                                }
+                                val url = uri.toString()
                                 if (
                                     KettuLink.isKettuUri(url) ||
                                     url.startsWith("http://") ||
@@ -1779,7 +2076,10 @@ private fun SandboxedArtifactWebView(
                                     val plan = planArtifactIntercept(
                                         scheme = uri.scheme,
                                         host = uri.host,
+                                        port = uri.port,
+                                        userInfo = uri.userInfo,
                                         encodedPath = uri.encodedPath,
+                                        expectedHost = snapshot.sandboxHost,
                                         expectedVersion = snapshot.version,
                                         expectedEntryPath = snapshot.entryPath,
                                     )
@@ -1836,7 +2136,8 @@ private fun SandboxedArtifactWebView(
 
                             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                                 // 渲染进程意外退出时重建 WebView，避免整机闪退
-                                lastLoadedKey = ""
+                                lastLoadedKey = null
+                                lastAppliedScale = null
                                 webViewRef = null
                                 renderRecoveryNonce++
                                 return true
@@ -1851,16 +2152,29 @@ private fun SandboxedArtifactWebView(
                     web.settings.loadWithOverviewMode = useWide
                     web.settings.setSupportZoom(useWide)
                     web.settings.builtInZoomControls = useWide
-                    if (targetViewportWidth != null) {
-                        val scalePct = ((containerWidthPx * 100f) / targetViewportWidth.toFloat())
-                            .roundToInt()
-                            .coerceIn(10, 400)
+                    val loadKey = buildSandboxedArtifactLoadKey(
+                        renderRecoveryNonce = renderRecoveryNonce,
+                        sandboxHost = sandboxHost,
+                        version = version,
+                        entryPath = cleanEntryPath,
+                        targetViewportWidth = targetViewportWidth,
+                        preparedHtml = preparedHtml,
+                    )
+                    val scalePct = computeSandboxedArtifactInitialScale(
+                        containerWidthPx = containerWidthPx,
+                        targetViewportWidth = targetViewportWidth,
+                    )
+                    val updatePlan = planSandboxedArtifactWebUpdate(
+                        lastLoadedKey = lastLoadedKey,
+                        lastAppliedScale = lastAppliedScale,
+                        nextLoadKey = loadKey,
+                        nextScalePct = scalePct,
+                    )
+                    if (updatePlan.shouldUpdateScale) {
+                        lastAppliedScale = scalePct
                         web.setInitialScale(scalePct)
-                    } else {
-                        web.setInitialScale(0)
                     }
-                    val loadKey = "$renderRecoveryNonce|$version|$cleanEntryPath|$targetViewportWidth|$containerWidthPx|${preparedHtml.hashCode()}"
-                    if (lastLoadedKey != loadKey) {
+                    if (updatePlan.shouldReload) {
                         lastLoadedKey = loadKey
                         web.scrollTo(0, 0)
                         web.loadUrl(pageUrl)
@@ -1966,10 +2280,102 @@ private fun DocumentArtifactView(
 // 3. Slides 演示文稿原生查看器（1:1 对标 SlidesViewer.swift）
 // ============================================================================
 
+private val SlidePlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
+private val SlideLineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.None,
+)
+
+private data class SlideStageMetricsPx(
+    val slideWidthPx: Float = 0f,
+    val slideHeightPx: Float = 0f,
+    val stageWidthPx: Float = 0f,
+    val stageHeightPx: Float = 0f,
+)
+
+/**
+ * Hides system bars while viewing slides in landscape immersive mode and guarantees restoration
+ * on leave, rotation to portrait, or background/foreground transitions so no other screen stays hidden.
+ */
+@Composable
+private fun SlidesImmersiveSystemBarsEffect(
+    immersive: Boolean,
+    darkTheme: Boolean,
+    onExitToBackground: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findViewerActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestImmersive = rememberUpdatedState(immersive)
+    val latestOnExitToBackground = rememberUpdatedState(onExitToBackground)
+
+    DisposableEffect(activity, immersive, darkTheme) {
+        val window = activity?.window
+        if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (immersive) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (immersive && window != null) {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    DisposableEffect(activity, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            val window = activity?.window ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    if (latestImmersive.value) {
+                        latestOnExitToBackground.value()
+                    }
+                    WindowCompat.getInsetsController(window, window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!latestImmersive.value) {
+                        WindowCompat.getInsetsController(window, window.decorView)
+                            .show(WindowInsetsCompat.Type.systemBars())
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            activity?.window?.let { window ->
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findViewerActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findViewerActivity()
+    else -> null
+}
+
 @Composable
 private fun SlidesArtifactView(
     deck: SlideDeck,
+    version: Int,
+    fetchFile: suspend (Int, String) -> ByteArray,
     initialSlideIndex: Int = 0,
+    isLandscape: Boolean = false,
+    chromeHidden: Boolean = false,
+    onToggleChrome: () -> Unit = {},
+    onLinkClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
@@ -1985,7 +2391,9 @@ private fun SlidesArtifactView(
         initialPage = initialSlideIndex.coerceIn(0, slideCount - 1),
         pageCount = { slideCount },
     )
-    val aspectRatio = (deck.size.first / max(deck.size.second, 1.0)).toFloat()
+    val slideW = deck.size.first.coerceAtLeast(1.0).toFloat()
+    val slideH = deck.size.second.coerceAtLeast(1.0).toFloat()
+    val aspectRatio = slideW / slideH
 
     val isDarkSlide = deck.theme == SlideDeck.Theme.DARK
     val slideBg = if (isDarkSlide) Color(0xFF16181C) else Color(0xFFFFFFFF)
@@ -1995,269 +2403,1956 @@ private fun SlidesArtifactView(
     val slideSurface = if (isDarkSlide) Color(0xFF22252B) else Color(0xFFF3F4F6)
     val slideLine = if (isDarkSlide) Color(0xFF363A41) else Color(0xFFDDE0E5)
 
+    var zoomTransform by remember(deck) { mutableStateOf(SlideZoomTransform()) }
+    var activeMetrics by remember { mutableStateOf(SlideStageMetricsPx()) }
+    val isCurrentPageZoomed = isSlideZoomed(zoomTransform.scale)
+
+    // Reset zoom whenever the active slide changes so the next slide always starts fitted at 1x.
+    LaunchedEffect(pagerState.currentPage) {
+        zoomTransform = SlideZoomTransform()
+    }
+
+    // Re-clamp pan offsets when rotation or chrome visibility changes the stage size.
+    LaunchedEffect(activeMetrics) {
+        if (activeMetrics.slideWidthPx > 0f && activeMetrics.stageWidthPx > 0f) {
+            zoomTransform = reclampSlideTransform(
+                current = zoomTransform,
+                slideWidth = activeMetrics.slideWidthPx,
+                slideHeight = activeMetrics.slideHeightPx,
+                stageWidth = activeMetrics.stageWidthPx,
+                stageHeight = activeMetrics.stageHeightPx,
+            )
+        }
+    }
+
+    fun stepZoom(zoomIn: Boolean) {
+        zoomTransform = stepSlideZoom(
+            current = zoomTransform,
+            zoomIn = zoomIn,
+            slideWidth = activeMetrics.slideWidthPx,
+            slideHeight = activeMetrics.slideHeightPx,
+            stageWidth = activeMetrics.stageWidthPx,
+            stageHeight = activeMetrics.stageHeightPx,
+        )
+    }
+
+    fun resetZoom() {
+        zoomTransform = SlideZoomTransform()
+    }
+
     Column(
-        modifier = modifier
-            .background(colors.desk)
-            .padding(vertical = 20.dp),
+        modifier = modifier.background(colors.desk),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Spacer(Modifier.weight(0.4f))
-
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = 14.dp),
-            pageSpacing = 12.dp,
-            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(0.dp),
+            pageSpacing = if (chromeHidden) 0.dp else 12.dp,
+            userScrollEnabled = !isCurrentPageZoomed,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         ) { idx ->
             val slide = deck.slides[idx]
-            Box(
+            val isCurrentPage = idx == pagerState.currentPage
+            val pageTransform = if (isCurrentPage) zoomTransform else SlideZoomTransform()
+            SlidesStagePage(
+                slide = slide,
+                slideIndex = idx,
+                slideCount = slideCount,
+                slideW = slideW,
+                slideH = slideH,
+                version = version,
+                fetchFile = fetchFile,
+                slideBg = slideBg,
+                slideText = slideText,
+                slideMuted = slideMuted,
+                slideAccent = slideAccent,
+                slideSurface = slideSurface,
+                slideLine = slideLine,
+                isLandscape = isLandscape,
+                chromeHidden = chromeHidden,
+                isCurrentPage = isCurrentPage,
+                transform = pageTransform,
+                onMetricsChanged = { metrics ->
+                    if (isCurrentPage) activeMetrics = metrics
+                },
+                onTransformChanged = { next ->
+                    if (isCurrentPage) zoomTransform = next
+                },
+                onStepZoom = ::stepZoom,
+                onResetZoom = ::resetZoom,
+                onGoToSlide = { target ->
+                    if (target in 0 until slideCount) {
+                        scope.launch { pagerState.animateScrollToPage(target) }
+                    }
+                },
+                onToggleChrome = onToggleChrome,
+                onLinkClick = onLinkClick,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (!chromeHidden) {
+            if (!isLandscape) {
+                Spacer(Modifier.height(6.dp))
+                SlidesDotIndicator(
+                    current = pagerState.currentPage,
+                    slideCount = slideCount,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+
+            SlidesControlsStrip(
+                current = pagerState.currentPage,
+                slideCount = slideCount,
+                zoomScale = zoomTransform.scale,
+                showInlineDots = isLandscape,
+                onPrevious = {
+                    if (pagerState.currentPage > 0) {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                    }
+                },
+                onNext = {
+                    if (pagerState.currentPage < slideCount - 1) {
+                        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                    }
+                },
+                onZoomOut = { stepZoom(zoomIn = false) },
+                onZoomIn = { stepZoom(zoomIn = true) },
+                onResetZoom = ::resetZoom,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(aspectRatio)
-                    .shadow(6.dp, RoundedCornerShape(8.dp))
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(slideBg)
-                    .border(0.5.dp, slideLine, RoundedCornerShape(8.dp))
-                    .padding(18.dp),
+                    .padding(horizontal = 14.dp, vertical = if (isLandscape) 4.dp else 0.dp),
+            )
+
+            Spacer(Modifier.height(if (isLandscape) 4.dp else 10.dp))
+
+            val thumbWidth = if (isLandscape) 64.dp else 92.dp
+            val outerThumbDensity = LocalDensity.current
+            val thumbDensity = remember(outerThumbDensity.density) {
+                Density(density = outerThumbDensity.density, fontScale = 1f)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 14.dp, end = 14.dp, bottom = if (isLandscape) 6.dp else 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                SlideContentLayout(
-                    slide = slide,
-                    textColor = slideText,
-                    mutedColor = slideMuted,
-                    accentColor = slideAccent,
-                    surfaceColor = slideSurface,
-                    lineColor = slideLine,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // 页码圆点指示器
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val current = pagerState.currentPage
-            val shown = min(slideCount, 9)
-            val first = max(0, min(current - shown / 2, slideCount - shown))
-            for (i in first until (first + shown)) {
-                Box(
-                    modifier = Modifier
-                        .height(6.dp)
-                        .width(if (i == current) 16.dp else 6.dp)
-                        .clip(CircleShape)
-                        .background(if (i == current) colors.ink else colors.lineStrong),
-                )
-            }
-        }
-
-        Spacer(Modifier.height(18.dp))
-
-        // 底部可点选缩略条
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            deck.slides.forEachIndexed { i, slide ->
-                val selected = i == pagerState.currentPage
-                Box(
-                    modifier = Modifier
-                        .width(92.dp)
-                        .aspectRatio(aspectRatio)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(slideBg)
-                        .border(if (selected) 2.dp else 0.5.dp, if (selected) colors.ink else colors.line, RoundedCornerShape(6.dp))
-                        .clickable { scope.launch { pagerState.animateScrollToPage(i) } }
-                        .padding(6.dp),
-                ) {
-                    val caption = when (val l = slide.layout) {
-                        is Slide.Layout.Title -> l.title
-                        is Slide.Layout.Section -> l.title
-                        is Slide.Layout.Bullets -> l.title
-                        is Slide.Layout.TwoColumn -> l.title ?: l.left.heading.orEmpty()
-                        is Slide.Layout.Image -> l.title ?: l.caption ?: l.alt
-                        is Slide.Layout.Quote -> l.quote
-                        is Slide.Layout.Stats -> l.title ?: l.stats.firstOrNull()?.value.orEmpty()
-                        is Slide.Layout.Table -> l.title ?: l.columns.joinToString(" · ")
+                CompositionLocalProvider(LocalDensity provides thumbDensity) {
+                    deck.slides.forEachIndexed { i, slide ->
+                        val isSelected = i == pagerState.currentPage
+                        val slideLabel = KettuStrings.tf("Slide %lld", i + 1)
+                        Column(
+                            modifier = Modifier
+                                .width(thumbWidth)
+                                .aspectRatio(aspectRatio)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(slideBg)
+                                .border(
+                                    if (isSelected) 2.dp else 0.5.dp,
+                                    if (isSelected) colors.ink else colors.line,
+                                    RoundedCornerShape(6.dp),
+                                )
+                                .semantics {
+                                    contentDescription = slideLabel
+                                    selected = isSelected
+                                }
+                                .clickable { scope.launch { pagerState.animateScrollToPage(i) } }
+                                .padding(if (isLandscape) 4.dp else 6.dp),
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            val caption = when (val l = slide.layout) {
+                                is Slide.Layout.Title -> l.title
+                                is Slide.Layout.Section -> l.title
+                                is Slide.Layout.Bullets -> l.title
+                                is Slide.Layout.TwoColumn -> l.title ?: l.left.heading.orEmpty()
+                                is Slide.Layout.Image -> l.title ?: l.caption ?: l.alt
+                                is Slide.Layout.Quote -> l.quote
+                                is Slide.Layout.Stats -> l.title ?: l.stats.firstOrNull()?.value.orEmpty()
+                                is Slide.Layout.Table -> l.title ?: l.columns.joinToString(" · ")
+                                Slide.Layout.Blank -> slide.elements
+                                    .filterIsInstance<SlideElement.Text>()
+                                    .firstOrNull { it.role == "title" }?.text
+                                    ?: slide.elements.filterIsInstance<SlideElement.Text>().firstOrNull()?.text
+                                    ?: ""
+                            }
+                            Text(
+                                text = caption,
+                                style = KettuType.tag.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                                color = slideText,
+                                maxLines = if (isLandscape) 1 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Text(
+                                text = "${i + 1}",
+                                style = KettuType.tag.tabular.copy(fontSize = 9.sp, lineHeight = 11.sp),
+                                color = colors.ink3,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(colors.card.copy(alpha = 0.85f))
+                                    .padding(horizontal = 3.dp, vertical = 1.dp),
+                            )
+                        }
                     }
-                    Text(
-                        text = caption,
-                        style = KettuType.tag.copy(fontSize = 9.sp, lineHeight = 11.sp),
-                        color = slideText,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "${i + 1}",
-                        style = KettuType.tag.copy(fontSize = 9.sp),
-                        color = colors.ink3,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(colors.card.copy(alpha = 0.85f))
-                            .padding(horizontal = 3.dp, vertical = 1.dp),
-                    )
                 }
             }
         }
+    }
+}
 
-        Spacer(Modifier.weight(1f))
+@Composable
+private fun SlidesDotIndicator(
+    current: Int,
+    slideCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    val colors = Palette.colors
+    Row(
+        modifier = modifier.clearAndSetSemantics { },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val shown = min(slideCount, 9)
+        val first = max(0, min(current - shown / 2, slideCount - shown))
+        for (i in first until (first + shown)) {
+            Box(
+                modifier = Modifier
+                    .height(6.dp)
+                    .width(if (i == current) 16.dp else 6.dp)
+                    .clip(CircleShape)
+                    .background(if (i == current) colors.ink else colors.lineStrong),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SlidesControlsStrip(
+    current: Int,
+    slideCount: Int,
+    zoomScale: Float,
+    showInlineDots: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onZoomOut: () -> Unit,
+    onZoomIn: () -> Unit,
+    onResetZoom: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = Palette.colors
+    val canPrev = current > 0
+    val canNext = current < slideCount - 1
+    val canZoomOut = isSlideZoomed(zoomScale)
+    val canZoomIn = zoomScale < SLIDE_MAX_ZOOM - SLIDE_ZOOM_EPSILON
+    val positionDesc = KettuStrings.tf("Slide %lld of %lld", current + 1, slideCount)
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(colors.card)
+                .border(0.5.dp, colors.line, CircleShape)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = canPrev, onClick = onPrevious),
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.ChevronLeft,
+                    size = 15.dp,
+                    tint = if (canPrev) colors.ink else colors.disabled,
+                    contentDescription = KettuStrings.t("Previous page"),
+                )
+            }
+            Text(
+                text = "${current + 1} / $slideCount",
+                style = KettuType.tag.tabular.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                color = colors.ink2,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .semantics {
+                        contentDescription = positionDesc
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            )
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = canNext, onClick = onNext),
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.ChevronRight,
+                    size = 15.dp,
+                    tint = if (canNext) colors.ink else colors.disabled,
+                    contentDescription = KettuStrings.t("Next page"),
+                )
+            }
+        }
+
+        if (showInlineDots) {
+            SlidesDotIndicator(current = current, slideCount = slideCount)
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(colors.card)
+                .border(0.5.dp, colors.line, CircleShape)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = canZoomOut, onClick = onZoomOut),
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.ZoomOut,
+                    size = 15.dp,
+                    tint = if (canZoomOut) colors.ink else colors.disabled,
+                    contentDescription = KettuStrings.t("Zoom out"),
+                )
+            }
+            val zoomPercentText = "${(zoomScale * 100f).roundToInt()}%"
+            val zoomResetLabel = KettuStrings.t("Fit")
+            val zoomLabel = KettuStrings.t("Zoom")
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .then(
+                        if (canZoomOut) {
+                            Modifier.clickable(onClickLabel = zoomResetLabel, onClick = onResetZoom)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .semantics {
+                        contentDescription = if (canZoomOut) "$zoomLabel $zoomPercentText, $zoomResetLabel" else "$zoomLabel $zoomPercentText"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = zoomPercentText,
+                    style = KettuType.tag.tabular.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (canZoomOut) colors.ink else colors.ink2,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = canZoomIn, onClick = onZoomIn),
+                contentAlignment = Alignment.Center,
+            ) {
+                KettuIconView(
+                    icon = KettuIcon.ZoomIn,
+                    size = 15.dp,
+                    tint = if (canZoomIn) colors.ink else colors.disabled,
+                    contentDescription = KettuStrings.t("Zoom in"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlidesStagePage(
+    slide: Slide,
+    slideIndex: Int,
+    slideCount: Int,
+    slideW: Float,
+    slideH: Float,
+    version: Int,
+    fetchFile: suspend (Int, String) -> ByteArray,
+    slideBg: Color,
+    slideText: Color,
+    slideMuted: Color,
+    slideAccent: Color,
+    slideSurface: Color,
+    slideLine: Color,
+    isLandscape: Boolean,
+    chromeHidden: Boolean,
+    isCurrentPage: Boolean,
+    transform: SlideZoomTransform,
+    onMetricsChanged: (SlideStageMetricsPx) -> Unit,
+    onTransformChanged: (SlideZoomTransform) -> Unit,
+    onStepZoom: (Boolean) -> Unit,
+    onResetZoom: () -> Unit,
+    onGoToSlide: (Int) -> Unit,
+    onToggleChrome: () -> Unit,
+    onLinkClick: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val outerDensity = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val cutoutPadding = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal).asPaddingValues()
+    val cutoutHorizontalDp = cutoutPadding.calculateLeftPadding(layoutDirection).value +
+        cutoutPadding.calculateRightPadding(layoutDirection).value
+
+    val latestTransform = rememberUpdatedState(transform)
+    val latestIsLandscape = rememberUpdatedState(isLandscape)
+    val latestOnToggleChrome = rememberUpdatedState(onToggleChrome)
+    val latestOnTransformChanged = rememberUpdatedState(onTransformChanged)
+    val latestOnStepZoom = rememberUpdatedState(onStepZoom)
+    val latestOnResetZoom = rememberUpdatedState(onResetZoom)
+    val latestOnGoToSlide = rememberUpdatedState(onGoToSlide)
+
+    val slidePositionLabel = KettuStrings.tf("Slide %lld of %lld", slideIndex + 1, slideCount)
+    val prevPageLabel = KettuStrings.t("Previous page")
+    val nextPageLabel = KettuStrings.t("Next page")
+    val zoomInLabel = KettuStrings.t("Zoom in")
+    val zoomOutLabel = KettuStrings.t("Zoom out")
+    val fitLabel = KettuStrings.t("Fit")
+    val toggleChromeLabel = if (chromeHidden) KettuStrings.t("Show controls") else KettuStrings.t("Hide controls")
+
+    BoxWithConstraints(
+        modifier = modifier.clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val stagePadHDp = when {
+            chromeHidden -> 0f
+            isLandscape -> 12f
+            else -> 14f
+        }
+        val stagePadVDp = when {
+            chromeHidden -> 0f
+            isLandscape -> 4f
+            else -> 8f
+        }
+        val extraHorizontalInset = if (isLandscape) cutoutHorizontalDp else 0f
+        val availableWidthDp = (maxWidth.value - stagePadHDp * 2f - extraHorizontalInset).coerceAtLeast(0f)
+        val availableHeightDp = (maxHeight.value - stagePadVDp * 2f).coerceAtLeast(0f)
+
+        val fitted = fitSlideSize(
+            availableWidth = availableWidthDp,
+            availableHeight = availableHeightDp,
+            slideWidth = slideW,
+            slideHeight = slideH,
+        )
+        val stageWidthPx = constraints.maxWidth.toFloat()
+        val stageHeightPx = constraints.maxHeight.toFloat()
+        val fittedWidthPx = with(outerDensity) { fitted.width.dp.toPx() }
+        val fittedHeightPx = with(outerDensity) { fitted.height.dp.toPx() }
+
+        LaunchedEffect(isCurrentPage, fittedWidthPx, fittedHeightPx, stageWidthPx, stageHeightPx) {
+            if (isCurrentPage) {
+                onMetricsChanged(
+                    SlideStageMetricsPx(
+                        slideWidthPx = fittedWidthPx,
+                        slideHeightPx = fittedHeightPx,
+                        stageWidthPx = stageWidthPx,
+                        stageHeightPx = stageHeightPx,
+                    ),
+                )
+            }
+        }
+
+        // Outer tap/double-tap modifier runs after inner pinch/pan and child link clicks on Main pass:
+        // child links consume their own taps first, pinch/pan consumes drags/pinches, and remaining
+        // taps cleanly disambiguate single tap (landscape chrome toggle) vs double tap (zoom).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics {
+                    stateDescription = slidePositionLabel
+                    if (slideIndex > 0) {
+                        pageLeft(label = prevPageLabel) {
+                            latestOnGoToSlide.value(slideIndex - 1)
+                            true
+                        }
+                    }
+                    if (slideIndex < slideCount - 1) {
+                        pageRight(label = nextPageLabel) {
+                            latestOnGoToSlide.value(slideIndex + 1)
+                            true
+                        }
+                    }
+                    val actions = buildList {
+                        if (slideIndex > 0) {
+                            add(
+                                CustomAccessibilityAction(prevPageLabel) {
+                                    latestOnGoToSlide.value(slideIndex - 1)
+                                    true
+                                },
+                            )
+                        }
+                        if (slideIndex < slideCount - 1) {
+                            add(
+                                CustomAccessibilityAction(nextPageLabel) {
+                                    latestOnGoToSlide.value(slideIndex + 1)
+                                    true
+                                },
+                            )
+                        }
+                        if (latestTransform.value.scale < SLIDE_MAX_ZOOM - SLIDE_ZOOM_EPSILON) {
+                            add(
+                                CustomAccessibilityAction(zoomInLabel) {
+                                    latestOnStepZoom.value(true)
+                                    true
+                                },
+                            )
+                        }
+                        if (isSlideZoomed(latestTransform.value.scale)) {
+                            add(
+                                CustomAccessibilityAction(zoomOutLabel) {
+                                    latestOnStepZoom.value(false)
+                                    true
+                                },
+                            )
+                            add(
+                                CustomAccessibilityAction(fitLabel) {
+                                    latestOnResetZoom.value()
+                                    true
+                                },
+                            )
+                        }
+                        if (latestIsLandscape.value) {
+                            add(
+                                CustomAccessibilityAction(toggleChromeLabel) {
+                                    latestOnToggleChrome.value()
+                                    true
+                                },
+                            )
+                        }
+                    }
+                    if (actions.isNotEmpty()) {
+                        customActions = actions
+                    }
+                }
+                .pointerInput(slideIndex, isLandscape, fittedWidthPx, fittedHeightPx, stageWidthPx, stageHeightPx) {
+                    detectTapGestures(
+                        onTap = if (isLandscape) {
+                            { latestOnToggleChrome.value() }
+                        } else {
+                            null
+                        },
+                        onDoubleTap = { tapOffset ->
+                            val next = toggleSlideDoubleTapZoom(
+                                current = latestTransform.value,
+                                tapX = tapOffset.x,
+                                tapY = tapOffset.y,
+                                slideWidth = fittedWidthPx,
+                                slideHeight = fittedHeightPx,
+                                stageWidth = stageWidthPx,
+                                stageHeight = stageHeightPx,
+                            )
+                            latestOnTransformChanged.value(next)
+                        },
+                    )
+                }
+                .pointerInput(slideIndex, fittedWidthPx, fittedHeightPx, stageWidthPx, stageHeightPx) {
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var panActive = false
+                        var pinchActive = false
+                        var totalPan = Offset.Zero
+                        do {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val pressed = event.changes.filter { it.pressed }
+                            val current = latestTransform.value
+                            if (pressed.size >= 2) {
+                                pinchActive = true
+                                val zoomFactor = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                if (centroid != Offset.Unspecified) {
+                                    val next = applySlidePinchAndPan(
+                                        current = current,
+                                        zoomFactor = zoomFactor,
+                                        panX = pan.x,
+                                        panY = pan.y,
+                                        centroidX = centroid.x,
+                                        centroidY = centroid.y,
+                                        slideWidth = fittedWidthPx,
+                                        slideHeight = fittedHeightPx,
+                                        stageWidth = stageWidthPx,
+                                        stageHeight = stageHeightPx,
+                                    )
+                                    latestOnTransformChanged.value(next)
+                                }
+                                event.changes.forEach { it.consume() }
+                            } else if (pinchActive) {
+                                // Keep consuming until all fingers lift after a pinch so lifting one finger
+                                // slightly earlier never triggers an unintended pager swipe or tap.
+                                if (pressed.size == 1 && isSlideZoomed(current.scale)) {
+                                    val pan = event.calculatePan()
+                                    if (pan != Offset.Zero) {
+                                        val next = applySlidePinchAndPan(
+                                            current = current,
+                                            zoomFactor = 1f,
+                                            panX = pan.x,
+                                            panY = pan.y,
+                                            centroidX = stageWidthPx / 2f,
+                                            centroidY = stageHeightPx / 2f,
+                                            slideWidth = fittedWidthPx,
+                                            slideHeight = fittedHeightPx,
+                                            stageWidth = stageWidthPx,
+                                            stageHeight = stageHeightPx,
+                                        )
+                                        latestOnTransformChanged.value(next)
+                                    }
+                                }
+                                event.changes.forEach { it.consume() }
+                            } else if (pressed.size == 1 && isSlideZoomed(current.scale)) {
+                                val pan = event.calculatePan()
+                                if (!panActive) {
+                                    totalPan += pan
+                                    if (totalPan.getDistance() > touchSlop) {
+                                        panActive = true
+                                        val next = applySlidePinchAndPan(
+                                            current = current,
+                                            zoomFactor = 1f,
+                                            panX = totalPan.x,
+                                            panY = totalPan.y,
+                                            centroidX = stageWidthPx / 2f,
+                                            centroidY = stageHeightPx / 2f,
+                                            slideWidth = fittedWidthPx,
+                                            slideHeight = fittedHeightPx,
+                                            stageWidth = stageWidthPx,
+                                            stageHeight = stageHeightPx,
+                                        )
+                                        latestOnTransformChanged.value(next)
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    }
+                                } else if (pan != Offset.Zero) {
+                                    val next = applySlidePinchAndPan(
+                                        current = current,
+                                        zoomFactor = 1f,
+                                        panX = pan.x,
+                                        panY = pan.y,
+                                        centroidX = stageWidthPx / 2f,
+                                        centroidY = stageHeightPx / 2f,
+                                        slideWidth = fittedWidthPx,
+                                        slideHeight = fittedHeightPx,
+                                        stageWidth = stageWidthPx,
+                                        stageHeight = stageHeightPx,
+                                    )
+                                    latestOnTransformChanged.value(next)
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } else if (panActive) {
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (fitted.width > 0f && fitted.height > 0f && fitted.scale > 0f) {
+                val cornerRadius = if (chromeHidden) 0.dp else 8.dp
+                val slideShape = RoundedCornerShape(cornerRadius)
+                // Pin fontScale = 1f inside the slide so system/app font scaling (including Android 14+
+                // non-linear font scaling) never desynchronizes text from slide coordinates.
+                val slideDensity = remember(outerDensity.density) {
+                    Density(density = outerDensity.density, fontScale = 1f)
+                }
+                CompositionLocalProvider(LocalDensity provides slideDensity) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer(
+                                scaleX = transform.scale,
+                                scaleY = transform.scale,
+                                translationX = transform.offsetX,
+                                translationY = transform.offsetY,
+                            )
+                            .size(width = fitted.width.dp, height = fitted.height.dp)
+                            .then(if (chromeHidden) Modifier else Modifier.shadow(6.dp, slideShape))
+                            .clip(slideShape)
+                            .background(slideBg)
+                            .then(
+                                if (chromeHidden) Modifier else Modifier.border(0.5.dp, slideLine, slideShape),
+                            ),
+                    ) {
+                        if (slide.layout != Slide.Layout.Blank) {
+                            if (slide.boxes.isNotEmpty()) {
+                                SlideBoxedContentLayout(
+                                    slide = slide,
+                                    slideScale = fitted.scale,
+                                    version = version,
+                                    fetchFile = fetchFile,
+                                    textColor = slideText,
+                                    mutedColor = slideMuted,
+                                    accentColor = slideAccent,
+                                    surfaceColor = slideSurface,
+                                    lineColor = slideLine,
+                                    onLinkClick = onLinkClick,
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(
+                                            start = slideScaledPxToDp(SlideTypography.SLIDE_PAD_HORIZONTAL_PX, fitted.scale).dp,
+                                            end = slideScaledPxToDp(SlideTypography.SLIDE_PAD_HORIZONTAL_PX, fitted.scale).dp,
+                                            top = slideScaledPxToDp(SlideTypography.SLIDE_PAD_TOP_PX, fitted.scale).dp,
+                                            bottom = slideScaledPxToDp(SlideTypography.SLIDE_PAD_BOTTOM_PX, fitted.scale).dp,
+                                        ),
+                                ) {
+                                    SlideContentLayout(
+                                        slide = slide,
+                                        slideScale = fitted.scale,
+                                        version = version,
+                                        fetchFile = fetchFile,
+                                        textColor = slideText,
+                                        mutedColor = slideMuted,
+                                        accentColor = slideAccent,
+                                        surfaceColor = slideSurface,
+                                        lineColor = slideLine,
+                                        onLinkClick = onLinkClick,
+                                    )
+                                }
+                            }
+                        }
+                        if (slide.elements.isNotEmpty()) {
+                            SlideElementsOverlay(
+                                elements = slide.elements,
+                                slideScale = fitted.scale,
+                                version = version,
+                                fetchFile = fetchFile,
+                                textColor = slideText,
+                                mutedColor = slideMuted,
+                                accentColor = slideAccent,
+                                surfaceColor = slideSurface,
+                                lineColor = slideLine,
+                                onLinkClick = onLinkClick,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildSlideAnnotatedText(
+    text: String,
+    linkColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+): AnnotatedString {
+    val matches = findSlideTextLinks(text)
+    if (matches.isEmpty()) return AnnotatedString(text)
+    val linkStyle = SpanStyle(
+        color = linkColor,
+        textDecoration = TextDecoration.Underline,
+    )
+    return buildAnnotatedString {
+        var cursor = 0
+        for (match in matches) {
+            if (match.start > cursor) {
+                append(text.substring(cursor, match.start))
+            }
+            if (onLinkClick != null) {
+                pushLink(
+                    LinkAnnotation.Url(
+                        url = match.url,
+                        styles = TextLinkStyles(style = linkStyle),
+                        linkInteractionListener = { onLinkClick(match.url) },
+                    ),
+                )
+                append(match.url)
+                pop()
+            } else {
+                pushStyle(linkStyle)
+                append(match.url)
+                pop()
+            }
+            cursor = match.endExclusive
+        }
+        if (cursor < text.length) {
+            append(text.substring(cursor))
+        }
+    }
+}
+
+@Composable
+private fun SlideText(
+    text: String,
+    sizePx: Float,
+    slideScale: Float,
+    lineHeightMultiplier: Float,
+    color: Color,
+    linkColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight = FontWeight.Normal,
+    fontStyle: FontStyle = FontStyle.Normal,
+    textAlign: TextAlign = TextAlign.Start,
+    overflow: TextOverflow = TextOverflow.Visible,
+) {
+    val fontSizeDp = slideScaledFontDp(sizePx, slideScale)
+    val lineHeightDp = slideScaledLineHeightDp(sizePx, slideScale, lineHeightMultiplier)
+    if (fontSizeDp <= 0f || lineHeightDp <= 0f) return
+    val latestOnLinkClick = rememberUpdatedState(onLinkClick)
+    val annotated = remember(text, linkColor, onLinkClick != null) {
+        buildSlideAnnotatedText(
+            text = text,
+            linkColor = linkColor,
+            onLinkClick = if (onLinkClick != null) { url -> latestOnLinkClick.value?.invoke(url) } else null,
+        )
+    }
+    Text(
+        text = annotated,
+        style = TextStyle(
+            fontSize = fontSizeDp.sp,
+            lineHeight = lineHeightDp.sp,
+            fontWeight = fontWeight,
+            fontStyle = fontStyle,
+            color = color,
+            textAlign = textAlign,
+            platformStyle = SlidePlatformTextStyle,
+            lineHeightStyle = SlideLineHeightStyle,
+        ),
+        softWrap = true,
+        overflow = overflow,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun SlideHeadingText(
+    title: String,
+    slideScale: Float,
+    textColor: Color,
+    accentColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+    placedInBox: Boolean = false,
+) {
+    val minHeightDp = if (placedInBox) 0.dp else slideScaledPxToDp(SlideTypography.TITLE_MIN_HEIGHT_PX, slideScale).dp
+    val bottomGapDp = if (placedInBox) 0.dp else slideScaledPxToDp(SlideTypography.TITLE_MARGIN_BOTTOM_PX, slideScale).dp
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeightDp)
+            .padding(bottom = bottomGapDp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        SlideText(
+            text = title,
+            sizePx = SlideTypography.LAYOUT_TITLE_PX,
+            slideScale = slideScale,
+            lineHeightMultiplier = SlideTypography.TITLE_LINE_HEIGHT,
+            color = textColor,
+            linkColor = accentColor,
+            onLinkClick = onLinkClick,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun SlideBulletsList(
+    bullets: List<Slide.Bullet>,
+    slideScale: Float,
+    textColor: Color,
+    mutedColor: Color,
+    accentColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val itemGapDp = (slideScaledFontDp(SlideTypography.LAYOUT_BULLET_PX, slideScale) * 0.45f).dp
+    val subTopGapDp = (slideScaledFontDp(SlideTypography.LAYOUT_SUB_BULLET_PX, slideScale) * 0.3f).dp
+    val markerWidthDp = (slideScaledFontDp(SlideTypography.LAYOUT_BULLET_PX, slideScale) * 1.1f).dp
+    val subMarkerWidthDp = (slideScaledFontDp(SlideTypography.LAYOUT_SUB_BULLET_PX, slideScale) * 1.1f).dp
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(itemGapDp),
+    ) {
+        bullets.forEach { b ->
+            Column {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    SlideText(
+                        text = "•",
+                        sizePx = SlideTypography.LAYOUT_BULLET_PX,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.BULLET_LINE_HEIGHT,
+                        color = accentColor,
+                        linkColor = accentColor,
+                        onLinkClick = null,
+                        modifier = Modifier.width(markerWidthDp),
+                    )
+                    SlideText(
+                        text = b.text,
+                        sizePx = SlideTypography.LAYOUT_BULLET_PX,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.BULLET_LINE_HEIGHT,
+                        color = textColor,
+                        linkColor = accentColor,
+                        onLinkClick = onLinkClick,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (b.bullets.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.padding(start = markerWidthDp, top = subTopGapDp),
+                        verticalArrangement = Arrangement.spacedBy(subTopGapDp),
+                    ) {
+                        b.bullets.forEach { sub ->
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                SlideText(
+                                    text = "◦",
+                                    sizePx = SlideTypography.LAYOUT_SUB_BULLET_PX,
+                                    slideScale = slideScale,
+                                    lineHeightMultiplier = SlideTypography.BULLET_LINE_HEIGHT,
+                                    color = accentColor,
+                                    linkColor = accentColor,
+                                    onLinkClick = null,
+                                    modifier = Modifier.width(subMarkerWidthDp),
+                                )
+                                SlideText(
+                                    text = sub,
+                                    sizePx = SlideTypography.LAYOUT_SUB_BULLET_PX,
+                                    slideScale = slideScale,
+                                    lineHeightMultiplier = SlideTypography.BULLET_LINE_HEIGHT,
+                                    color = mutedColor,
+                                    linkColor = accentColor,
+                                    onLinkClick = onLinkClick,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlideColumnContent(
+    column: Slide.Column,
+    slideScale: Float,
+    textColor: Color,
+    mutedColor: Color,
+    accentColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.COLUMN_GAP_PX, slideScale).dp),
+    ) {
+        column.heading?.let {
+            SlideText(
+                text = it,
+                sizePx = SlideTypography.LAYOUT_COLUMN_HEADING_PX,
+                slideScale = slideScale,
+                lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                color = textColor,
+                linkColor = accentColor,
+                onLinkClick = onLinkClick,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        column.text?.let {
+            SlideText(
+                text = it,
+                sizePx = SlideTypography.LAYOUT_COLUMN_TEXT_PX,
+                slideScale = slideScale,
+                lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                color = textColor,
+                linkColor = accentColor,
+                onLinkClick = onLinkClick,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        column.bullets?.let {
+            SlideBulletsList(
+                bullets = it,
+                slideScale = slideScale,
+                textColor = textColor,
+                mutedColor = mutedColor,
+                accentColor = accentColor,
+                onLinkClick = onLinkClick,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * Renders a slide table (both `Slide.Layout.Table` and freeform `SlideElement.Table`) using
+ * desktop proportional cell font size, 1.3x line height, 0.35em/0.6em padding, equal-height rows,
+ * and full multi-line wrapping with no ellipsis truncation.
+ */
+@Composable
+private fun SlideTableContent(
+    rows: List<List<String>>,
+    headerRow: Boolean,
+    fontSizePx: Float,
+    slideScale: Float,
+    textColor: Color,
+    accentColor: Color,
+    surfaceColor: Color,
+    lineColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colCount = rows.maxOfOrNull { it.size } ?: 0
+    if (rows.isEmpty() || colCount == 0) return
+    val fontDp = slideScaledTableFontDp(fontSizePx, slideScale)
+    if (fontDp <= 0f) return
+    val padH = (fontDp * 0.6f).dp
+    val padV = (fontDp * 0.35f).dp
+    val borderDp = slideScaledPxToDp(1f, slideScale).coerceAtLeast(0.5f).dp
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .border(borderDp, lineColor),
+    ) {
+        rows.forEachIndexed { rowIdx, row ->
+            if (rowIdx > 0) {
+                HorizontalDivider(color = lineColor, thickness = borderDp)
+            }
+            val isHeader = headerRow && rowIdx == 0
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .background(if (isHeader) surfaceColor else Color.Transparent),
+            ) {
+                for (c in 0 until colCount) {
+                    if (c > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .width(borderDp)
+                                .background(lineColor),
+                        )
+                    }
+                    val cellText = row.getOrNull(c).orEmpty()
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = padH, vertical = padV),
+                        contentAlignment = Alignment.TopStart,
+                    ) {
+                        SlideText(
+                            text = cellText,
+                            sizePx = fontSizePx,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.TABLE_LINE_HEIGHT,
+                            color = textColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            fontWeight = if (isHeader) FontWeight.Bold else FontWeight.Normal,
+                            overflow = TextOverflow.Clip,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlideBoxedContentLayout(
+    slide: Slide,
+    slideScale: Float,
+    version: Int,
+    fetchFile: suspend (Int, String) -> ByteArray,
+    textColor: Color,
+    mutedColor: Color,
+    accentColor: Color,
+    surfaceColor: Color,
+    lineColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+) {
+    @Composable
+    fun PlacedBox(key: String, content: @Composable () -> Unit) {
+        val box: SlideBox = slide.boxes[key] ?: return
+        Box(
+            modifier = Modifier
+                .offset(
+                    x = slideScaledPxToDp(box.x.toFloat(), slideScale).dp,
+                    y = slideScaledPxToDp(box.y.toFloat(), slideScale).dp,
+                )
+                .size(
+                    width = slideScaledPxToDp(box.w.toFloat(), slideScale).coerceAtLeast(1f).dp,
+                    height = slideScaledPxToDp(box.h.toFloat(), slideScale).coerceAtLeast(1f).dp,
+                ),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            content()
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        when (val l = slide.layout) {
+            is Slide.Layout.Title -> {
+                PlacedBox("title") {
+                    Column(verticalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.COVER_GAP_PX, slideScale).dp)) {
+                        Box(
+                            Modifier
+                                .width(slideScaledPxToDp(SlideTypography.ACCENT_WIDTH_PX, slideScale).dp)
+                                .height(slideScaledPxToDp(SlideTypography.ACCENT_HEIGHT_PX, slideScale).dp)
+                                .background(accentColor),
+                        )
+                        SlideText(
+                            text = l.title,
+                            sizePx = SlideTypography.LAYOUT_COVER_TITLE_PX,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.DISPLAY_LINE_HEIGHT,
+                            color = textColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                l.subtitle?.let { sub ->
+                    PlacedBox("subtitle") {
+                        SlideText(
+                            text = sub,
+                            sizePx = SlideTypography.LAYOUT_SUBTITLE_PX,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                            color = mutedColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            is Slide.Layout.Section -> {
+                PlacedBox("title") {
+                    Column(verticalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.COVER_GAP_PX, slideScale).dp)) {
+                        Box(
+                            Modifier
+                                .width(slideScaledPxToDp(SlideTypography.ACCENT_WIDTH_PX, slideScale).dp)
+                                .height(slideScaledPxToDp(SlideTypography.ACCENT_HEIGHT_PX, slideScale).dp)
+                                .background(accentColor),
+                        )
+                        SlideText(
+                            text = l.title,
+                            sizePx = SlideTypography.LAYOUT_SECTION_TITLE_PX,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.DISPLAY_LINE_HEIGHT,
+                            color = textColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                l.subtitle?.let { sub ->
+                    PlacedBox("subtitle") {
+                        SlideText(
+                            text = sub,
+                            sizePx = SlideTypography.LAYOUT_SUBTITLE_PX,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                            color = mutedColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            is Slide.Layout.Bullets -> {
+                PlacedBox("title") {
+                    SlideHeadingText(l.title, slideScale, textColor, accentColor, onLinkClick, placedInBox = true)
+                }
+                PlacedBox("bullets") {
+                    SlideBulletsList(l.bullets, slideScale, textColor, mutedColor, accentColor, onLinkClick, Modifier.fillMaxWidth())
+                }
+                l.image?.let { img ->
+                    PlacedBox("image") {
+                        SlideArtifactImage(
+                            path = img,
+                            alt = l.alt,
+                            version = version,
+                            fetchFile = fetchFile,
+                            surfaceColor = surfaceColor,
+                            mutedColor = mutedColor,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+            }
+            is Slide.Layout.TwoColumn -> {
+                l.title?.let { t ->
+                    PlacedBox("title") {
+                        SlideHeadingText(t, slideScale, textColor, accentColor, onLinkClick, placedInBox = true)
+                    }
+                }
+                PlacedBox("left") {
+                    SlideColumnContent(l.left, slideScale, textColor, mutedColor, accentColor, onLinkClick, Modifier.fillMaxWidth())
+                }
+                PlacedBox("right") {
+                    SlideColumnContent(l.right, slideScale, textColor, mutedColor, accentColor, onLinkClick, Modifier.fillMaxWidth())
+                }
+            }
+            is Slide.Layout.Image -> {
+                l.title?.let { t ->
+                    PlacedBox("title") {
+                        SlideHeadingText(t, slideScale, textColor, accentColor, onLinkClick, placedInBox = true)
+                    }
+                }
+                PlacedBox("image") {
+                    SlideArtifactImage(
+                        path = l.image,
+                        alt = l.alt,
+                        version = version,
+                        fetchFile = fetchFile,
+                        surfaceColor = surfaceColor,
+                        mutedColor = mutedColor,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                l.caption?.let { cap ->
+                    PlacedBox("caption") {
+                        SlideText(
+                            text = cap,
+                            sizePx = SlideTypography.LAYOUT_CAPTION_PX,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                            color = mutedColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            is Slide.Layout.Quote -> {
+                PlacedBox("quote") {
+                    SlideText(
+                        text = "“${l.quote}”",
+                        sizePx = SlideTypography.LAYOUT_QUOTE_PX,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.QUOTE_LINE_HEIGHT,
+                        color = textColor,
+                        linkColor = accentColor,
+                        onLinkClick = onLinkClick,
+                        fontStyle = FontStyle.Italic,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                l.attribution?.let { attr ->
+                    PlacedBox("attribution") {
+                        SlideText(
+                            text = "— $attr",
+                            sizePx = SlideTypography.LAYOUT_ATTRIBUTION_PX,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                            color = mutedColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            is Slide.Layout.Stats -> {
+                l.title?.let { t ->
+                    PlacedBox("title") {
+                        SlideHeadingText(t, slideScale, textColor, accentColor, onLinkClick, placedInBox = true)
+                    }
+                }
+                PlacedBox("stats") {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        l.stats.forEach { st ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.STAT_GAP_PX, slideScale).dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                SlideText(
+                                    text = st.value,
+                                    sizePx = SlideTypography.LAYOUT_STAT_VALUE_PX,
+                                    slideScale = slideScale,
+                                    lineHeightMultiplier = SlideTypography.STAT_VALUE_LINE_HEIGHT,
+                                    color = accentColor,
+                                    linkColor = accentColor,
+                                    onLinkClick = onLinkClick,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                st.label?.let { label ->
+                                    SlideText(
+                                        text = label,
+                                        sizePx = SlideTypography.LAYOUT_STAT_LABEL_PX,
+                                        slideScale = slideScale,
+                                        lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                                        color = mutedColor,
+                                        linkColor = accentColor,
+                                        onLinkClick = onLinkClick,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            is Slide.Layout.Table -> {
+                l.title?.let { t ->
+                    PlacedBox("title") {
+                        SlideHeadingText(t, slideScale, textColor, accentColor, onLinkClick, placedInBox = true)
+                    }
+                }
+                PlacedBox("table") {
+                    val allRows = buildList {
+                        if (l.columns.isNotEmpty()) add(l.columns)
+                        addAll(l.rows)
+                    }
+                    SlideTableContent(
+                        rows = allRows,
+                        headerRow = l.columns.isNotEmpty(),
+                        fontSizePx = slideTableFontPx(null, l.rows.size, isElementTable = false),
+                        slideScale = slideScale,
+                        textColor = textColor,
+                        accentColor = accentColor,
+                        surfaceColor = surfaceColor,
+                        lineColor = lineColor,
+                        onLinkClick = onLinkClick,
+                    )
+                }
+            }
+            Slide.Layout.Blank -> Unit
+        }
     }
 }
 
 @Composable
 private fun SlideContentLayout(
     slide: Slide,
+    slideScale: Float,
+    version: Int,
+    fetchFile: suspend (Int, String) -> ByteArray,
     textColor: Color,
     mutedColor: Color,
     accentColor: Color,
     surfaceColor: Color,
     lineColor: Color,
+    onLinkClick: ((String) -> Unit)?,
 ) {
     when (val l = slide.layout) {
         is Slide.Layout.Title -> {
             Column(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(
+                    slideScaledPxToDp(SlideTypography.COVER_GAP_PX, slideScale).dp,
+                    Alignment.CenterVertically,
+                ),
             ) {
-                Box(Modifier.width(36.dp).height(3.dp).background(accentColor, CircleShape))
-                Spacer(Modifier.height(10.dp))
-                Text(text = l.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = textColor, lineHeight = 25.sp)
+                Box(
+                    Modifier
+                        .width(slideScaledPxToDp(SlideTypography.ACCENT_WIDTH_PX, slideScale).dp)
+                        .height(slideScaledPxToDp(SlideTypography.ACCENT_HEIGHT_PX, slideScale).dp)
+                        .background(accentColor),
+                )
+                SlideText(
+                    text = l.title,
+                    sizePx = SlideTypography.LAYOUT_COVER_TITLE_PX,
+                    slideScale = slideScale,
+                    lineHeightMultiplier = SlideTypography.DISPLAY_LINE_HEIGHT,
+                    color = textColor,
+                    linkColor = accentColor,
+                    onLinkClick = onLinkClick,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 l.subtitle?.let {
-                    Spacer(Modifier.height(6.dp))
-                    Text(text = it, fontSize = 13.sp, color = mutedColor, lineHeight = 18.sp)
+                    SlideText(
+                        text = it,
+                        sizePx = SlideTypography.LAYOUT_SUBTITLE_PX,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                        color = mutedColor,
+                        linkColor = accentColor,
+                        onLinkClick = onLinkClick,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
         is Slide.Layout.Section -> {
             Column(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(
+                    slideScaledPxToDp(SlideTypography.COVER_GAP_PX, slideScale).dp,
+                    Alignment.CenterVertically,
+                ),
             ) {
-                Box(Modifier.width(28.dp).height(3.dp).background(accentColor, CircleShape))
-                Spacer(Modifier.height(8.dp))
-                Text(text = l.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = textColor)
+                Box(
+                    Modifier
+                        .width(slideScaledPxToDp(SlideTypography.ACCENT_WIDTH_PX, slideScale).dp)
+                        .height(slideScaledPxToDp(SlideTypography.ACCENT_HEIGHT_PX, slideScale).dp)
+                        .background(accentColor),
+                )
+                SlideText(
+                    text = l.title,
+                    sizePx = SlideTypography.LAYOUT_SECTION_TITLE_PX,
+                    slideScale = slideScale,
+                    lineHeightMultiplier = SlideTypography.DISPLAY_LINE_HEIGHT,
+                    color = textColor,
+                    linkColor = accentColor,
+                    onLinkClick = onLinkClick,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 l.subtitle?.let {
-                    Spacer(Modifier.height(5.dp))
-                    Text(text = it, fontSize = 12.sp, color = mutedColor)
+                    SlideText(
+                        text = it,
+                        sizePx = SlideTypography.LAYOUT_SUBTITLE_PX,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                        color = mutedColor,
+                        linkColor = accentColor,
+                        onLinkClick = onLinkClick,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
         is Slide.Layout.Bullets -> {
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(text = l.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textColor, maxLines = 2)
-                l.bullets.take(6).forEach { b ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("•", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Column {
-                            Text(text = b.text, fontSize = 11.5.sp, color = textColor, lineHeight = 15.sp)
-                            b.bullets.take(2).forEach { sub ->
-                                Text(text = "◦ $sub", fontSize = 10.sp, color = mutedColor, lineHeight = 13.sp)
-                            }
-                        }
+            Column(modifier = Modifier.fillMaxSize()) {
+                SlideHeadingText(l.title, slideScale, textColor, accentColor, onLinkClick)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.BODY_GAP_PX, slideScale).dp),
+                ) {
+                    SlideBulletsList(
+                        bullets = l.bullets,
+                        slideScale = slideScale,
+                        textColor = textColor,
+                        mutedColor = mutedColor,
+                        accentColor = accentColor,
+                        onLinkClick = onLinkClick,
+                        modifier = Modifier.weight(1f),
+                    )
+                    l.image?.let { img ->
+                        SlideArtifactImage(
+                            path = img,
+                            alt = l.alt,
+                            version = version,
+                            fetchFile = fetchFile,
+                            surfaceColor = surfaceColor,
+                            mutedColor = mutedColor,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
                     }
                 }
             }
         }
         is Slide.Layout.TwoColumn -> {
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                l.title?.let { Text(text = it, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textColor, maxLines = 1) }
-                Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    listOf(l.left, l.right).forEach { col ->
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            col.heading?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textColor) }
-                            col.text?.let { Text(it, fontSize = 10.5.sp, color = mutedColor, lineHeight = 14.sp) }
-                            col.bullets?.take(4)?.forEach { b ->
-                                Text("• ${b.text}", fontSize = 10.sp, color = textColor, lineHeight = 13.sp)
-                            }
-                        }
-                    }
+            Column(modifier = Modifier.fillMaxSize()) {
+                l.title?.let { SlideHeadingText(it, slideScale, textColor, accentColor, onLinkClick) }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.BODY_GAP_PX, slideScale).dp),
+                ) {
+                    SlideColumnContent(l.left, slideScale, textColor, mutedColor, accentColor, onLinkClick, Modifier.weight(1f))
+                    SlideColumnContent(l.right, slideScale, textColor, mutedColor, accentColor, onLinkClick, Modifier.weight(1f))
                 }
             }
         }
         is Slide.Layout.Image -> {
             Column(
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                l.title?.let {
-                    Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textColor, modifier = Modifier.fillMaxWidth())
-                }
-                Box(
+                l.title?.let { SlideHeadingText(it, slideScale, textColor, accentColor, onLinkClick) }
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(surfaceColor),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.FIGURE_GAP_PX, slideScale).dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        KettuIconView(icon = KettuIcon.Image, size = 22.dp, tint = mutedColor)
-                        Text(l.alt.ifBlank { l.image }, fontSize = 10.sp, color = mutedColor, maxLines = 1)
+                    SlideArtifactImage(
+                        path = l.image,
+                        alt = l.alt,
+                        version = version,
+                        fetchFile = fetchFile,
+                        surfaceColor = surfaceColor,
+                        mutedColor = mutedColor,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                    l.caption?.let {
+                        SlideText(
+                            text = it,
+                            sizePx = SlideTypography.LAYOUT_CAPTION_PX,
+                            slideScale = slideScale,
+                            lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                            color = mutedColor,
+                            linkColor = accentColor,
+                            onLinkClick = onLinkClick,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
-                l.caption?.let { Text(it, fontSize = 10.sp, color = mutedColor, textAlign = TextAlign.Center) }
             }
         }
         is Slide.Layout.Quote -> {
             Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = slideScaledPxToDp(SlideTypography.QUOTE_MARGIN_X_PX, slideScale).dp),
+                verticalArrangement = Arrangement.spacedBy(
+                    slideScaledPxToDp(SlideTypography.QUOTE_GAP_PX, slideScale).dp,
+                    Alignment.CenterVertically,
+                ),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(
+                SlideText(
                     text = "“${l.quote}”",
-                    fontSize = 15.sp,
-                    fontStyle = FontStyle.Italic,
+                    sizePx = SlideTypography.LAYOUT_QUOTE_PX,
+                    slideScale = slideScale,
+                    lineHeightMultiplier = SlideTypography.QUOTE_LINE_HEIGHT,
                     color = textColor,
+                    linkColor = accentColor,
+                    onLinkClick = onLinkClick,
+                    fontStyle = FontStyle.Italic,
                     textAlign = TextAlign.Center,
-                    lineHeight = 20.sp,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 l.attribution?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(text = "— $it", fontSize = 11.sp, color = mutedColor)
+                    SlideText(
+                        text = "— $it",
+                        sizePx = SlideTypography.LAYOUT_ATTRIBUTION_PX,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                        color = mutedColor,
+                        linkColor = accentColor,
+                        onLinkClick = onLinkClick,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
         is Slide.Layout.Stats -> {
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                l.title?.let { Text(it, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = textColor) }
+            Column(modifier = Modifier.fillMaxSize()) {
+                l.title?.let { SlideHeadingText(it, slideScale, textColor, accentColor, onLinkClick) }
                 Row(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    l.stats.take(4).forEach { st ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
-                            Text(st.value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = accentColor, maxLines = 1)
-                            st.label?.let { Text(it, fontSize = 10.sp, color = mutedColor, textAlign = TextAlign.Center, maxLines = 2) }
+                    l.stats.forEach { st ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(slideScaledPxToDp(SlideTypography.STAT_GAP_PX, slideScale).dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            SlideText(
+                                text = st.value,
+                                sizePx = SlideTypography.LAYOUT_STAT_VALUE_PX,
+                                slideScale = slideScale,
+                                lineHeightMultiplier = SlideTypography.STAT_VALUE_LINE_HEIGHT,
+                                color = accentColor,
+                                linkColor = accentColor,
+                                onLinkClick = onLinkClick,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            st.label?.let {
+                                SlideText(
+                                    text = it,
+                                    sizePx = SlideTypography.LAYOUT_STAT_LABEL_PX,
+                                    slideScale = slideScale,
+                                    lineHeightMultiplier = SlideTypography.BASE_LINE_HEIGHT,
+                                    color = mutedColor,
+                                    linkColor = accentColor,
+                                    onLinkClick = onLinkClick,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
         is Slide.Layout.Table -> {
-            Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                l.title?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textColor) }
-                Column(modifier = Modifier.border(0.5.dp, lineColor)) {
-                    Row(modifier = Modifier.background(surfaceColor).padding(4.dp)) {
-                        l.columns.forEach { col ->
-                            Text(col, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textColor, modifier = Modifier.weight(1f), maxLines = 1)
-                        }
+            Column(modifier = Modifier.fillMaxSize()) {
+                l.title?.let { SlideHeadingText(it, slideScale, textColor, accentColor, onLinkClick) }
+                val allRows = buildList {
+                    if (l.columns.isNotEmpty()) add(l.columns)
+                    addAll(l.rows)
+                }
+                SlideTableContent(
+                    rows = allRows,
+                    headerRow = l.columns.isNotEmpty(),
+                    fontSizePx = slideTableFontPx(null, l.rows.size, isElementTable = false),
+                    slideScale = slideScale,
+                    textColor = textColor,
+                    accentColor = accentColor,
+                    surfaceColor = surfaceColor,
+                    lineColor = lineColor,
+                    onLinkClick = onLinkClick,
+                )
+            }
+        }
+        Slide.Layout.Blank -> Unit
+    }
+}
+
+@Composable
+private fun SlideArtifactImage(
+    path: String,
+    alt: String?,
+    version: Int,
+    fetchFile: suspend (Int, String) -> ByteArray,
+    surfaceColor: Color,
+    mutedColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var bytes by remember(version, path) { mutableStateOf<ByteArray?>(null) }
+    var failed by remember(version, path) { mutableStateOf(false) }
+
+    LaunchedEffect(version, path) {
+        if (path.isBlank()) {
+            failed = true
+            return@LaunchedEffect
+        }
+        runCatching { fetchFile(version, path) }
+            .onSuccess { data ->
+                if (data.isNotEmpty()) bytes = data else failed = true
+            }
+            .onFailure { failed = true }
+    }
+
+    Box(
+        modifier = modifier.background(surfaceColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bytes != null) {
+            val request = remember(context, bytes, version, path) {
+                ImageRequest.Builder(context)
+                    .data(bytes)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = alt?.takeIf { it.isNotBlank() } ?: path,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(4.dp),
+            ) {
+                if (!failed) {
+                    DotMatrix(size = 10.dp, color = mutedColor, animated = true)
+                } else {
+                    KettuIconView(icon = KettuIcon.Image, size = 18.dp, tint = mutedColor)
+                    Text(
+                        text = alt?.takeIf { it.isNotBlank() } ?: path,
+                        fontSize = 9.sp,
+                        color = mutedColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Renders freeform `elements` scaled strictly proportionally by `slideScale` (`1280x720` or `960x720`). */
+@Composable
+private fun SlideElementsOverlay(
+    elements: List<SlideElement>,
+    slideScale: Float,
+    version: Int,
+    fetchFile: suspend (Int, String) -> ByteArray,
+    textColor: Color,
+    mutedColor: Color,
+    accentColor: Color,
+    surfaceColor: Color,
+    lineColor: Color,
+    onLinkClick: ((String) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.clipToBounds()) {
+        elements.forEach { el ->
+            val leftDp = slideScaledPxToDp(el.x.toFloat(), slideScale).dp
+            val topDp = slideScaledPxToDp(el.y.toFloat(), slideScale).dp
+            val widthDp = slideScaledPxToDp(el.w.toFloat(), slideScale).coerceAtLeast(1f).dp
+            val heightDp = slideScaledPxToDp(el.h.toFloat(), slideScale).coerceAtLeast(1f).dp
+            val boxMod = Modifier
+                .offset(x = leftDp, y = topDp)
+                .size(width = widthDp, height = heightDp)
+
+            when (el) {
+                is SlideElement.Shape -> {
+                    val fillColor = parseArtifactHexColor(el.fill)
+                    val strokeColor = parseArtifactHexColor(el.line)
+                    val isLine = el.shape.equals("line", ignoreCase = true)
+                    val isEllipse = el.shape.equals("ellipse", ignoreCase = true)
+                    val isRoundRect = el.shape.equals("round-rect", ignoreCase = true)
+                    val shape = when {
+                        isEllipse -> CircleShape
+                        isRoundRect -> RoundedCornerShape(
+                            slideScaledPxToDp((min(el.w, el.h) / 6.0).toFloat(), slideScale).coerceAtLeast(0f).dp,
+                        )
+                        else -> RoundedCornerShape(0.dp)
                     }
-                    l.rows.take(5).forEach { row ->
-                        HorizontalDivider(color = lineColor, thickness = 0.5.dp)
-                        Row(modifier = Modifier.padding(4.dp)) {
-                            row.forEach { cell ->
-                                Text(cell, fontSize = 9.5.sp, color = textColor, modifier = Modifier.weight(1f), maxLines = 1)
+                    if (isLine) {
+                        Box(
+                            modifier = boxMod.background(strokeColor ?: fillColor ?: textColor),
+                        )
+                    } else {
+                        val sizePx = slideElementTextFontPx(el.size)
+                        val fontDp = slideScaledFontDp(sizePx, slideScale)
+                        Box(
+                            modifier = boxMod
+                                .clip(shape)
+                                .then(if (fillColor != null) Modifier.background(fillColor) else Modifier)
+                                .then(
+                                    if (strokeColor != null) {
+                                        Modifier.border(
+                                            slideScaledPxToDp(1.5f, slideScale).coerceAtLeast(0.5f).dp,
+                                            strokeColor,
+                                            shape,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(
+                                    horizontal = (fontDp * 0.4f).dp,
+                                    vertical = (fontDp * 0.2f).dp,
+                                ),
+                            contentAlignment = slideElementAlignment(el.align, el.valign, defaultCenter = true),
+                        ) {
+                            val label = el.text?.takeIf { it.isNotBlank() }
+                            if (label != null) {
+                                SlideElementTextBlock(
+                                    rawText = label,
+                                    bullets = el.bullets == true,
+                                    sizePx = sizePx,
+                                    slideScale = slideScale,
+                                    bold = el.bold == true,
+                                    italic = el.italic == true,
+                                    color = parseArtifactHexColor(el.color) ?: textColor,
+                                    accentColor = accentColor,
+                                    align = el.align ?: "center",
+                                    onLinkClick = onLinkClick,
+                                )
                             }
                         }
                     }
+                }
+                is SlideElement.Text -> {
+                    val sizePx = slideElementTextFontPx(el.size)
+                    Box(
+                        modifier = boxMod,
+                        contentAlignment = slideElementAlignment(el.align, el.valign, defaultCenter = false),
+                    ) {
+                        SlideElementTextBlock(
+                            rawText = el.text,
+                            bullets = el.bullets == true,
+                            sizePx = sizePx,
+                            slideScale = slideScale,
+                            bold = el.bold == true,
+                            italic = el.italic == true,
+                            color = parseArtifactHexColor(el.color) ?: textColor,
+                            accentColor = accentColor,
+                            align = el.align,
+                            onLinkClick = onLinkClick,
+                        )
+                    }
+                }
+                is SlideElement.Image -> {
+                    SlideArtifactImage(
+                        path = el.image,
+                        alt = el.alt,
+                        version = version,
+                        fetchFile = fetchFile,
+                        surfaceColor = surfaceColor,
+                        mutedColor = mutedColor,
+                        modifier = boxMod,
+                    )
+                }
+                is SlideElement.Table -> {
+                    val tableFontPx = slideTableFontPx(
+                        explicitSizePx = el.size,
+                        rowCount = el.rows.size,
+                        isElementTable = true,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .offset(x = leftDp, y = topDp)
+                            .width(widthDp)
+                            .heightIn(min = heightDp),
+                        contentAlignment = Alignment.TopStart,
+                    ) {
+                        SlideTableContent(
+                            rows = el.rows,
+                            headerRow = el.rows.size > 1,
+                            fontSizePx = tableFontPx,
+                            slideScale = slideScale,
+                            textColor = textColor,
+                            accentColor = accentColor,
+                            surfaceColor = surfaceColor,
+                            lineColor = lineColor,
+                            onLinkClick = onLinkClick,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun slideElementAlignment(align: String?, valign: String?, defaultCenter: Boolean): Alignment {
+    val h = align?.lowercase() ?: if (defaultCenter) "center" else "left"
+    val v = valign?.lowercase() ?: if (defaultCenter) "middle" else "top"
+    return when (v) {
+        "middle", "center" -> when (h) {
+            "center" -> Alignment.Center
+            "right" -> Alignment.CenterEnd
+            else -> Alignment.CenterStart
+        }
+        "bottom" -> when (h) {
+            "center" -> Alignment.BottomCenter
+            "right" -> Alignment.BottomEnd
+            else -> Alignment.BottomStart
+        }
+        else -> when (h) {
+            "center" -> Alignment.TopCenter
+            "right" -> Alignment.TopEnd
+            else -> Alignment.TopStart
+        }
+    }
+}
+
+@Composable
+private fun SlideElementTextBlock(
+    rawText: String,
+    bullets: Boolean,
+    sizePx: Float,
+    slideScale: Float,
+    bold: Boolean,
+    italic: Boolean,
+    color: Color,
+    accentColor: Color,
+    align: String?,
+    onLinkClick: ((String) -> Unit)?,
+) {
+    val textAlign = when (align?.lowercase()) {
+        "center" -> TextAlign.Center
+        "right" -> TextAlign.End
+        else -> TextAlign.Start
+    }
+    val weight = if (bold) FontWeight.Bold else FontWeight.Normal
+    val style = if (italic) FontStyle.Italic else FontStyle.Normal
+
+    if (!bullets) {
+        SlideText(
+            text = rawText,
+            sizePx = sizePx,
+            slideScale = slideScale,
+            lineHeightMultiplier = SlideTypography.ELEMENT_TEXT_LINE_HEIGHT,
+            color = color,
+            linkColor = accentColor,
+            onLinkClick = onLinkClick,
+            fontWeight = weight,
+            fontStyle = style,
+            textAlign = textAlign,
+            overflow = TextOverflow.Visible,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
+
+    val fontDp = slideScaledFontDp(sizePx, slideScale)
+    val itemGapDp = (fontDp * 0.45f).dp
+    val markerWidthDp = (fontDp * 1.1f).dp
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(itemGapDp),
+    ) {
+        rawText.lines().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isNotEmpty()) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    SlideText(
+                        text = "•",
+                        sizePx = sizePx,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.BULLET_LINE_HEIGHT,
+                        color = accentColor,
+                        linkColor = accentColor,
+                        onLinkClick = null,
+                        fontWeight = weight,
+                        modifier = Modifier.width(markerWidthDp),
+                    )
+                    SlideText(
+                        text = trimmed,
+                        sizePx = sizePx,
+                        slideScale = slideScale,
+                        lineHeightMultiplier = SlideTypography.BULLET_LINE_HEIGHT,
+                        color = color,
+                        linkColor = accentColor,
+                        onLinkClick = onLinkClick,
+                        fontWeight = weight,
+                        fontStyle = style,
+                        textAlign = textAlign,
+                        overflow = TextOverflow.Visible,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -2280,6 +4375,7 @@ private fun canvasNoteColor(color: CanvasNote.NoteColor, isDark: Boolean): Color
 
 @Composable
 private fun InteractiveCanvasArtifactView(
+    artifactId: String,
     document: CanvasDocument,
     layout: CanvasLayout,
     version: Int,
@@ -2643,6 +4739,8 @@ private fun InteractiveCanvasArtifactView(
                         if (!placed.page.blank && !pageFile.isNullOrBlank() && idx in livePageIndices) {
                             key(placed.page.id ?: pageFile) {
                                 CanvasFramePreviewWebView(
+                                    hostId = host.id,
+                                    artifactId = artifactId,
                                     version = version,
                                     pageFile = pageFile,
                                     pageWidthCss = placed.page.width.toInt().coerceAtLeast(64),
@@ -2926,6 +5024,8 @@ private fun InteractiveCanvasArtifactView(
         val activeFocusFile = activeFocusPlaced?.page?.file
         if (activeFocusIdx != null && activeFocusPlaced != null && !activeFocusFile.isNullOrBlank()) {
             CanvasFocusedPageOverlay(
+                hostId = host.id,
+                artifactId = artifactId,
                 version = version,
                 placed = activeFocusPlaced,
                 pageIndex = activeFocusIdx,
@@ -3108,6 +5208,8 @@ private class CanvasScaledWebContainer(
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 private fun CanvasFramePreviewWebView(
+    hostId: String,
+    artifactId: String,
     version: Int,
     pageFile: String,
     pageWidthCss: Int,
@@ -3119,6 +5221,7 @@ private fun CanvasFramePreviewWebView(
 ) {
     val density = LocalDensity.current
     val cleanPath = pageFile.trimStart('/').ifEmpty { ArtifactPaths.ENTRY }
+    val sandboxHost = remember(hostId, artifactId) { artifactSandboxHost(hostId, artifactId) }
     var html by remember(version, cleanPath) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(version, cleanPath) {
@@ -3137,7 +5240,9 @@ private fun CanvasFramePreviewWebView(
         return
     }
 
-    val pageUrl = remember(version, cleanPath) { buildArtifactSandboxUrl(version, cleanPath) }
+    val pageUrl = remember(sandboxHost, version, cleanPath) {
+        buildArtifactSandboxUrl(sandboxHost, version, cleanPath)
+    }
     val preparedHtml = remember(rawHtml, pageWidthCss) {
         prepareCanvasFramePreviewHtml(rawHtml = rawHtml, pageWidthCss = pageWidthCss)
     }
@@ -3153,6 +5258,7 @@ private fun CanvasFramePreviewWebView(
     val mainDocRef = remember {
         AtomicReference(
             ArtifactMainDocumentState(
+                sandboxHost = sandboxHost,
                 version = version,
                 entryPath = cleanPath,
                 htmlBytes = preparedHtml.toByteArray(Charsets.UTF_8),
@@ -3161,6 +5267,7 @@ private fun CanvasFramePreviewWebView(
     }
     mainDocRef.set(
         ArtifactMainDocumentState(
+            sandboxHost = sandboxHost,
             version = version,
             entryPath = cleanPath,
             htmlBytes = preparedHtml.toByteArray(Charsets.UTF_8),
@@ -3185,24 +5292,18 @@ private fun CanvasFramePreviewWebView(
                     isClickable = false
                     isFocusable = false
                     isFocusableInTouchMode = false
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        cacheMode = WebSettings.LOAD_NO_CACHE
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        @Suppress("DEPRECATION")
-                        allowFileAccessFromFileURLs = false
-                        @Suppress("DEPRECATION")
-                        allowUniversalAccessFromFileURLs = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
+                    settings.applyKettuSandboxDefaults(
+                        javaScriptEnabled = true,
+                        domStorageEnabled = true,
+                        blockNetworkLoads = false,
+                        allowFileAccess = false,
+                        allowFileAccessFromFileURLs = false,
+                        useWideViewPort = true,
+                        loadWithOverviewMode = true,
                         // 允许内部应用 overview/initialScale 缩放，同时禁用缩放控件并透传所有手势
-                        setSupportZoom(true)
-                        builtInZoomControls = false
-                        displayZoomControls = false
-                    }
+                        supportZoom = true,
+                        builtInZoomControls = false,
+                    )
                     isVerticalScrollBarEnabled = false
                     isHorizontalScrollBarEnabled = false
                     setInitialScale(surface.initialScalePercent)
@@ -3216,7 +5317,10 @@ private fun CanvasFramePreviewWebView(
                                 val plan = planArtifactIntercept(
                                     scheme = uri.scheme,
                                     host = uri.host,
+                                    port = uri.port,
+                                    userInfo = uri.userInfo,
                                     encodedPath = uri.encodedPath,
+                                    expectedHost = snapshot.sandboxHost,
                                     expectedVersion = snapshot.version,
                                     expectedEntryPath = snapshot.entryPath,
                                 )
@@ -3293,7 +5397,7 @@ private fun CanvasFramePreviewWebView(
             },
             update = { container ->
                 container.applyPreviewScale(renderedWidthPx, renderedHeightPx)
-                val key = "$renderRecoveryNonce|$version|$cleanPath|${surface.widthPx}x${surface.heightPx}|${preparedHtml.hashCode()}"
+                val key = "$renderRecoveryNonce|$sandboxHost|$version|$cleanPath|${surface.widthPx}x${surface.heightPx}|${preparedHtml.hashCode()}"
                 if (loadedKey != key) {
                     loadedKey = key
                     container.webView.setInitialScale(surface.initialScalePercent)
@@ -3312,6 +5416,8 @@ private fun CanvasFramePreviewWebView(
 /** 画布单页全屏聚焦交互视图（完整沙箱 WebView，支持交互点击、上下页切换与返回画布）。 */
 @Composable
 private fun CanvasFocusedPageOverlay(
+    hostId: String,
+    artifactId: String,
     version: Int,
     placed: sh.kettu.kit.model.PlacedPage,
     pageIndex: Int,
@@ -3420,6 +5526,8 @@ private fun CanvasFocusedPageOverlay(
             }
         } else {
             SandboxedArtifactWebView(
+                hostId = hostId,
+                artifactId = artifactId,
                 html = contentHtml,
                 version = version,
                 desktopView = placed.page.width > 520.0,
@@ -3482,10 +5590,11 @@ private fun VersionsBottomSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .heightIn(max = 360.dp)
+                    .sheetProtectedBody(),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                items(versions, key = { it.version }) { ver ->
+                items(LazyListKeyUtils.deduplicateByKey(versions) { it.version }, key = { it.version }) { ver ->
                     val selected = ver.version == shownVersion
                     val authorSummary = ver.author?.let { host.sessionSummary(it) }
                     Row(
@@ -3678,7 +5787,8 @@ private fun CommentsBottomSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 360.dp),
+                    .heightIn(max = 360.dp)
+                    .sheetProtectedBody(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (threads.isEmpty()) {
@@ -3691,7 +5801,8 @@ private fun CommentsBottomSheet(
                         )
                     }
                 }
-                itemsIndexed(openThreads, key = { _, t -> t.id }) { idx, thread ->
+                val uniqueOpenThreads = LazyListKeyUtils.deduplicateByKey(openThreads) { it.id }
+                itemsIndexed(uniqueOpenThreads, key = { _, t -> "open:${t.id}" }) { idx, thread ->
                     CommentThreadRow(
                         host = host,
                         thread = thread,
@@ -3725,11 +5836,12 @@ private fun CommentsBottomSheet(
                     )
                 }
                 if (showResolved) {
-                    itemsIndexed(resolvedThreads, key = { _, t -> "res_${t.id}" }) { idx, thread ->
+                    val uniqueResolvedThreads = LazyListKeyUtils.deduplicateByKey(resolvedThreads) { it.id }
+                    itemsIndexed(uniqueResolvedThreads, key = { _, t -> "res:${t.id}" }) { idx, thread ->
                         CommentThreadRow(
                             host = host,
                             thread = thread,
-                            number = openThreads.size + idx + 1,
+                            number = uniqueOpenThreads.size + idx + 1,
                             replying = false,
                             replyDraft = "",
                             onReplyDraftChange = {},
@@ -3887,10 +5999,27 @@ private fun CommentsBottomSheet(
                                     version = headVersion,
                                     threads = pendingThreads,
                                 )
-                                runCatching {
-                                    host.client.queue(selectedSession.id, listOf(UserContent.Text(promptText)))
-                                    host.client.markSent(artifactId, pendingThreads.map { it.id }, selectedSession.id)
+                                val sentThreadIds = pendingThreads.map { it.id }
+                                suspend fun arrived() {
+                                    host.client.markSent(artifactId, sentThreadIds, selectedSession.id)
                                     onRefreshComments()
+                                }
+                                runCatching {
+                                    host.sendOnce.send(
+                                        place = "comments",
+                                        to = selectedSession.id,
+                                        sent = listOf(
+                                            ArtifactComments.sent(artifactId, title, headVersion, pendingThreads),
+                                        ),
+                                        arrived = { runCatching { arrived() } },
+                                    ) { requestId ->
+                                        host.client.queue(
+                                            selectedSession.id,
+                                            listOf(UserContent.Text(promptText)),
+                                            requestId = requestId,
+                                        )
+                                    }
+                                    arrived()
                                 }.onSuccess {
                                     app.showToast(
                                         message = KettuStrings.t("Sent to session"),
@@ -3898,7 +6027,7 @@ private fun CommentsBottomSheet(
                                         onAction = { onOpenSession(selectedSession.id) },
                                     )
                                 }.onFailure {
-                                    app.showToast(it.message ?: KettuStrings.t("Failed"))
+                                    app.showToast(host.sendFailureWords(it) ?: KettuStrings.t("Failed"))
                                 }
                                 sending = false
                             }
@@ -4101,6 +6230,7 @@ private fun ShareBottomSheet(
 ) {
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val hostUi by host.state.collectAsState()
     val cloudEnabled = hostUi.cloudEnabled && (app.account.workspace == null || sharing?.kettu?.account != null)
@@ -4116,8 +6246,11 @@ private fun ShareBottomSheet(
     }
     var chosenTarget by remember(availableTargets) { mutableStateOf(availableTargets.firstOrNull() ?: SharingTarget.KETTU) }
     var chosenAccess by remember { mutableStateOf(ShareAccess.PRIVATE) }
+    var publishCode by remember(artifactId) { mutableStateOf("") }
+    var editCode by remember(page?.id, page?.code) { mutableStateOf(page?.code.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
+    var codeCopied by remember { mutableStateOf(false) }
     var visitors by remember { mutableStateOf<Int?>(null) }
     var confirmUnpublish by remember { mutableStateOf(false) }
 
@@ -4137,7 +6270,15 @@ private fun ShareBottomSheet(
             runCatching { block() }
                 .onSuccess { onSharingUpdated(it) }
                 .onFailure { err ->
-                    val msg = if (err is SharingFailureException) err.detailMessage ?: err.reason else err.message
+                    val msg = if (err is SharingFailureException) {
+                        if (err.reason == "invalid_code") {
+                            KettuStrings.t("Use 4–16 letters (A–Z) and numbers (0–9).")
+                        } else {
+                            err.detailMessage ?: err.reason
+                        }
+                    } else {
+                        err.message
+                    }
                     app.showToast(msg ?: KettuStrings.t("Something went wrong. Try again."))
                 }
             busy = false
@@ -4242,41 +6383,142 @@ private fun ShareBottomSheet(
                     )
                 }
 
-                // 访问码方块与重置
+                // Editable custom access code & one-click regenerate
                 if (page.access == ShareAccess.CODE && !page.code.isNullOrBlank()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(text = KettuStrings.t("Access code"), style = KettuType.rowTitle, color = colors.ink)
-                        Spacer(Modifier.weight(1f))
+                    val activeCode = page.code!!
+                    val normalizedEdit = ShareAccessCode.normalize(editCode)
+                    val parsedEdit = ShareAccessCode.parse(editCode)
+                    val editDirty = normalizedEdit != activeCode
+                    val editInvalid = editDirty && parsedEdit == null
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.clickable {
-                                clipboard.setText(AnnotatedString(page.code!!))
-                                app.showToast(KettuStrings.t("Copied"))
-                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            page.code!!.forEach { ch ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = 26.dp, height = 30.dp)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .background(colors.subtle),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(text = ch.toString(), style = KettuType.mono, color = colors.ink)
-                                }
+                            Text(text = KettuStrings.t("Access code"), style = KettuType.section, color = colors.ink3)
+                            if (!locked) {
+                                KettuButton(
+                                    text = KettuStrings.t("Regenerate"),
+                                    style = KettuButtonStyle.Ghost,
+                                    compact = true,
+                                    enabled = !busy,
+                                    onClick = { runShare { host.client.newShareCode(artifactId) } },
+                                )
                             }
                         }
-                        KettuButton(
-                            text = KettuStrings.t("New code"),
-                            style = KettuButtonStyle.Subtle,
-                            compact = true,
-                            enabled = !locked,
-                            onClick = { runShare { host.client.newShareCode(artifactId) } },
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.subtle)
+                                .border(
+                                    width = if (editInvalid) 1.dp else 0.5.dp,
+                                    color = if (editInvalid) colors.dangerStrong else colors.line,
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            KettuIconView(icon = KettuIcon.Key, size = 16.dp, tint = colors.ink3)
+                            if (locked) {
+                                Text(
+                                    text = activeCode,
+                                    style = KettuType.code,
+                                    color = colors.ink,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (editCode.isEmpty()) {
+                                        Text(
+                                            text = KettuStrings.t("4–16 letters or numbers"),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = editCode,
+                                        onValueChange = { next ->
+                                            if (next.length <= ShareAccessCode.MAX_LENGTH) editCode = next
+                                        },
+                                        singleLine = true,
+                                        enabled = !busy,
+                                        textStyle = KettuType.code.copy(color = colors.ink),
+                                        cursorBrush = SolidColor(colors.control),
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.None,
+                                            autoCorrectEnabled = false,
+                                            keyboardType = KeyboardType.Ascii,
+                                            imeAction = ImeAction.Done,
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = {
+                                                if (editDirty && parsedEdit != null && !busy) {
+                                                    runShare { host.client.setShareCode(artifactId, parsedEdit) }
+                                                }
+                                            },
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                            if (!locked && editDirty) {
+                                KettuButton(
+                                    text = KettuStrings.t("Save"),
+                                    style = KettuButtonStyle.Subtle,
+                                    compact = true,
+                                    enabled = !busy && parsedEdit != null,
+                                    onClick = {
+                                        val valid = parsedEdit ?: return@KettuButton
+                                        runShare { host.client.setShareCode(artifactId, valid) }
+                                    },
+                                )
+                            } else {
+                                Text(
+                                    text = if (codeCopied) KettuStrings.t("Copied") else KettuStrings.t("Copy"),
+                                    style = KettuType.buttonSmall,
+                                    color = if (codeCopied) colors.success else colors.control,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            copySensitiveText(context, "share-code", activeCode)
+                                            codeCopied = true
+                                            scope.launch {
+                                                delay(2000L)
+                                                codeCopied = false
+                                            }
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        if (editInvalid) {
+                            Text(
+                                text = KettuStrings.t("Use 4–16 letters (A–Z) and numbers (0–9)."),
+                                style = KettuType.facts,
+                                color = colors.dangerStrong,
+                            )
+                        } else if (!locked) {
+                            Text(
+                                text = KettuStrings.t("4–16 letters or numbers, case-insensitive."),
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                            )
+                        }
+                        if (page.codeLocked) {
+                            Text(
+                                text = KettuStrings.t(
+                                    "Too many wrong codes were entered, so the page takes none for now. A new code lets people in again.",
+                                ),
+                                style = KettuType.facts,
+                                color = colors.warning,
+                            )
+                        }
                     }
                 }
 
@@ -4352,6 +6594,14 @@ private fun ShareBottomSheet(
                     color = colors.ink3,
                 )
             } else {
+                val trimmedPublishCode = publishCode.trim()
+                val parsedPublishCode = if (trimmedPublishCode.isEmpty()) null else ShareAccessCode.parse(trimmedPublishCode)
+                val publishCodeInvalid =
+                    chosenTarget == SharingTarget.KETTU &&
+                        chosenAccess == ShareAccess.CODE &&
+                        trimmedPublishCode.isNotEmpty() &&
+                        parsedPublishCode == null
+
                 if (availableTargets.size > 1) {
                     KettuSegmentedControl(
                         options = availableTargets.map {
@@ -4367,8 +6617,81 @@ private fun ShareBottomSheet(
                     ShareAccessCards(
                         selected = chosenAccess,
                         enabled = !busy,
-                        onSelect = { chosenAccess = it },
+                        onSelect = { next ->
+                            chosenAccess = next
+                            if (next != ShareAccess.CODE) publishCode = ""
+                        },
                     )
+                    if (chosenAccess == ShareAccess.CODE) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(text = KettuStrings.t("Access code"), style = KettuType.section, color = colors.ink3)
+                                KettuButton(
+                                    text = KettuStrings.t("Random"),
+                                    style = KettuButtonStyle.Ghost,
+                                    compact = true,
+                                    enabled = !busy,
+                                    onClick = { publishCode = ShareAccessCode.random() },
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.subtle)
+                                    .border(
+                                        width = if (publishCodeInvalid) 1.dp else 0.5.dp,
+                                        color = if (publishCodeInvalid) colors.dangerStrong else colors.line,
+                                        shape = RoundedCornerShape(12.dp),
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KettuIconView(icon = KettuIcon.Key, size = 16.dp, tint = colors.ink3)
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (publishCode.isEmpty()) {
+                                        Text(
+                                            text = KettuStrings.t("Leave blank for random"),
+                                            style = KettuType.facts,
+                                            color = colors.ink3,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = publishCode,
+                                        onValueChange = { next ->
+                                            if (next.length <= ShareAccessCode.MAX_LENGTH) publishCode = next
+                                        },
+                                        singleLine = true,
+                                        enabled = !busy,
+                                        textStyle = KettuType.code.copy(color = colors.ink),
+                                        cursorBrush = SolidColor(colors.control),
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.None,
+                                            autoCorrectEnabled = false,
+                                            keyboardType = KeyboardType.Ascii,
+                                            imeAction = ImeAction.Done,
+                                        ),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = when {
+                                    publishCodeInvalid -> KettuStrings.t("Use 4–16 letters (A–Z) and numbers (0–9).")
+                                    trimmedPublishCode.isEmpty() ->
+                                        KettuStrings.t("Leave blank for a random 4-character code, or enter 4–16 letters or numbers.")
+                                    else -> KettuStrings.t("4–16 letters or numbers, case-insensitive.")
+                                },
+                                style = KettuType.facts,
+                                color = if (publishCodeInvalid) colors.dangerStrong else colors.ink3,
+                            )
+                        }
+                    }
                 } else {
                     Text(
                         text = KettuStrings.t("Pages on Cloudflare are public: anyone with the link can open them."),
@@ -4378,14 +6701,20 @@ private fun ShareBottomSheet(
                 }
                 KettuButton(
                     text = if (busy) KettuStrings.t("Publishing…") else KettuStrings.t("Publish"),
-                    enabled = !busy,
+                    enabled = !busy && !publishCodeInvalid,
                     onClick = {
+                        if (publishCodeInvalid) return@KettuButton
                         runShare {
                             host.client.publish(
                                 id = artifactId,
                                 version = headVersion ?: shownVersion,
                                 access = chosenAccess,
                                 target = chosenTarget,
+                                code = if (chosenTarget == SharingTarget.KETTU && chosenAccess == ShareAccess.CODE) {
+                                    parsedPublishCode
+                                } else {
+                                    null
+                                },
                             )
                         }
                     },

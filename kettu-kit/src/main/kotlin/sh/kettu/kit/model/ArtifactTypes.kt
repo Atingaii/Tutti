@@ -40,12 +40,31 @@ import kotlin.math.round
 // Artifact 摘要、版本、内容、评论、画布文档与分享（1:1 对照 Artifact*.swift / CanvasDocument.swift / Sharing.swift）
 // ============================================================================
 
-/** Artifact 视觉分类，对应桌面端卡片图标与配色。 */
+/** Visual artifact category matching desktop card icons and colors. */
 enum class ArtifactKind(val rawValue: String) {
     WEB("web"),
     CANVAS("canvas"),
     DOCUMENT("document"),
     SLIDES("slides"),
+    SHEET("sheet"),
+    DIAGRAM("diagram"),
+    UNKNOWN("unknown");
+
+    companion object {
+        /**
+         * Resolves a wire kind/type string outside the known viewer set as [UNKNOWN].
+         * Missing or blank values fall back to [WEB] for compatibility with older hosts.
+         */
+        fun fromWireKind(raw: String?, isCanvas: Boolean = false): ArtifactKind {
+            val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return if (isCanvas) CANVAS else WEB
+            return when (trimmed) {
+                WEB.rawValue -> if (isCanvas) CANVAS else WEB
+                CANVAS.rawValue -> CANVAS
+                else -> ArtifactTypeName.fromRaw(trimmed)?.kind ?: UNKNOWN
+            }
+        }
+    }
 }
 
 /** Office file linked to an artifact when opened from a project document or deck. */
@@ -82,11 +101,17 @@ data class ArtifactSummary(
     val isImported: Boolean get() = sessionId == Artifacts.NO_SESSION
 
     val kind: ArtifactKind
-        get() = when (type) {
-            "document" -> ArtifactKind.DOCUMENT
-            "slides" -> ArtifactKind.SLIDES
-            else -> if (isCanvas) ArtifactKind.CANVAS else ArtifactKind.WEB
+        get() {
+            val rawType = type?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return if (isCanvas) ArtifactKind.CANVAS else ArtifactKind.WEB
+            return ArtifactTypeName.fromRaw(rawType)?.kind ?: ArtifactKind.UNKNOWN
         }
+
+    /** True when the host named a typed artifact this build does not know how to display. */
+    val isUnknownType: Boolean get() = kind == ArtifactKind.UNKNOWN
+
+    /** Declared type identifier when [isUnknownType] is true; null otherwise. */
+    val unknownTypeName: String? get() = if (isUnknownType) type?.trim()?.takeIf { it.isNotEmpty() } else null
 
     /**
      * Resolves the real filesystem path on the host for "Copy path" (never the artifact title).
@@ -170,6 +195,24 @@ data class ArtifactContent(
 
     /** 是否为多文件画布文档（`canvas.json`）。 */
     val isCanvasDocument: Boolean get() = files.any { it.path == ArtifactPaths.CANVAS }
+
+    /**
+     * Whether this build has no viewer for this version: either its declared type/format is outside
+     * [ArtifactTypeName], or a host omitted the unrecognized type leaving neither `canvas.json`
+     * nor `index.html`. Legacy responses with `type == null` and an empty `files` list stay web.
+     */
+    val isUnknown: Boolean
+        get() {
+            val declared = type
+            if (declared != null) {
+                val known = ArtifactTypeName.fromRaw(declared.name)
+                return known == null || known.format != declared.format
+            }
+            return !isCanvasDocument && !has(ArtifactPaths.ENTRY)
+        }
+
+    /** Declared type identifier when [isUnknown] is true and the host named one. */
+    val unknownTypeName: String? get() = if (isUnknown) type?.name?.trim()?.takeIf { it.isNotEmpty() } else null
 }
 
 /** 主机推送的 Artifact 相关事件。 */
@@ -731,6 +774,10 @@ object ArtifactComments {
         ).joinToString("\n\n")
     }
 
+    /** What a [prompt] about these comments says, without the mark that is new in each one. */
+    fun sent(artifactId: String, title: String, version: Int, threads: List<CommentThread>): String =
+        prompt(artifactId, title, version, threads, mark = "")
+
     fun boundary(): String {
         val bytes = ByteArray(8)
         RANDOM.nextBytes(bytes)
@@ -803,20 +850,42 @@ object ArtifactComments {
 // 类型化内容：Document / Slides（对照 ArtifactContentTypes.swift）
 // ============================================================================
 
-/** Kettu 内置专用查看器支持的 Artifact 类型名。 */
+/** Built-in artifact type names with dedicated native viewers. */
 enum class ArtifactTypeName(val rawValue: String) {
     DOCUMENT("document"),
-    SLIDES("slides");
+    SLIDES("slides"),
+    SHEET("sheet"),
+    DIAGRAM("diagram");
 
     val format: Int get() = 1
     val entry: String
         get() = when (this) {
             DOCUMENT -> "document.md"
             SLIDES -> "slides.json"
+            SHEET -> "workbook.json"
+            DIAGRAM -> DiagramLimits.FILE_NAME
         }
+
+    val kind: ArtifactKind
+        get() = when (this) {
+            DOCUMENT -> ArtifactKind.DOCUMENT
+            SLIDES -> ArtifactKind.SLIDES
+            SHEET -> ArtifactKind.SHEET
+            DIAGRAM -> ArtifactKind.DIAGRAM
+        }
+
+    companion object {
+        /** Every typed artifact name this build has a viewer for, advertised to hosts. */
+        val knownRawValues: List<String> = entries.map { it.rawValue }
+
+        fun fromRaw(raw: String?): ArtifactTypeName? {
+            if (raw.isNullOrBlank()) return null
+            return entries.firstOrNull { it.rawValue == raw }
+        }
+    }
 }
 
-/** 演示文稿（`slides.json`）。 */
+/** Slide presentation (`slides.json`). */
 @Serializable
 data class SlideDeck(
     val title: String? = null,
@@ -824,10 +893,14 @@ data class SlideDeck(
     val aspect: String? = null,
     val slides: List<Slide> = emptyList(),
 ) {
-    @Serializable
-    enum class Theme {
-        @SerialName("light") LIGHT,
-        @SerialName("dark") DARK,
+    @Serializable(with = SlideDeckThemeSerializer::class)
+    enum class Theme(val rawValue: String) {
+        @SerialName("light") LIGHT("light"),
+        @SerialName("dark") DARK("dark");
+
+        companion object {
+            fun fromRaw(raw: String?): Theme = if (raw == "dark") DARK else LIGHT
+        }
     }
 
     val size: Pair<Double, Double> get() = if (aspect == "4:3") 960.0 to 720.0 else 1280.0 to 720.0
@@ -837,10 +910,88 @@ data class SlideDeck(
     }
 }
 
-/** 演示文稿单页。 */
+private object SlideDeckThemeSerializer : KSerializer<SlideDeck.Theme> {
+    override val descriptor = PrimitiveSerialDescriptor("SlideDeckTheme", PrimitiveKind.STRING)
+    override fun serialize(encoder: Encoder, value: SlideDeck.Theme) = encoder.encodeString(value.rawValue)
+    override fun deserialize(decoder: Decoder): SlideDeck.Theme = SlideDeck.Theme.fromRaw(decoder.decodeString())
+}
+
+/** Position and size on a slide in slide coordinate pixels (`1280x720` or `960x720`). */
+@Serializable
+data class SlideBox(
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+    val w: Double = 0.0,
+    val h: Double = 0.0,
+)
+
+/** Freeform element placed on a slide over or instead of layout parts. */
+sealed class SlideElement {
+    abstract val x: Double
+    abstract val y: Double
+    abstract val w: Double
+    abstract val h: Double
+
+    data class Text(
+        override val x: Double,
+        override val y: Double,
+        override val w: Double,
+        override val h: Double,
+        val text: String,
+        val role: String? = null,
+        val size: Double? = null,
+        val bold: Boolean? = null,
+        val italic: Boolean? = null,
+        val color: String? = null,
+        val align: String? = null,
+        val valign: String? = null,
+        val bullets: Boolean? = null,
+    ) : SlideElement()
+
+    data class Image(
+        override val x: Double,
+        override val y: Double,
+        override val w: Double,
+        override val h: Double,
+        val image: String,
+        val alt: String? = null,
+    ) : SlideElement()
+
+    data class Shape(
+        override val x: Double,
+        override val y: Double,
+        override val w: Double,
+        override val h: Double,
+        val shape: String,
+        val fill: String? = null,
+        val line: String? = null,
+        val text: String? = null,
+        val size: Double? = null,
+        val bold: Boolean? = null,
+        val italic: Boolean? = null,
+        val color: String? = null,
+        val align: String? = null,
+        val valign: String? = null,
+        val bullets: Boolean? = null,
+    ) : SlideElement()
+
+    data class Table(
+        override val x: Double,
+        override val y: Double,
+        override val w: Double,
+        override val h: Double,
+        val rows: List<List<String>>,
+        val size: Double? = null,
+    ) : SlideElement()
+}
+
+/** Single slide inside a [SlideDeck]. */
 @Serializable(with = SlideSerializer::class)
 data class Slide(
     val layout: Layout,
+    val notes: String? = null,
+    val boxes: Map<String, SlideBox> = emptyMap(),
+    val elements: List<SlideElement> = emptyList(),
 ) {
     sealed class Layout {
         data class Title(val title: String, val subtitle: String? = null) : Layout()
@@ -851,6 +1002,7 @@ data class Slide(
         data class Quote(val quote: String, val attribution: String? = null) : Layout()
         data class Stats(val title: String? = null, val stats: List<Stat>) : Layout()
         data class Table(val title: String? = null, val columns: List<String>, val rows: List<List<String>>) : Layout()
+        data object Blank : Layout()
     }
 
     @Serializable(with = SlideBulletSerializer::class)
@@ -873,10 +1025,15 @@ data class Slide(
     )
 
     val images: List<String>
-        get() = when (layout) {
-            is Layout.Bullets -> listOfNotNull(layout.image)
-            is Layout.Image -> listOf(layout.image)
-            else -> emptyList()
+        get() = buildList {
+            when (layout) {
+                is Layout.Bullets -> layout.image?.let(::add)
+                is Layout.Image -> add(layout.image)
+                else -> Unit
+            }
+            elements.forEach { el ->
+                if (el is SlideElement.Image && el.image.isNotBlank()) add(el.image)
+            }
         }
 }
 
@@ -915,42 +1072,134 @@ private object SlideSerializer : KSerializer<Slide> {
     override fun deserialize(decoder: Decoder): Slide {
         val jsonDecoder = decoder as? JsonDecoder ?: throw SerializationException("Slide 仅支持 JSON")
         val obj = jsonDecoder.decodeJsonElement() as? JsonObject ?: throw SerializationException("Slide 必须是对象")
-        val layout = when (val kind = obj.str("layout")) {
+        val layout = when (obj.str("layout")) {
             "title" -> Slide.Layout.Title(obj.str("title") ?: "", obj.str("subtitle"))
             "section" -> Slide.Layout.Section(obj.str("title") ?: "", obj.str("subtitle"))
             "bullets" -> Slide.Layout.Bullets(
                 title = obj.str("title") ?: "",
-                bullets = ModelJson.decodeFromJsonElement<List<Slide.Bullet>>(obj["bullets"] ?: JsonArray(emptyList())),
+                bullets = runCatching {
+                    ModelJson.decodeFromJsonElement<List<Slide.Bullet>>(obj["bullets"] ?: JsonArray(emptyList()))
+                }.getOrDefault(emptyList()),
                 image = obj.str("image"),
                 alt = obj.str("alt"),
             )
             "two-column" -> Slide.Layout.TwoColumn(
                 title = obj.str("title"),
-                left = ModelJson.decodeFromJsonElement<Slide.Column>(obj["left"] ?: JsonObject(emptyMap())),
-                right = ModelJson.decodeFromJsonElement<Slide.Column>(obj["right"] ?: JsonObject(emptyMap())),
+                left = runCatching {
+                    ModelJson.decodeFromJsonElement<Slide.Column>(obj["left"] ?: JsonObject(emptyMap()))
+                }.getOrDefault(Slide.Column()),
+                right = runCatching {
+                    ModelJson.decodeFromJsonElement<Slide.Column>(obj["right"] ?: JsonObject(emptyMap()))
+                }.getOrDefault(Slide.Column()),
             )
             "image" -> Slide.Layout.Image(
                 title = obj.str("title"),
-                image = obj.str("image") ?: throw SerializationException("缺少 image"),
+                image = obj.str("image") ?: "",
                 alt = obj.str("alt") ?: "",
                 caption = obj.str("caption"),
             )
             "quote" -> Slide.Layout.Quote(
-                quote = obj.str("quote") ?: throw SerializationException("缺少 quote"),
+                quote = obj.str("quote") ?: "",
                 attribution = obj.str("attribution"),
             )
             "stats" -> Slide.Layout.Stats(
                 title = obj.str("title"),
-                stats = ModelJson.decodeFromJsonElement<List<Slide.Stat>>(obj["stats"] ?: JsonArray(emptyList())),
+                stats = runCatching {
+                    ModelJson.decodeFromJsonElement<List<Slide.Stat>>(obj["stats"] ?: JsonArray(emptyList()))
+                }.getOrDefault(emptyList()),
             )
             "table" -> Slide.Layout.Table(
                 title = obj.str("title"),
-                columns = ModelJson.decodeFromJsonElement<List<String>>(obj["columns"] ?: JsonArray(emptyList())),
-                rows = ModelJson.decodeFromJsonElement<List<List<String>>>(obj["rows"] ?: JsonArray(emptyList())),
+                columns = runCatching {
+                    ModelJson.decodeFromJsonElement<List<String>>(obj["columns"] ?: JsonArray(emptyList()))
+                }.getOrDefault(emptyList()),
+                rows = runCatching {
+                    ModelJson.decodeFromJsonElement<List<List<String>>>(obj["rows"] ?: JsonArray(emptyList()))
+                }.getOrDefault(emptyList()),
             )
-            else -> throw SerializationException("未知 Slide 布局: $kind")
+            "blank" -> Slide.Layout.Blank
+            else -> Slide.Layout.Blank
         }
-        return Slide(layout)
+        val notes = obj.str("notes")
+        val boxes = LinkedHashMap<String, SlideBox>()
+        (obj["boxes"] as? JsonObject)?.forEach { (part, boxEl) ->
+            val bo = boxEl as? JsonObject ?: return@forEach
+            val x = bo.double("x") ?: return@forEach
+            val y = bo.double("y") ?: return@forEach
+            val w = bo.double("w") ?: return@forEach
+            val h = bo.double("h") ?: return@forEach
+            boxes[part] = SlideBox(x = x, y = y, w = w, h = h)
+        }
+        val elements = (obj["elements"] as? JsonArray)?.mapNotNull { el ->
+            parseSlideElement(el as? JsonObject)
+        }.orEmpty()
+        return Slide(layout = layout, notes = notes, boxes = boxes, elements = elements)
+    }
+
+    private fun parseSlideElement(obj: JsonObject?): SlideElement? {
+        if (obj == null) return null
+        val x = obj.double("x") ?: 0.0
+        val y = obj.double("y") ?: 0.0
+        val w = obj.double("w") ?: 0.0
+        val h = obj.double("h") ?: 0.0
+        return when (obj.str("type") ?: obj.str("kind")) {
+            "text" -> SlideElement.Text(
+                x = x,
+                y = y,
+                w = w,
+                h = h,
+                text = obj.str("text") ?: "",
+                role = obj.str("role"),
+                size = obj.double("size"),
+                bold = obj.bool("bold"),
+                italic = obj.bool("italic"),
+                color = obj.str("color"),
+                align = obj.str("align"),
+                valign = obj.str("valign"),
+                bullets = obj.bool("bullets"),
+            )
+            "image" -> SlideElement.Image(
+                x = x,
+                y = y,
+                w = w,
+                h = h,
+                image = obj.str("image") ?: return null,
+                alt = obj.str("alt"),
+            )
+            "shape" -> SlideElement.Shape(
+                x = x,
+                y = y,
+                w = w,
+                h = h,
+                shape = obj.str("shape") ?: "rect",
+                fill = obj.str("fill"),
+                line = obj.str("line"),
+                text = obj.str("text"),
+                size = obj.double("size"),
+                bold = obj.bool("bold"),
+                italic = obj.bool("italic"),
+                color = obj.str("color"),
+                align = obj.str("align"),
+                valign = obj.str("valign"),
+                bullets = obj.bool("bullets"),
+            )
+            "table" -> {
+                val rows = (obj["rows"] as? JsonArray)?.map { rowEl ->
+                    (rowEl as? JsonArray)?.map { cellEl ->
+                        (cellEl as? JsonPrimitive)?.content ?: ""
+                    }.orEmpty()
+                }.orEmpty()
+                SlideElement.Table(
+                    x = x,
+                    y = y,
+                    w = w,
+                    h = h,
+                    rows = rows,
+                    size = obj.double("size"),
+                )
+            }
+            else -> null
+        }
     }
 }
 
@@ -1419,6 +1668,31 @@ enum class ShareAccess(val rawValue: String) {
         fun fromRaw(raw: String?): ShareAccess =
             entries.firstOrNull { it.rawValue == raw } ?: PUBLIC
     }
+}
+
+/** Access code validation, normalization, and random generation matching the host contract. */
+object ShareAccessCode {
+    const val MIN_LENGTH: Int = 4
+    const val MAX_LENGTH: Int = 16
+    private const val RANDOM_ALPHABET: String = "23456789abcdefghjkmnpqrstuvwxyz"
+    private val PATTERN: Regex = Regex("^[a-z0-9]{4,16}$")
+
+    /** Trims outer whitespace and lowercases ASCII letters. */
+    fun normalize(raw: String): String = raw.trim().lowercase()
+
+    /** Validates and normalizes an access code; returns null when not 4–16 ASCII alphanumerics. */
+    fun parse(raw: String): String? {
+        val normalized = normalize(raw)
+        return normalized.takeIf { PATTERN.matches(it) }
+    }
+
+    /** Generates a 4-character random code without ambiguous characters (0/o/1/l/i). */
+    fun random(rng: java.security.SecureRandom = java.security.SecureRandom()): String =
+        buildString(MIN_LENGTH) {
+            repeat(MIN_LENGTH) {
+                append(RANDOM_ALPHABET[rng.nextInt(RANDOM_ALPHABET.length)])
+            }
+        }
 }
 
 private object ShareAccessSerializer : KSerializer<ShareAccess> {

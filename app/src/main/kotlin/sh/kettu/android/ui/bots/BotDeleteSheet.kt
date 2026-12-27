@@ -50,8 +50,11 @@ import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.rememberKettuHaptics
+import cn.sparkon.tutti.ui.common.sanitizeExportFileName
+import cn.sparkon.tutti.ui.common.writeExportFileSafely
 import sh.kettu.kit.model.BotExportResult
 import sh.kettu.kit.model.BotView
 import java.io.File
@@ -114,18 +117,32 @@ fun BotDeleteSheet(
         if (exporting || deleting || !host.isOnline) return
         exporting = true
         error = null
+        val fallbackStem = bot.handle.ifBlank { bot.id }.ifBlank { "bot-backup" }
         scope.launch {
             host.exportBot(bot.id)
                 .onSuccess { result ->
+                    val safeName = sanitizeExportFileName(
+                        rawName = result.fileName,
+                        extension = "zip",
+                        defaultStem = fallbackStem,
+                        lastSegmentOnly = true,
+                    )
                     pendingExport = result
                     runCatching {
-                        saveLauncher.launch(result.fileName.ifBlank { "${bot.handle.ifBlank { bot.id }}.zip" })
+                        saveLauncher.launch(safeName)
                     }.onFailure {
                         pendingExport = null
-                        shareBotExportZip(context, result)
-                        exported = true
+                        shareBotExportZip(context, result, fallbackStem = fallbackStem)
+                            .onSuccess {
+                                exported = true
+                                haptics.confirm()
+                                onToast(KettuStrings.t("Backup ready to share"))
+                            }
+                            .onFailure { err ->
+                                haptics.reject()
+                                error = err.message ?: KettuStrings.t("Couldn't save it")
+                            }
                         exporting = false
-                        onToast(KettuStrings.t("Backup ready to share"))
                     }
                 }
                 .onFailure { err ->
@@ -227,7 +244,10 @@ fun BotDeleteSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { keepSessions = !keepSessions }
+                        .kettuSwitchRow(
+                            checked = keepSessions,
+                            onCheckedChange = { keepSessions = it },
+                        )
                         .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -244,7 +264,7 @@ fun BotDeleteSheet(
                             color = colors.ink3,
                         )
                     }
-                    KettuSwitch(checked = keepSessions, onCheckedChange = { keepSessions = it })
+                    KettuSwitch(checked = keepSessions, onCheckedChange = { keepSessions = it }, decorative = true)
                 }
             }
 
@@ -318,17 +338,34 @@ private fun DeleteImpactRow(
     }
 }
 
-internal fun shareBotExportZip(context: Context, export: BotExportResult) {
-    runCatching {
-        val dir = File(context.cacheDir, "bot_exports").apply { mkdirs() }
-        val file = File(dir, export.fileName.ifBlank { "bot-backup.zip" })
-        file.writeBytes(export.bytes)
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/zip"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, export.fileName))
+internal fun writeBotExportZipFile(
+    dir: File,
+    fileName: String,
+    bytes: ByteArray,
+    fallbackStem: String = "bot-backup",
+): File = writeExportFileSafely(
+    dir = dir,
+    rawName = fileName,
+    extension = "zip",
+    defaultStem = fallbackStem,
+    bytes = bytes,
+    lastSegmentOnly = true,
+)
+
+internal suspend fun shareBotExportZip(
+    context: Context,
+    export: BotExportResult,
+    fallbackStem: String = "bot-backup",
+): Result<Unit> = runCatching {
+    val file = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "bot_exports")
+        writeBotExportZipFile(dir, export.fileName, export.bytes, fallbackStem = fallbackStem)
     }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "application/zip"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, file.name))
 }

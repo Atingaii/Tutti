@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -82,6 +84,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -90,6 +94,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,13 +113,21 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.OwnRelayDiscoveryStore
+import cn.sparkon.tutti.app.OwnRelayDiscoverySummary
 import cn.sparkon.tutti.app.RelayDisplay
 import cn.sparkon.tutti.app.YouSubPage
+import cn.sparkon.tutti.system.BiometricAuthOutcome
 import cn.sparkon.tutti.system.BiometricHelper
 import cn.sparkon.tutti.system.KettuAppIcon
 import cn.sparkon.tutti.system.OemLiveUpdates
+import cn.sparkon.tutti.system.failureForAuthOutcome
+import cn.sparkon.tutti.system.requiresUnlockToAllowExternally
+import cn.sparkon.tutti.app.MarketTabKind
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.AppearanceMode
 import cn.sparkon.tutti.theme.KettuBrandIcon
+import cn.sparkon.tutti.theme.KettuProtectedSurface
 import cn.sparkon.tutti.theme.previewDrawableRes
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -124,10 +137,15 @@ import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.theme.TextSizeStep
+import cn.sparkon.tutti.theme.displayedTextSizePercent
 import cn.sparkon.tutti.theme.ThemeFontPreference
 import cn.sparkon.tutti.theme.ThemePreviewColors
 import cn.sparkon.tutti.theme.rememberThemeStore
 import cn.sparkon.tutti.theme.tabular
+import cn.sparkon.tutti.ui.marketplace.BrokenThemeRecoveryCard
+import cn.sparkon.tutti.ui.marketplace.ThemeCardSwatch
+import cn.sparkon.tutti.ui.marketplace.ThemePresentation
+import sh.kettu.kit.model.KettuThemeMode
 import cn.sparkon.tutti.ui.common.AccountAvatar
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.ConcentricLimitRings
@@ -142,6 +160,7 @@ import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuStepSlider
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.LocalKettuHazeState
@@ -152,9 +171,15 @@ import cn.sparkon.tutti.ui.common.kettuHazeSource
 import cn.sparkon.tutti.ui.common.rememberKettuHazeState
 import cn.sparkon.tutti.ui.common.rememberLazyListScrolledState
 import cn.sparkon.tutti.ui.hosts.HostBanner
+import cn.sparkon.tutti.ui.main.LocalTabletDetailHasBack
+import cn.sparkon.tutti.ui.main.LocalTabletSidebarDocked
+import cn.sparkon.tutti.ui.main.LocalTabletSidebarOpen
+import cn.sparkon.tutti.ui.main.LocalTabletSidebarToggle
+import cn.sparkon.tutti.ui.main.TabletSidebarToggleButton
 import cn.sparkon.tutti.ui.hosts.OwnRelayDiscoverySetupSheet
 import cn.sparkon.tutti.ui.hosts.formatOwnRelayDiscoverySummary
 import cn.sparkon.tutti.ui.hosts.routePillColors
+import cn.sparkon.tutti.ui.usage.planPoolSubject
 import sh.kettu.kit.account.AccountClient
 import sh.kettu.kit.account.AccountStatus
 import sh.kettu.kit.account.SignInFailure
@@ -172,6 +197,7 @@ import sh.kettu.kit.remote.HostReach
 import sh.kettu.kit.remote.OwnRelay
 import sh.kettu.kit.remote.OwnRelayStatus
 import sh.kettu.kit.remote.Relay
+import sh.kettu.kit.remote.RelayGroup
 import sh.kettu.kit.remote.RelayHostSnapshot
 import sh.kettu.kit.remote.RelayPreference
 import sh.kettu.kit.remote.RelayRegionService
@@ -314,6 +340,10 @@ internal fun KettuAppIcon.localizedLabel(): String = if (KettuStrings.isChinese(
         KettuAppIcon.OrigamiSage -> "折纸松青"
         KettuAppIcon.OrigamiIndigo -> "折纸靛蓝"
         KettuAppIcon.OrigamiRose -> "折纸玫红"
+        KettuAppIcon.CurledWarm -> "卷尾暖橙"
+        KettuAppIcon.CurledNight -> "卷尾夜橙"
+        KettuAppIcon.CurledSnow -> "卷尾白狐"
+        KettuAppIcon.CurledInk -> "卷尾墨狐"
     }
 } else {
     label
@@ -447,12 +477,36 @@ internal fun SettingsTopBar(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                KettuGlassIconButton(
-                    icon = KettuIcon.Back,
-                    contentDescription = KettuStrings.t("Back"),
-                    onClick = onBack,
-                    badgeCutoutColor = surfaceColor,
-                )
+                val tabletSidebarToggle = LocalTabletSidebarToggle.current
+                val tabletSidebarOpen = LocalTabletSidebarOpen.current
+                val tabletSidebarDocked = LocalTabletSidebarDocked.current
+                val tabletDetailHasBack = LocalTabletDetailHasBack.current
+                if (tabletSidebarToggle != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        TabletSidebarToggleButton(
+                            isOpen = tabletSidebarOpen,
+                            onClick = tabletSidebarToggle,
+                        )
+                        if (!tabletSidebarDocked || tabletDetailHasBack) {
+                            KettuGlassIconButton(
+                                icon = KettuIcon.Back,
+                                contentDescription = KettuStrings.t("Back"),
+                                onClick = onBack,
+                                badgeCutoutColor = surfaceColor,
+                            )
+                        }
+                    }
+                } else {
+                    KettuGlassIconButton(
+                        icon = KettuIcon.Back,
+                        contentDescription = KettuStrings.t("Back"),
+                        onClick = onBack,
+                        badgeCutoutColor = surfaceColor,
+                    )
+                }
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -616,7 +670,131 @@ internal fun SettingsRowDivider(startIndent: Dp = 48.dp) {
     )
 }
 
-/** 标准设置行（左侧图标或自定义徽章 + 单/双行标题 + 右侧值/徽章 + 箭头或外链图标）。 */
+internal data class SettingsRowDualSlotBudgets(
+    val leftMaxWidth: Int,
+    val rightMaxWidth: Int,
+    val gapPx: Int,
+)
+
+internal const val SETTINGS_ROW_SHORTER_SLOT_MAX_FRACTION = 0.55f
+
+/**
+ * Allocates horizontal width budgets for a two-slot settings row (title/subtitle on the left,
+ * value/trailing on the right):
+ * - When both fit within `availableWidth - gapPx`, both receive at least their intrinsic widths
+ *   so neither truncates and they sit flush at opposite ends with zero waste.
+ * - When they conflict, the shorter side is preserved in full up to `shorterMaxFraction` (55%) of
+ *   the usable width and the longer side receives the entire remainder to ellipsize cleanly.
+ */
+internal fun computeSettingsRowDualSlotBudgets(
+    availableWidth: Int,
+    gapPx: Int,
+    leftIntrinsicWidth: Int,
+    rightIntrinsicWidth: Int,
+    shorterMaxFraction: Float = SETTINGS_ROW_SHORTER_SLOT_MAX_FRACTION,
+): SettingsRowDualSlotBudgets {
+    val total = availableWidth.coerceAtLeast(0)
+    if (total == 0) return SettingsRowDualSlotBudgets(0, 0, 0)
+    val left = leftIntrinsicWidth.coerceAtLeast(0)
+    val right = rightIntrinsicWidth.coerceAtLeast(0)
+    if (right == 0) return SettingsRowDualSlotBudgets(leftMaxWidth = total, rightMaxWidth = 0, gapPx = 0)
+    if (left == 0) return SettingsRowDualSlotBudgets(leftMaxWidth = 0, rightMaxWidth = total, gapPx = 0)
+
+    val effectiveGap = gapPx.coerceIn(0, total)
+    val usable = (total - effectiveGap).coerceAtLeast(0)
+    if (left + right <= usable) {
+        val slack = usable - left - right
+        val leftSlack = slack / 2
+        return SettingsRowDualSlotBudgets(
+            leftMaxWidth = left + leftSlack,
+            rightMaxWidth = right + (slack - leftSlack),
+            gapPx = effectiveGap,
+        )
+    }
+
+    val cap = (usable * shorterMaxFraction.coerceIn(0f, 1f)).toInt().coerceIn(0, usable)
+    return if (left <= right) {
+        val leftMax = left.coerceAtMost(cap)
+        SettingsRowDualSlotBudgets(
+            leftMaxWidth = leftMax,
+            rightMaxWidth = (usable - leftMax).coerceAtLeast(0),
+            gapPx = effectiveGap,
+        )
+    } else {
+        val rightMax = right.coerceAtMost(cap)
+        SettingsRowDualSlotBudgets(
+            leftMaxWidth = (usable - rightMax).coerceAtLeast(0),
+            rightMaxWidth = rightMax,
+            gapPx = effectiveGap,
+        )
+    }
+}
+
+@Composable
+private fun SettingsRowDualSlotLayout(
+    gap: Dp,
+    modifier: Modifier = Modifier,
+    left: @Composable () -> Unit,
+    right: @Composable () -> Unit,
+) {
+    Layout(
+        content = {
+            left()
+            Box(contentAlignment = Alignment.CenterEnd) {
+                right()
+            }
+        },
+        modifier = modifier,
+    ) { measurables, constraints ->
+        val leftMeasurable = measurables[0]
+        val rightMeasurable = measurables[1]
+        val gapPx = gap.roundToPx().coerceAtLeast(0)
+        val maxH = constraints.maxHeight
+
+        if (!constraints.hasBoundedWidth) {
+            val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+            val leftPlaceable = leftMeasurable.measure(childConstraints)
+            val rightPlaceable = rightMeasurable.measure(childConstraints)
+            val effectiveGap = if (leftPlaceable.width > 0 && rightPlaceable.width > 0) gapPx else 0
+            val width = (leftPlaceable.width + effectiveGap + rightPlaceable.width)
+                .coerceAtLeast(constraints.minWidth)
+            val height = maxOf(leftPlaceable.height, rightPlaceable.height)
+                .coerceIn(constraints.minHeight, maxH)
+            return@Layout layout(width, height) {
+                leftPlaceable.placeRelative(0, (height - leftPlaceable.height) / 2)
+                rightPlaceable.placeRelative(
+                    (width - rightPlaceable.width).coerceAtLeast(0),
+                    (height - rightPlaceable.height) / 2,
+                )
+            }
+        }
+
+        val totalWidth = constraints.maxWidth
+        val budgets = computeSettingsRowDualSlotBudgets(
+            availableWidth = totalWidth,
+            gapPx = gapPx,
+            leftIntrinsicWidth = leftMeasurable.maxIntrinsicWidth(maxH),
+            rightIntrinsicWidth = rightMeasurable.maxIntrinsicWidth(maxH),
+        )
+        val leftPlaceable = leftMeasurable.measure(
+            Constraints(minWidth = 0, maxWidth = budgets.leftMaxWidth, minHeight = 0, maxHeight = maxH),
+        )
+        val rightPlaceable = rightMeasurable.measure(
+            Constraints(minWidth = 0, maxWidth = budgets.rightMaxWidth, minHeight = 0, maxHeight = maxH),
+        )
+        val height = maxOf(leftPlaceable.height, rightPlaceable.height)
+            .coerceIn(constraints.minHeight, maxH)
+        layout(totalWidth, height) {
+            leftPlaceable.placeRelative(0, (height - leftPlaceable.height) / 2)
+            rightPlaceable.placeRelative(
+                (totalWidth - rightPlaceable.width).coerceAtLeast(0),
+                (height - rightPlaceable.height) / 2,
+            )
+        }
+    }
+}
+
+/** Standard settings row (leading icon/badge + title/subtitle + trailing value/widget + chevron/external). */
 @Composable
 internal fun SettingsItemRow(
     title: String,
@@ -634,6 +812,7 @@ internal fun SettingsItemRow(
     onClick: (() -> Unit)? = null,
 ) {
     val colors = Palette.colors
+    val hasRightSlot = trailing != null || !value.isNullOrBlank()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -652,34 +831,47 @@ internal fun SettingsItemRow(
                 KettuIconView(icon = icon, size = 20.dp, tint = iconTint)
             }
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = title,
-                style = KettuType.rowTitle,
-                color = titleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
+        val titleSlot: @Composable (Modifier) -> Unit = { slotModifier ->
+            Column(modifier = slotModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = subtitle,
-                    style = KettuType.facts,
-                    color = colors.ink3,
-                    maxLines = 2,
+                    text = title,
+                    style = KettuType.rowTitle,
+                    color = titleColor,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = KettuType.facts,
+                        color = colors.ink3,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
-        if (trailing != null) {
-            trailing()
-        } else if (!value.isNullOrBlank()) {
-            Text(
-                text = value,
-                style = KettuType.facts.copy(fontSize = 14.sp).tabular,
-                color = valueColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (hasRightSlot) {
+            SettingsRowDualSlotLayout(
+                gap = 12.dp,
+                modifier = Modifier.weight(1f),
+                left = { titleSlot(Modifier) },
+                right = {
+                    if (trailing != null) {
+                        trailing()
+                    } else if (!value.isNullOrBlank()) {
+                        Text(
+                            text = value,
+                            style = KettuType.facts.copy(fontSize = 14.sp).tabular,
+                            color = valueColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
             )
+        } else {
+            titleSlot(Modifier.weight(1f))
         }
         if (showExternal) {
             KettuIconView(icon = KettuIcon.External, size = 15.dp, tint = colors.faint)
@@ -721,7 +913,11 @@ internal fun SettingsToggleRow(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.45f)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .kettuSwitchRow(
+                checked = checked,
+                enabled = enabled,
+                onCheckedChange = onCheckedChange,
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -751,6 +947,7 @@ internal fun SettingsToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+            decorative = true,
         )
     }
 }
@@ -908,11 +1105,12 @@ fun YouScreen(
 
     // Refresh account profile and cache totals on launch.
     LaunchedEffect(Unit) {
-        launch { app.account.check() }
         launch {
-            totalStorageBytes = withContext(Dispatchers.IO) {
-                app.cacheSizeBytes("sessions") + app.cacheSizeBytes("artifacts") + app.cacheSizeBytes("favicons")
-            }
+            app.account.check()
+            app.refreshAccountAvatar(force = false, resetRetry = true)
+        }
+        launch {
+            totalStorageBytes = app.totalStorageBytes()
         }
     }
 
@@ -922,7 +1120,7 @@ fun YouScreen(
         var anyRead = false
         for ((host, st) in hostPairs) {
             if (st.linkVisual != HostLinkVisual.Online) continue
-            runCatching { host.client.routines() }.onSuccess { list ->
+            runCatchingActive { host.client.routines() }.onSuccess { list ->
                 anyRead = true
                 total += list.routines.count { it.state is Routine.State.On }
             }
@@ -971,6 +1169,7 @@ fun YouScreen(
                     },
                     reach = st.reach ?: host.remote?.reachState?.value,
                     ownRelay = st.ownRelay ?: host.ownRelayEndpoint?.url,
+                    ownRelays = st.ownRelays.map { it.url },
                     usesKettuRelay = st.usesKettuRelay,
                 )
             },
@@ -1210,24 +1409,28 @@ fun YouScreen(
                         SettingsItemRow(
                             title = KettuStrings.t("Usage"),
                             icon = KettuIcon.Usage,
-                            trailing = fullestLimit?.let { info ->
+                            trailing = fullestLimit.takeIf { it.isNotEmpty() }?.let { pools ->
                                 {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        ConcentricLimitRings(
-                                            ratios = listOf(info.ratio),
-                                            size = 16.dp,
-                                            strokeWidth = 2.4.dp,
-                                            showRemaining = info.showRemaining,
-                                        )
-                                        Text(
-                                            text = info.label,
-                                            style = KettuType.facts,
-                                            color = colors.ink2,
-                                            maxLines = 1,
-                                        )
+                                        pools.forEach { info ->
+                                            ConcentricLimitRings(
+                                                ratios = listOf(info.ratio),
+                                                size = 16.dp,
+                                                strokeWidth = 2.4.dp,
+                                                showRemaining = info.showRemaining,
+                                            )
+                                            Text(
+                                                text = info.label,
+                                                style = KettuType.facts,
+                                                color = colors.ink2,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -1250,6 +1453,7 @@ fun YouScreen(
                                         color = colors.ink2,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                 }
                             },
@@ -1314,6 +1518,9 @@ fun YouScreen(
                                     text = ui.appIcon.localizedLabel(),
                                     style = KettuType.facts.copy(fontSize = 14.sp),
                                     color = colors.ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                             }
                         },
@@ -1559,26 +1766,13 @@ private fun YouSignedInAccountCard(
                 size = 54.dp,
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = account.profile.displayName,
-                        style = KettuType.navTitle.copy(fontSize = 18.sp),
-                        color = colors.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    account.plan?.let { plan ->
-                        KettuTag(
-                            text = plan.name,
-                            color = colors.primaryInk,
-                            background = colors.primaryBg,
-                        )
-                    }
-                }
+                Text(
+                    text = account.profile.displayName,
+                    style = KettuType.navTitle.copy(fontSize = 18.sp),
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (account.profile.name != null) {
                     Text(
                         text = account.profile.email,
@@ -1810,33 +2004,35 @@ internal data class FullestLimitInfo(
 )
 
 /**
- * 复用 `kettu-kit` 共享的限额汇总函数计算设置页「用量」行尾预览：
- * 与用量详情页共用 `hostFilter`、`listedAgents()`、`PlanReadings`、供应商限额及 `cardWindows(nowMs)` 过期归零逻辑。
+ * The preview at the end of the Usage row, by the same rule as the Overview: one entry for the
+ * plan closest to its limit, or one for each of its independent pools.
  */
 internal fun pickFullestPlanLimit(
     hosts: List<HostPlanSnapshot>,
     displayMode: PlanLimitDisplayMode = PlanLimitDisplayMode.USED,
     nowMs: Double = System.currentTimeMillis().toDouble(),
     hostFilter: String? = null,
-): FullestLimitInfo? {
+): List<FullestLimitInfo> {
     val fullest = pickKitFullestPlanLimit(
         hosts = hosts,
         nowMs = nowMs,
         hostFilter = hostFilter,
-    ) ?: return null
-    val window = fullest.window
-    val effectiveUsed = if (window.reached) 100 else window.percent.coerceIn(0, 100)
-    val shownInt = window.shownPercent(displayMode)
-    val label = if (displayMode == PlanLimitDisplayMode.LEFT) {
-        KettuStrings.tf("%lld%% left · %@", shownInt, fullest.label)
-    } else {
-        "$shownInt% · ${fullest.label}"
+    ) ?: return emptyList()
+    val pools = fullest.summary.pools
+    return pools.map { pool ->
+        val window = pool.window
+        // Two pools leave no room for the plan's name; theirs say more.
+        val name = pool.name?.takeIf { pools.size > 1 } ?: planPoolSubject(fullest.label, pool)
+        FullestLimitInfo(
+            ratio = (if (window.reached) 100 else window.percent.coerceIn(0, 100)) / 100f,
+            label = if (displayMode == PlanLimitDisplayMode.LEFT) {
+                KettuStrings.tf("%lld%% left · %@", window.shownPercent(displayMode), name)
+            } else {
+                "${window.formattedPercent(displayMode)} · $name"
+            },
+            showRemaining = displayMode.showsRemaining,
+        )
     }
-    return FullestLimitInfo(
-        ratio = effectiveUsed / 100f,
-        label = label,
-        showRemaining = displayMode.showsRemaining,
-    )
 }
 
 internal fun RunningSendMode.localizedLabel(): String = when (this) {
@@ -1866,7 +2062,9 @@ fun YouSubPageScreen(
     val _recompose = langVersion
 
     when (page) {
-        YouSubPage.Account -> AccountSettingsSubScreen(app = app, activity = activity, onBack = onBack)
+        YouSubPage.Account -> KettuProtectedSurface {
+            AccountSettingsSubScreen(app = app, activity = activity, onBack = onBack)
+        }
         YouSubPage.Name -> DeviceNameSettingsSubScreen(app = app, onBack = onBack)
         YouSubPage.Connection -> ConnectionSettingsSubScreen(app = app, onBack = onBack, onNavigate = onNavigate)
         YouSubPage.Input -> InputSettingsSubScreen(app = app, onBack = onBack)
@@ -1878,7 +2076,9 @@ fun YouSubPageScreen(
         )
         YouSubPage.Appearance -> AppearanceSettingsSubScreen(app = app, onBack = onBack, onNavigate = onNavigate)
         YouSubPage.AppIcon -> AppIconSettingsSubScreen(app = app, onBack = onBack)
-        YouSubPage.Security -> SecuritySettingsSubScreen(app = app, activity = activity, onBack = onBack)
+        YouSubPage.Security -> KettuProtectedSurface {
+            SecuritySettingsSubScreen(app = app, activity = activity, onBack = onBack)
+        }
         YouSubPage.Storage -> StorageSettingsSubScreen(app = app, onBack = onBack)
         YouSubPage.Help -> HelpSettingsSubScreen(app = app, activity = activity, onBack = onBack, onNavigate = onNavigate)
         YouSubPage.WhatsNew -> WhatsNewSettingsSubScreen(app = app, activity = activity, onBack = onBack)
@@ -2014,8 +2214,6 @@ private fun InputSettingsSubScreen(
     SettingsLazyPage(
         title = KettuStrings.t("Input"),
         onBack = onBack,
-        horizontalPadding = 0.dp,
-        topPadding = 12.dp,
     ) {
             item(key = "input_keyboard") {
                 SettingsGroupSection(
@@ -2024,16 +2222,11 @@ private fun InputSettingsSubScreen(
                         "When on, the keyboard's Return key becomes Send and submits your message. With a hardware keyboard, press Return to send and Shift+Return for a new line. When off, Return inserts a new line.",
                     ),
                 ) {
-                    SettingsItemRow(
+                    SettingsToggleRow(
                         title = KettuStrings.t("Send with Return"),
                         icon = KettuIcon.Send,
-                        trailing = {
-                            KettuSwitch(
-                                checked = ui.returnToSend,
-                                onCheckedChange = { app.setReturnToSend(it) },
-                            )
-                        },
-                        onClick = { app.setReturnToSend(!ui.returnToSend) },
+                        checked = ui.returnToSend,
+                        onCheckedChange = { app.setReturnToSend(it) },
                     )
                 }
             }
@@ -2056,7 +2249,7 @@ private fun InputSettingsSubScreen(
                         },
                         onClick = { app.setRunningSendMode(RunningSendMode.QUEUE) },
                     )
-                    SettingsRowDivider()
+                    SettingsRowDivider(startIndent = 14.dp)
                     SettingsItemRow(
                         title = KettuStrings.t("Send now"),
                         subtitle = KettuStrings.t("Sends into this turn right away when the agent supports it."),
@@ -2106,6 +2299,7 @@ private fun AccountSettingsSubScreen(
         scope.launch {
             runCatching {
                 app.account.check()
+                scope.launch { app.refreshAccountAvatar(force = true, resetRetry = true, cancelInFlight = true) }
                 app.account.clients()
             }.onSuccess { list ->
                 clients = list
@@ -2218,53 +2412,37 @@ private fun AccountSettingsSubScreen(
                     }
                 }
 
-                // 套餐配额卡片
+                // 账号额度卡片：设备数与云端存储，不写套餐名
                 val plan = signedIn.plan
                 val usage = signedIn.usage
-                if (plan != null) {
+                if (plan != null && usage != null) {
                     item(key = "acct_plan") {
                         SettingsGroupSection(
-                            header = if (KettuStrings.isChinese()) "订阅方案" else "Plan",
-                            headerTrailing = {
-                                KettuTag(
-                                    text = plan.name,
-                                    color = colors.primaryInk,
-                                    background = colors.primaryBg,
-                                )
-                            },
                             footer = KettuStrings.t("Every app signed in to your account counts as a device, your computers included."),
                             contentPadding = PaddingValues(14.dp),
                         ) {
-                            if (usage != null) {
-                                val maxDevicesLabel = plan.maxDevices?.toString() ?: "∞"
-                                val devicesValue = if (KettuStrings.isChinese()) {
-                                    "${usage.devices} / $maxDevicesLabel"
-                                } else {
-                                    "${usage.devices} of $maxDevicesLabel"
-                                }
-                                val devicesFraction = plan.maxDevices?.let {
-                                    usage.devices.toFloat() / it.coerceAtLeast(1).toFloat()
-                                } ?: if (usage.devices > 0) 0.12f else 0f
-                                AccountLimitBarView(
-                                    title = KettuStrings.t("Devices"),
-                                    value = devicesValue,
-                                    fraction = devicesFraction,
-                                    large = true,
-                                )
-                                Spacer(Modifier.height(14.dp))
-                                AccountLimitBarView(
-                                    title = KettuStrings.t("Cloud storage"),
-                                    value = formatPlanStorage(usage.storageBytes, plan.storageBytes),
-                                    fraction = usage.storageBytes.toFloat() / plan.storageBytes.coerceAtLeast(1L).toFloat(),
-                                    large = true,
-                                )
+                            val maxDevicesLabel = plan.maxDevices?.toString() ?: "∞"
+                            val devicesValue = if (KettuStrings.isChinese()) {
+                                "${usage.devices} / $maxDevicesLabel"
                             } else {
-                                Text(
-                                    text = plan.name,
-                                    style = KettuType.rowTitle,
-                                    color = colors.ink,
-                                )
+                                "${usage.devices} of $maxDevicesLabel"
                             }
+                            val devicesFraction = plan.maxDevices?.let {
+                                usage.devices.toFloat() / it.coerceAtLeast(1).toFloat()
+                            } ?: if (usage.devices > 0) 0.12f else 0f
+                            AccountLimitBarView(
+                                title = KettuStrings.t("Devices"),
+                                value = devicesValue,
+                                fraction = devicesFraction,
+                                large = true,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            AccountLimitBarView(
+                                title = KettuStrings.t("Cloud storage"),
+                                value = formatPlanStorage(usage.storageBytes, plan.storageBytes),
+                                fraction = usage.storageBytes.toFloat() / plan.storageBytes.coerceAtLeast(1L).toFloat(),
+                                large = true,
+                            )
                         }
                     }
                 }
@@ -2641,14 +2819,19 @@ private fun OfficialRegionPickerRow(
     subtitle: String? = null,
     selected: Boolean,
     inUse: Boolean = false,
+    enabled: Boolean = true,
+    locked: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val colors = Palette.colors
+    val interactive = enabled && !locked
+    val effectiveSelected = selected && !locked
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = interactive, onClick = onClick)
+            .alpha(if (locked) OfficialRelayRegionEntitlement.LOCKED_ROW_ALPHA else 1f)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2657,13 +2840,13 @@ private fun OfficialRegionPickerRow(
             modifier = Modifier
                 .size(20.dp)
                 .clip(CircleShape)
-                .background(if (selected) colors.control else Color.Transparent)
+                .background(if (effectiveSelected) colors.control else Color.Transparent)
                 .then(
-                    if (selected) Modifier else Modifier.border(1.5.dp, colors.ink3.copy(alpha = 0.6f), CircleShape),
+                    if (effectiveSelected) Modifier else Modifier.border(1.5.dp, colors.ink3.copy(alpha = 0.6f), CircleShape),
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected) {
+            if (effectiveSelected) {
                 KettuIconView(icon = KettuIcon.Check, size = 13.dp, tint = colors.card)
             }
         }
@@ -2694,7 +2877,21 @@ private fun OfficialRegionPickerRow(
                 )
             }
         }
-        trailing?.invoke()
+        if (trailing != null || locked) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                trailing?.invoke()
+                if (locked) {
+                    KettuIconView(
+                        icon = KettuIcon.Lock,
+                        size = 14.dp,
+                        tint = colors.ink3,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2708,6 +2905,7 @@ private fun OfficialRegionPickerRow(
 private fun OfficialRelayRegionPickerSheet(
     preference: RelayPreference,
     regionRows: List<RelayDisplay.ConnectionRegionRow>,
+    hasOfficialEntitlement: Boolean,
     measuring: Boolean,
     onTestSpeeds: () -> Unit,
     onSelect: (RelayPreference) -> Unit,
@@ -2722,6 +2920,11 @@ private fun OfficialRelayRegionPickerSheet(
         sheetState = sheetState,
         containerColor = colors.desk,
     ) {
+        val officialGroupRows = regionRows.filter { it.group == RelayGroup.OFFICIAL }
+        val communityGroupRows = regionRows.filter { it.group == RelayGroup.COMMUNITY }
+        val otherRows = regionRows.filter { it.group == null }
+        val hasGroupedRegions = officialGroupRows.isNotEmpty() || communityGroupRows.isNotEmpty()
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2802,32 +3005,194 @@ private fun OfficialRelayRegionPickerSheet(
                         onClick = { onSelect(RelayPreference.Automatic) },
                     )
 
-                    regionRows.forEach { row ->
-                        SettingsRowDivider()
-                        val selected = normalizedPref == RelayPreference.Official(row.regionId)
-                        OfficialRegionPickerRow(
-                            title = row.name,
-                            subtitle = if (row.inUse) KettuStrings.t("In use") else null,
-                            selected = selected,
-                            inUse = row.inUse,
-                            trailing = {
-                                val rtt = row.rtt
-                                if (rtt != null) {
-                                    KettuTag(
-                                        text = "$rtt ms",
-                                        color = if (rtt < 80) colors.success else colors.ink2,
-                                        background = if (rtt < 80) colors.successTint else colors.subtle,
+                    if (!hasGroupedRegions) {
+                        regionRows.forEach { row ->
+                            SettingsRowDivider()
+                            val selected = normalizedPref == RelayPreference.Official(row.regionId)
+                            OfficialRegionPickerRow(
+                                title = row.name,
+                                subtitle = if (row.inUse) KettuStrings.t("In use") else null,
+                                selected = selected,
+                                inUse = row.inUse,
+                                trailing = {
+                                    val rtt = row.rtt
+                                    if (rtt != null) {
+                                        KettuTag(
+                                            text = "$rtt ms",
+                                            color = if (rtt < 80) colors.success else colors.ink2,
+                                            background = if (rtt < 80) colors.successTint else colors.subtle,
+                                        )
+                                    } else if (row.inUse) {
+                                        KettuTag(
+                                            text = KettuStrings.t("In use"),
+                                            color = colors.success,
+                                            background = colors.successTint,
+                                        )
+                                    }
+                                },
+                                onClick = { onSelect(RelayPreference.Official(row.regionId)) },
+                            )
+                        }
+                    }
+                }
+
+                if (hasGroupedRegions) {
+                    if (officialGroupRows.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = KettuStrings.t("Official Relay"),
+                                    style = KettuType.facts.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink2,
+                                )
+                            }
+                            KettuCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 15.dp,
+                                padding = PaddingValues(0.dp),
+                            ) {
+                                officialGroupRows.forEachIndexed { idx, row ->
+                                    if (idx > 0) SettingsRowDivider()
+                                    val locked = OfficialRelayRegionEntitlement.isRowLocked(row, hasOfficialEntitlement)
+                                    val selected = OfficialRelayRegionEntitlement.isRowSelected(
+                                        normalizedPreference = normalizedPref,
+                                        row = row,
+                                        hasOfficialEntitlement = hasOfficialEntitlement,
                                     )
-                                } else if (row.inUse) {
-                                    KettuTag(
-                                        text = KettuStrings.t("In use"),
-                                        color = colors.success,
-                                        background = colors.successTint,
+                                    OfficialRegionPickerRow(
+                                        title = row.name,
+                                        subtitle = if (row.inUse) KettuStrings.t("In use") else KettuStrings.t("Low-latency · Supports Remote Desktop"),
+                                        selected = selected,
+                                        inUse = row.inUse,
+                                        enabled = !locked,
+                                        locked = locked,
+                                        trailing = {
+                                            val rtt = row.rtt
+                                            if (rtt != null) {
+                                                KettuTag(
+                                                    text = "$rtt ms",
+                                                    color = if (rtt < 80) colors.success else colors.ink2,
+                                                    background = if (rtt < 80) colors.successTint else colors.subtle,
+                                                )
+                                            } else if (row.inUse) {
+                                                KettuTag(
+                                                    text = KettuStrings.t("In use"),
+                                                    color = colors.success,
+                                                    background = colors.successTint,
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            OfficialRelayRegionEntitlement
+                                                .nextPreferenceForTap(row, hasOfficialEntitlement)
+                                                ?.let(onSelect)
+                                        },
                                     )
                                 }
-                            },
-                            onClick = { onSelect(RelayPreference.Official(row.regionId)) },
-                        )
+                            }
+                            if (!hasOfficialEntitlement) {
+                                Text(
+                                    text = KettuStrings.t("Official Relay nodes require Official Relay access on your account. Community Sponsored Pool nodes below remain available."),
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (communityGroupRows.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = KettuStrings.t("Community Sponsored Pool"),
+                                    style = KettuType.facts.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink2,
+                                )
+                                KettuTag(
+                                    text = KettuStrings.t("Free · Unlimited"),
+                                    color = colors.success,
+                                    background = colors.successTint,
+                                )
+                            }
+                            KettuCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 15.dp,
+                                padding = PaddingValues(0.dp),
+                            ) {
+                                communityGroupRows.forEachIndexed { idx, row ->
+                                    if (idx > 0) SettingsRowDivider()
+                                    val selected = normalizedPref == RelayPreference.Official(row.regionId)
+                                    OfficialRegionPickerRow(
+                                        title = row.name,
+                                        subtitle = if (row.inUse) KettuStrings.t("In use") else KettuStrings.t("Sessions & messages · Excludes Remote Desktop"),
+                                        selected = selected,
+                                        inUse = row.inUse,
+                                        trailing = {
+                                            val rtt = row.rtt
+                                            if (rtt != null) {
+                                                KettuTag(
+                                                    text = "$rtt ms",
+                                                    color = if (rtt < 80) colors.success else colors.ink2,
+                                                    background = if (rtt < 80) colors.successTint else colors.subtle,
+                                                )
+                                            } else if (row.inUse) {
+                                                KettuTag(
+                                                    text = KettuStrings.t("In use"),
+                                                    color = colors.success,
+                                                    background = colors.successTint,
+                                                )
+                                            }
+                                        },
+                                        onClick = { onSelect(RelayPreference.Official(row.regionId)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (otherRows.isNotEmpty()) {
+                        KettuCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 15.dp,
+                            padding = PaddingValues(0.dp),
+                        ) {
+                            otherRows.forEachIndexed { idx, row ->
+                                if (idx > 0) SettingsRowDivider()
+                                val selected = normalizedPref == RelayPreference.Official(row.regionId)
+                                OfficialRegionPickerRow(
+                                    title = row.name,
+                                    subtitle = if (row.inUse) KettuStrings.t("In use") else null,
+                                    selected = selected,
+                                    inUse = row.inUse,
+                                    trailing = {
+                                        val rtt = row.rtt
+                                        if (rtt != null) {
+                                            KettuTag(
+                                                text = "$rtt ms",
+                                                color = if (rtt < 80) colors.success else colors.ink2,
+                                                background = if (rtt < 80) colors.successTint else colors.subtle,
+                                            )
+                                        } else if (row.inUse) {
+                                            KettuTag(
+                                                text = KettuStrings.t("In use"),
+                                                color = colors.success,
+                                                background = colors.successTint,
+                                            )
+                                        }
+                                    },
+                                    onClick = { onSelect(RelayPreference.Official(row.regionId)) },
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -2862,6 +3227,7 @@ private fun ConnectionSettingsSubScreen(
     var measuring by remember { mutableStateOf(false) }
     var showRegionPicker by remember { mutableStateOf(false) }
     var showOwnRelayDiscoverySheet by remember { mutableStateOf(false) }
+    var editingOwnRelayDiscovery by remember { mutableStateOf<OwnRelayDiscoverySummary?>(null) }
 
     // Normalize any legacy global Own relay preference back to Automatic on entry.
     LaunchedEffect(ui.preferredRelay) {
@@ -2889,6 +3255,7 @@ private fun ConnectionSettingsSubScreen(
                     },
                     reach = st.reach ?: host.remote?.reachState?.value,
                     ownRelay = st.ownRelay ?: host.ownRelayEndpoint?.url,
+                    ownRelays = st.ownRelays.map { it.url },
                     usesKettuRelay = st.usesKettuRelay,
                 )
             },
@@ -3011,7 +3378,7 @@ private fun ConnectionSettingsSubScreen(
             // 2. Isolation callout when official Kettu relay is switched off
             if (signedIn && !officialOn) {
                 item(key = "conn_official_off_callout") {
-                    val ownHostNames = hostPairs.filter { it.second.ownRelay != null }.map { it.second.name }
+                    val ownHostNames = hostPairs.filter { it.second.ownRelay != null || it.second.ownRelays.isNotEmpty() }.map { it.second.name }
                     val calloutTitle = if (ownHostNames.isNotEmpty()) {
                         KettuStrings.t("Own relay stays connected")
                     } else {
@@ -3034,16 +3401,16 @@ private fun ConnectionSettingsSubScreen(
                 }
             }
 
-            // 2.5 自建中继免账号发现管理区（未登录官方账号同样可用）
+            // 2.5 自建中继免账号发现管理区（支持 0..8 个独立密钥，未登录官方账号同样可用）
             item(key = "conn_own_relay_discovery") {
-                val savedDiscovery = ui.ownRelayDiscovery
+                val savedDiscoveries = ui.ownRelayDiscoveries
                 SettingsGroupSection(
                     header = KettuStrings.t("Self-hosted relay discovery"),
                     footer = KettuStrings.t(
-                        "Access key is stored encrypted on this device and only sent to your own relay when listing computers.",
+                        "Each access key is stored encrypted on this device and only sent to its matching self-hosted relay when listing computers.",
                     ),
                 ) {
-                    if (savedDiscovery == null) {
+                    if (savedDiscoveries.isEmpty()) {
                         SettingsItemRow(
                             title = KettuStrings.t("Find on your own relay"),
                             subtitle = KettuStrings.t(
@@ -3053,21 +3420,47 @@ private fun ConnectionSettingsSubScreen(
                             value = KettuStrings.t("Set up (action)"),
                             valueColor = colors.control,
                             showChevron = true,
-                            onClick = { showOwnRelayDiscoverySheet = true },
+                            onClick = {
+                                editingOwnRelayDiscovery = null
+                                showOwnRelayDiscoverySheet = true
+                            },
                         )
                     } else {
-                        SettingsItemRow(
-                            title = savedDiscovery.displayName,
-                            subtitle = formatOwnRelayDiscoverySummary(savedDiscovery),
-                            icon = KettuIcon.Relay,
-                            value = KettuStrings.t("Change"),
-                            valueColor = colors.control,
-                            showChevron = true,
-                            onClick = { showOwnRelayDiscoverySheet = true },
-                        )
+                        savedDiscoveries.forEachIndexed { idx, item ->
+                            if (idx > 0) SettingsRowDivider()
+                            SettingsItemRow(
+                                title = item.displayName,
+                                subtitle = formatOwnRelayDiscoverySummary(item),
+                                icon = KettuIcon.Relay,
+                                value = KettuStrings.t("Update"),
+                                valueColor = colors.control,
+                                showChevron = true,
+                                onClick = {
+                                    editingOwnRelayDiscovery = item
+                                    showOwnRelayDiscoverySheet = true
+                                },
+                            )
+                        }
+                        if (savedDiscoveries.size < OwnRelayDiscoveryStore.MAX_SAVED_RELAYS) {
+                            SettingsRowDivider()
+                            SettingsItemRow(
+                                title = KettuStrings.t("Add self-hosted relay"),
+                                icon = KettuIcon.Plus,
+                                iconTint = colors.control,
+                                titleColor = colors.control,
+                                onClick = {
+                                    editingOwnRelayDiscovery = null
+                                    showOwnRelayDiscoverySheet = true
+                                },
+                            )
+                        }
                         SettingsRowDivider()
                         SettingsItemRow(
-                            title = KettuStrings.t("Remove saved relay"),
+                            title = if (savedDiscoveries.size > 1) {
+                                KettuStrings.t("Remove all saved relays")
+                            } else {
+                                KettuStrings.t("Remove saved relay")
+                            },
                             icon = KettuIcon.Trash,
                             iconTint = colors.dangerStrong,
                             titleColor = colors.dangerStrong,
@@ -3098,7 +3491,7 @@ private fun ConnectionSettingsSubScreen(
                             )
                             val (pillColor, pillBg) = routePillColors(routeSummary.pill.tone)
                             val dimmed = hostUi.linkVisual != HostLinkVisual.Online &&
-                                signedIn && !officialOn && hostUi.usesKettuRelay && hostUi.ownRelay == null
+                                signedIn && !officialOn && hostUi.usesKettuRelay && hostUi.ownRelay == null && hostUi.ownRelays.isEmpty()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -3197,9 +3590,12 @@ private fun ConnectionSettingsSubScreen(
     }
 
     if (showRegionPicker && signedIn && officialOn) {
+        val hasOfficialEntitlement = (accountStatus as? AccountStatus.SignedIn)
+            ?.account?.hasOfficialRelayEntitlement == true
         OfficialRelayRegionPickerSheet(
             preference = preference,
             regionRows = regionRows,
+            hasOfficialEntitlement = hasOfficialEntitlement,
             measuring = measuring,
             onTestSpeeds = ::triggerPingRefresh,
             onSelect = { next ->
@@ -3210,18 +3606,27 @@ private fun ConnectionSettingsSubScreen(
     }
 
     if (showOwnRelayDiscoverySheet) {
+        val editing = editingOwnRelayDiscovery
         OwnRelayDiscoverySetupSheet(
-            summary = ui.ownRelayDiscovery,
-            onSave = { link -> app.saveOwnRelayDiscovery(link) },
+            summary = editing,
+            onSave = { link -> app.addOwnRelayDiscovery(link) },
             onClear = {
-                app.clearOwnRelayDiscovery()
+                if (editing != null) {
+                    app.removeOwnRelayDiscovery(editing.id)
+                } else {
+                    app.clearOwnRelayDiscovery()
+                }
                 app.showToast(KettuStrings.t("Cleared"))
             },
             onSaved = {
                 showOwnRelayDiscoverySheet = false
+                editingOwnRelayDiscovery = null
                 app.showToast(KettuStrings.t("Self-hosted relay saved"))
             },
-            onDismiss = { showOwnRelayDiscoverySheet = false },
+            onDismiss = {
+                showOwnRelayDiscoverySheet = false
+                editingOwnRelayDiscovery = null
+            },
         )
     }
 }
@@ -3283,7 +3688,9 @@ private fun NotificationsSettingsSubScreen(
     var promotedGranted by remember { mutableStateOf(app.notifications.canPostPromotedNotifications()) }
     val supportsPromoted = remember { app.notifications.supportsPromotedLiveUpdates() }
     val oemEnv = remember { app.notifications.oemLiveEnvironment() }
-    val requireBiometricForAllow by app.lock.confirmApprovals.collectAsState()
+    val lockAppEnabled by app.lock.lockApp.collectAsState()
+    val confirmApprovalsEnabled by app.lock.confirmApprovals.collectAsState()
+    val requireBiometricForAllow = requiresUnlockToAllowExternally(lockAppEnabled, confirmApprovalsEnabled)
     var masterEnabled by remember { mutableStateOf(app.notifications.enabled) }
     var liveUpdates by remember { mutableStateOf(app.notifications.liveUpdatesEnabled) }
     var keepAliveInBackground by remember { mutableStateOf(app.notifications.keepAliveInBackgroundEnabled) }
@@ -3748,7 +4155,6 @@ private fun NotificationsSettingsSubScreen(
 // 7-step text size slider, reading font preference, navigation & shortcuts)
 // ============================================================================
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AppearanceSettingsSubScreen(
     app: AppModel,
@@ -3763,155 +4169,160 @@ private fun AppearanceSettingsSubScreen(
     val themeState by themeStore.state.collectAsState()
 
     val targetHost = remember(ui.hosts, ui.hostFilter) { themeStore.targetHost(app) }
-    val targetHostName = targetHost?.state?.collectAsState()?.value?.name ?: themeState.sourceHostName
-
-    var showLibrary by remember { mutableStateOf(false) }
-    var removingTheme by remember { mutableStateOf<InstalledTheme?>(null) }
-    var themeError by remember { mutableStateOf<String?>(null) }
+    val themesHost = targetHost ?: ui.hosts.firstOrNull()
+    var reinstallingBroken by remember { mutableStateOf(false) }
 
     LaunchedEffect(targetHost?.id) {
         themeStore.refresh(targetHost)
     }
 
-    if (showLibrary) {
-        BackHandler { showLibrary = false }
-        ThemeLibraryScreen(
-            app = app,
-            themeStore = themeStore,
-            onBack = { showLibrary = false },
-            onInstalled = { name ->
-                app.showToast(KettuStrings.tf("Installed \"%@\" and switched to it.", name))
-            },
-        )
-        return
+    val pinnedMode = themeState.pinnedMode
+    val activeOptionValues = remember(themeState.activeInstalledTheme, themeState.optionValuesByTheme) {
+        themeState.activeInstalledTheme?.let { themeState.optionValuesFor(it.id) }.orEmpty()
     }
-
-    val activeLightPreview = remember(themeState.activeInstalledTheme) {
-        ThemePreviewColors.from(themeState.activeInstalledTheme, dark = false)
+    val activeLightPreview = remember(themeState.activeInstalledTheme, pinnedMode, activeOptionValues) {
+        if (pinnedMode == KettuThemeMode.DARK) ThemePreviewColors.kettu(dark = false)
+        else ThemePreviewColors.from(themeState.activeInstalledTheme, dark = false, optionValues = activeOptionValues)
     }
-    val activeDarkPreview = remember(themeState.activeInstalledTheme) {
-        ThemePreviewColors.from(themeState.activeInstalledTheme, dark = true)
+    val activeDarkPreview = remember(themeState.activeInstalledTheme, pinnedMode, activeOptionValues) {
+        if (pinnedMode == KettuThemeMode.LIGHT) ThemePreviewColors.kettu(dark = true)
+        else ThemePreviewColors.from(themeState.activeInstalledTheme, dark = true, optionValues = activeOptionValues)
     }
 
     // 7-step text size slider index (defaults to standard Large = index 3 when following system).
+    val systemFontScale = LocalConfiguration.current.fontScale
     val effectiveStepIndex = ui.textSizeStep?.index ?: TextSizeStep.Large.index
     val previewStep = TextSizeStep.fromIndex(effectiveStepIndex) ?: TextSizeStep.Large
+    val displayedPercent = displayedTextSizePercent(systemFontScale, ui.textSizeStep)
 
     SettingsLazyPage(
         title = KettuStrings.t("Appearance"),
         onBack = onBack,
     ) {
-            // 0. Dynamic Themes 3-column grid (built-in Kettu + computer's installed themes + More themes)
-            item(key = "app_theme_library") {
-                val themeFooter = when {
-                    targetHost != null && targetHostName != null -> KettuStrings.tf(
-                        "Themes are kept on %@. The one you pick here changes only this device. Hold an installed theme to remove it.",
-                        targetHostName,
-                    )
-                    targetHostName != null -> KettuStrings.tf(
-                        "Themes from %@ are cached on this device. Connect to browse or install more themes.",
-                        targetHostName,
-                    )
-                    else -> KettuStrings.t(
-                        "Themes are kept on your computer. Connect to a computer to browse and install more themes.",
-                    )
-                }
-                SettingsGroupSection(
-                    header = KettuStrings.t("Theme"),
-                    headerTrailing = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (themeState.loadingThemes) {
-                                DotMatrix(size = 12.dp, color = colors.control)
-                            }
-                            if (!themeState.isBuiltin) {
-                                Text(
-                                    text = KettuStrings.t("Reset"),
-                                    style = KettuType.buttonSmall.copy(fontSize = 13.sp),
-                                    color = colors.control,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable { themeStore.resetToDefault() }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                )
-                            } else {
-                                Text(
-                                    text = themeState.activeThemeName,
-                                    style = KettuType.facts,
-                                    color = colors.ink3,
-                                )
-                            }
-                        }
-                    },
-                    footer = themeFooter,
-                    contentPadding = PaddingValues(14.dp),
-                ) {
-                    val tiles: List<ThemeGridEntry> = buildList {
-                        add(ThemeGridEntry.Builtin)
-                        themeState.installed.forEach { add(ThemeGridEntry.Installed(it)) }
-                        add(ThemeGridEntry.MoreThemes)
-                    }
-                    val rows = tiles.chunked(3)
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        rows.forEach { rowEntries ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                rowEntries.forEach { entry ->
-                                    when (entry) {
-                                        ThemeGridEntry.Builtin -> {
-                                            ThemeGridTile(
-                                                name = "Tutti",
-                                                selected = themeState.selectedId == KettuThemeConstants.BUILTIN_ID,
-                                                lightPreview = ThemePreviewColors.kettu(dark = false),
-                                                darkPreview = ThemePreviewColors.kettu(dark = true),
-                                                onClick = { themeStore.resetToDefault() },
-                                                onLongClick = null,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                        is ThemeGridEntry.Installed -> {
-                                            val item = entry.theme
-                                            ThemeGridTile(
-                                                name = item.theme.name,
-                                                selected = themeState.selectedId == item.id,
-                                                lightPreview = ThemePreviewColors.from(item, dark = false),
-                                                darkPreview = ThemePreviewColors.from(item, dark = true),
-                                                onClick = { themeStore.select(item.id) },
-                                                onLongClick = {
-                                                    if (targetHost != null) {
-                                                        removingTheme = item
-                                                    } else {
-                                                        app.showToast(KettuStrings.t("Connect to your computer to remove themes"))
-                                                    }
-                                                },
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                        ThemeGridEntry.MoreThemes -> {
-                                            MoreThemesTile(
-                                                onClick = { onNavigate(AppRoute.ThemeLibrary) },
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                        }
-                                    }
+            // 0. Broken active theme recovery banner (always styled in built-in Kettu trust surface)
+            themeState.brokenActiveTheme?.let { broken ->
+                item(key = "app_theme_broken") {
+                    BrokenThemeRecoveryCard(
+                        broken = broken,
+                        canReinstall = targetHost != null && broken.marketplace != null,
+                        reinstalling = reinstallingBroken,
+                        onUseKettu = { themeStore.resetToDefault() },
+                        onReinstall = {
+                            val host = targetHost ?: return@BrokenThemeRecoveryCard
+                            val listingId = broken.marketplace?.listingId ?: return@BrokenThemeRecoveryCard
+                            reinstallingBroken = true
+                            scope.launch {
+                                runCatching {
+                                    themeStore.installMarketplace(
+                                        listingId = listingId,
+                                        host = host,
+                                        update = true,
+                                        use = true,
+                                    )
                                 }
-                                repeat(3 - rowEntries.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                }
+                                reinstallingBroken = false
                             }
-                        }
-                    }
+                        },
+                    )
                 }
             }
 
-            // 1. 3 张可视化迷你手机外观预览卡片（实时反映当前主题色）
+            // 1. Single streamlined Theme row navigating directly to Marketplace > Installed > Themes
+            item(key = "app_theme_row") {
+                val themeFooter = if (pinnedMode != null) {
+                    val modeLabel = if (pinnedMode == KettuThemeMode.DARK) {
+                        KettuStrings.t("Dark")
+                    } else {
+                        KettuStrings.t("Light")
+                    }
+                    KettuStrings.tf(
+                        "%@ is a %@ theme. Browse, switch, or remove themes in Marketplace.",
+                        themeState.activeThemeName,
+                        modeLabel,
+                    )
+                } else {
+                    KettuStrings.t(
+                        "Browse, switch, or install theme packages in Marketplace. Your choice applies only to this device.",
+                    )
+                }
+                SettingsGroupSection(footer = themeFooter) {
+                    SettingsItemRow(
+                        title = KettuStrings.t("Theme"),
+                        icon = KettuIcon.Appearance,
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (themeState.brokenActiveTheme != null) {
+                                    KettuTag(
+                                        text = KettuStrings.t("Needs attention"),
+                                        color = colors.warning,
+                                        background = colors.warningTint,
+                                    )
+                                } else {
+                                    ThemeCardSwatch(
+                                        light = activeLightPreview,
+                                        dark = activeDarkPreview,
+                                        pinnedMode = pinnedMode,
+                                        size = 24.dp,
+                                        cornerRadius = 6.dp,
+                                    )
+                                }
+                                Text(
+                                    text = themeState.activeThemeName,
+                                    style = KettuType.facts.copy(fontSize = 14.sp),
+                                    color = colors.ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        showChevron = true,
+                        onClick = {
+                            if (themesHost != null) {
+                                onNavigate(
+                                    AppRoute.Marketplace(
+                                        hostId = themesHost.id,
+                                        tab = MarketTabKind.Installed,
+                                        initialFilter = "themes",
+                                    ),
+                                )
+                            } else {
+                                onNavigate(AppRoute.ThemeLibrary)
+                            }
+                        },
+                    )
+                }
+            }
+
+            // 2. Color mode cards (with single-mode pinning label & preserved underlying user preference)
             item(key = "app_color_mode") {
+                val colorModeFooter = pinnedMode?.let { pinned ->
+                    val pinnedLabel = if (pinned == KettuThemeMode.DARK) {
+                        KettuStrings.t("Dark")
+                    } else {
+                        KettuStrings.t("Light")
+                    }
+                    KettuStrings.tf(
+                        "Pinned to %@ by %@. Your %@ choice returns when you switch to a theme with both modes.",
+                        pinnedLabel,
+                        themeState.activeThemeName,
+                        ui.appearance.localizedName(),
+                    )
+                }
                 SettingsGroupSection(
                     header = KettuStrings.t("Color mode"),
+                    headerTrailing = pinnedMode?.let { pinned ->
+                        {
+                            Text(
+                                text = ThemePresentation.modeBadge(pinned),
+                                style = KettuType.facts,
+                                color = colors.ink3,
+                            )
+                        }
+                    },
+                    footer = colorModeFooter,
                     contentPadding = PaddingValues(14.dp),
                 ) {
                     Row(
@@ -3919,11 +4330,18 @@ private fun AppearanceSettingsSubScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         AppearanceMode.entries.forEach { mode ->
+                            val isPinnedTarget = when (pinnedMode) {
+                                KettuThemeMode.LIGHT -> mode == AppearanceMode.Light
+                                KettuThemeMode.DARK -> mode == AppearanceMode.Dark
+                                null -> true
+                            }
                             AppearancePreviewCard(
                                 mode = mode,
                                 lightColors = activeLightPreview,
                                 darkColors = activeDarkPreview,
-                                selected = ui.appearance == mode,
+                                selected = if (pinnedMode != null) isPinnedTarget else ui.appearance == mode,
+                                dimmed = pinnedMode != null && !isPinnedTarget,
+                                enabled = pinnedMode == null,
                                 onClick = { app.setAppearance(mode) },
                                 modifier = Modifier.weight(1f),
                             )
@@ -4010,12 +4428,12 @@ private fun AppearanceSettingsSubScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = previewStep.localizedName(),
+                            text = if (ui.textSizeStep == null) KettuStrings.t("System") else previewStep.localizedName(),
                             style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
                             color = colors.ink,
                         )
                         Text(
-                            text = "${(previewStep.scale * 100).roundToInt()}%",
+                            text = "${displayedPercent}%",
                             style = KettuType.mono.copy(fontSize = 12.5.sp).tabular,
                             color = colors.ink3,
                         )
@@ -4053,16 +4471,11 @@ private fun AppearanceSettingsSubScreen(
                         "Icons only by default to match iOS. Turn on to show text labels below tab icons."
                     },
                 ) {
-                    SettingsItemRow(
+                    SettingsToggleRow(
                         title = if (KettuStrings.isChinese()) "底部导航栏显示文字" else "Show tab bar labels",
                         icon = KettuIcon.Layers,
-                        trailing = {
-                            KettuSwitch(
-                                checked = ui.showTabBarLabels,
-                                onCheckedChange = { app.setShowTabBarLabels(it) },
-                            )
-                        },
-                        onClick = { app.setShowTabBarLabels(!ui.showTabBarLabels) },
+                        checked = ui.showTabBarLabels,
+                        onCheckedChange = { app.setShowTabBarLabels(it) },
                     )
                 }
             }
@@ -4083,6 +4496,9 @@ private fun AppearanceSettingsSubScreen(
                                     text = ui.appIcon.localizedLabel(),
                                     style = KettuType.facts.copy(fontSize = 14.sp),
                                     color = colors.ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                             }
                         },
@@ -4100,194 +4516,6 @@ private fun AppearanceSettingsSubScreen(
                 }
             }
     }
-
-    // Confirm removing an installed theme from the connected computer
-    removingTheme?.let { theme ->
-        val hostLabel = targetHostName ?: KettuStrings.t("your computer")
-        AlertDialog(
-            onDismissRequest = { removingTheme = null },
-            containerColor = colors.card,
-            title = {
-                Text(
-                    text = KettuStrings.tf("Remove the theme \"%@\"?", theme.theme.name),
-                    style = KettuType.navTitle,
-                    color = colors.ink,
-                )
-            },
-            text = {
-                Text(
-                    text = if (themeState.selectedId == theme.id) {
-                        KettuStrings.tf(
-                            "This removes \"%@\" from %@. This device will switch back to Kettu.",
-                            theme.theme.name,
-                            hostLabel,
-                        )
-                    } else {
-                        KettuStrings.tf(
-                            "This removes \"%@\" from %@. Any device using it switches back to Kettu.",
-                            theme.theme.name,
-                            hostLabel,
-                        )
-                    },
-                    style = KettuType.body,
-                    color = colors.ink2,
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val h = targetHost
-                        removingTheme = null
-                        if (h != null) {
-                            scope.launch {
-                                runCatching { themeStore.remove(theme, h) }
-                                    .onSuccess {
-                                        app.showToast(KettuStrings.tf("Removed \"%@\".", theme.theme.name))
-                                    }
-                                    .onFailure { themeError = it.message }
-                            }
-                        }
-                    },
-                ) { Text(KettuStrings.t("Remove"), color = colors.dangerStrong) }
-            },
-            dismissButton = {
-                TextButton(onClick = { removingTheme = null }) {
-                    Text(KettuStrings.t("Cancel"), color = colors.ink2)
-                }
-            },
-        )
-    }
-
-    themeError?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { themeError = null },
-            containerColor = colors.card,
-            title = { Text(KettuStrings.t("Couldn't change theme"), style = KettuType.navTitle, color = colors.ink) },
-            text = { Text(msg, style = KettuType.body, color = colors.ink2) },
-            confirmButton = {
-                TextButton(onClick = { themeError = null }) {
-                    Text(KettuStrings.t("OK"), color = colors.control)
-                }
-            },
-        )
-    }
-}
-
-private sealed interface ThemeGridEntry {
-    data object Builtin : ThemeGridEntry
-    data class Installed(val theme: InstalledTheme) : ThemeGridEntry
-    data object MoreThemes : ThemeGridEntry
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ThemeGridTile(
-    name: String,
-    selected: Boolean,
-    lightPreview: ThemePreviewColors,
-    darkPreview: ThemePreviewColors,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val colors = Palette.colors
-    val cardShape = RoundedCornerShape(14.dp)
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(108.dp)
-                .then(
-                    if (selected) {
-                        Modifier
-                            .border(2.dp, colors.control, cardShape)
-                            .padding(3.dp)
-                    } else {
-                        Modifier
-                    },
-                )
-                .clip(RoundedCornerShape(if (selected) 11.dp else 14.dp))
-                .border(0.5.dp, colors.lineStrong, RoundedCornerShape(if (selected) 11.dp else 14.dp)),
-        ) {
-            ThemeMiniPhonePreview(preview = lightPreview)
-            Box(modifier = Modifier.fillMaxSize().clip(ThemeDiagonalBottomRightShape)) {
-                ThemeMiniPhonePreview(preview = darkPreview)
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.height(18.dp),
-        ) {
-            if (selected) {
-                KettuIconView(icon = KettuIcon.Check, size = 13.dp, tint = colors.control)
-            }
-            Text(
-                text = name,
-                style = KettuType.facts.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = if (selected) colors.ink else colors.ink2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun MoreThemesTile(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = Palette.colors
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(108.dp)
-                .clip(shape)
-                .background(colors.subtle)
-                .border(1.dp, colors.lineStrong, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                KettuIconView(icon = KettuIcon.Plus, size = 20.dp, tint = colors.control)
-                Text(
-                    text = KettuStrings.t("Library"),
-                    style = KettuType.tag.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                    color = colors.ink3,
-                )
-            }
-        }
-        Text(
-            text = KettuStrings.t("More themes"),
-            style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
-            color = colors.control,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.height(18.dp),
-        )
-    }
 }
 
 /** Miniature Color Mode preview card reflecting the active theme's light & dark palettes. */
@@ -4297,6 +4525,8 @@ private fun AppearancePreviewCard(
     lightColors: ThemePreviewColors,
     darkColors: ThemePreviewColors,
     selected: Boolean,
+    dimmed: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -4305,8 +4535,9 @@ private fun AppearancePreviewCard(
 
     Column(
         modifier = modifier
+            .alpha(if (dimmed) 0.42f else 1f)
             .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -4342,7 +4573,7 @@ private fun AppearancePreviewCard(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.height(20.dp),
+            modifier = Modifier.heightIn(min = 20.dp),
         ) {
             if (selected) {
                 KettuIconView(icon = KettuIcon.Check, size = 14.dp, tint = colors.control)
@@ -4354,6 +4585,7 @@ private fun AppearancePreviewCard(
                 ),
                 color = if (selected) colors.ink else colors.ink2,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -4447,19 +4679,19 @@ private fun TextSizePreviewBubble(step: TextSizeStep) {
 }
 
 // ============================================================================
-// Sub-screen 5: AppIcon (Classic & Origami brand icon grids — all 15 icons)
+// Sub-screen 5: AppIcon (Classic, Origami & Curled Fox icon grids)
 // ============================================================================
 
-/** Exported metadata descriptor for all 15 selectable Classic + Origami launcher icons. */
+/** Exported metadata descriptor for every selectable launcher icon. */
 data class AppIconCatalogEntry(
     val icon: KettuAppIcon,
     val group: Group,
     val aliasClassName: String,
 ) {
-    enum class Group { Classic, Origami }
+    enum class Group { Classic, Origami, Curled }
 }
 
-/** Exported catalog exposing all 15 app icons (6 Classic + 9 Origami) matching hi-fi & iOS PR #222. */
+/** Exported catalog exposing every app icon by its set. */
 object KettuAppIconCatalog {
     val classic: List<AppIconCatalogEntry> = KettuAppIcon.classicEntries.map {
         AppIconCatalogEntry(icon = it, group = AppIconCatalogEntry.Group.Classic, aliasClassName = it.aliasName)
@@ -4467,7 +4699,10 @@ object KettuAppIconCatalog {
     val origami: List<AppIconCatalogEntry> = KettuAppIcon.origamiEntries.map {
         AppIconCatalogEntry(icon = it, group = AppIconCatalogEntry.Group.Origami, aliasClassName = it.aliasName)
     }
-    val all: List<AppIconCatalogEntry> = classic + origami
+    val curled: List<AppIconCatalogEntry> = KettuAppIcon.curledEntries.map {
+        AppIconCatalogEntry(icon = it, group = AppIconCatalogEntry.Group.Curled, aliasClassName = it.aliasName)
+    }
+    val all: List<AppIconCatalogEntry> = classic + origami + curled
 }
 
 @Composable
@@ -4498,6 +4733,18 @@ private fun AppIconSettingsSubScreen(
             item(key = "icon_grid_origami") {
                 SettingsGroupSection(
                     header = if (KettuStrings.isChinese()) "折纸" else "Origami",
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 18.dp),
+                ) {
+                    AppIconGrid(
+                        icons = KettuAppIcon.origamiEntries,
+                        selectedIcon = ui.appIcon,
+                        onSelect = { app.setAppIcon(it) },
+                    )
+                }
+            }
+            item(key = "icon_grid_curled") {
+                SettingsGroupSection(
+                    header = if (KettuStrings.isChinese()) "卷尾狐" else "Curled Fox",
                     footer = if (KettuStrings.isChinese()) {
                         "选中后会立即切换主屏幕与应用切换器中的 Tutti 图标。部分启动器可能需要几秒刷新桌面缓存。"
                     } else {
@@ -4506,9 +4753,10 @@ private fun AppIconSettingsSubScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 18.dp),
                 ) {
                     AppIconGrid(
-                        icons = KettuAppIcon.origamiEntries,
+                        icons = KettuAppIcon.curledEntries,
                         selectedIcon = ui.appIcon,
                         onSelect = { app.setAppIcon(it) },
+                        columns = 2,
                     )
                 }
             }
@@ -4520,8 +4768,9 @@ private fun AppIconGrid(
     icons: List<KettuAppIcon>,
     selectedIcon: KettuAppIcon,
     onSelect: (KettuAppIcon) -> Unit,
+    columns: Int = 3,
 ) {
-    val rows = icons.chunked(3)
+    val rows = icons.chunked(columns)
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         rows.forEach { rowIcons ->
             Row(
@@ -4539,7 +4788,7 @@ private fun AppIconGrid(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                repeat(3 - rowIcons.size) {
+                repeat(columns - rowIcons.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }
@@ -4636,20 +4885,25 @@ private fun SecuritySettingsSubScreen(
     fun verifyAndRun(title: String, action: () -> Unit) {
         if (!biometricReady) {
             app.showToast(
-                if (KettuStrings.isChinese()) "请先在系统设置中录入指纹、人脸或锁屏密码"
-                else "Set up biometrics or a screen lock in Android settings first",
+                KettuStrings.t("Set up biometrics or a screen lock in Android settings first"),
             )
             return
         }
-        BiometricHelper.authenticate(
+        BiometricHelper.authenticateOutcome(
             activity = activity,
             title = title,
             subtitle = if (KettuStrings.isChinese()) "验证身份以更改安全设置" else "Verify your identity to change security settings",
-        ) { verified ->
-            if (verified) {
-                action()
-            } else {
-                app.showToast(if (KettuStrings.isChinese()) "身份验证未通过" else "Verification cancelled")
+        ) { outcome ->
+            when (outcome) {
+                BiometricAuthOutcome.Confirmed -> action()
+                BiometricAuthOutcome.Cancelled ->
+                    app.showToast(if (KettuStrings.isChinese()) "身份验证未通过" else "Verification cancelled")
+                is BiometricAuthOutcome.Unavailable,
+                is BiometricAuthOutcome.Failed,
+                -> {
+                    biometricReady = BiometricHelper.isAvailable(activity)
+                    failureForAuthOutcome(outcome)?.let { app.showToast(it.message) }
+                }
             }
         }
     }
@@ -4870,8 +5124,10 @@ private data class StorageBucket(
     val title: String,
     val subtitle: String,
     val color: Color,
+    val clearable: Boolean = true,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StorageSettingsSubScreen(
     app: AppModel,
@@ -4890,6 +5146,12 @@ private fun StorageSettingsSubScreen(
                 color = colors.series[0],
             ),
             StorageBucket(
+                kind = "media",
+                title = KettuStrings.t("Media cache"),
+                subtitle = KettuStrings.t("Cached audio and video in threads"),
+                color = colors.series[1],
+            ),
+            StorageBucket(
                 kind = "artifacts",
                 title = if (KettuStrings.isChinese()) "产物缓存" else "Artifacts cache",
                 subtitle = if (KettuStrings.isChinese()) "已缓存的页面、文档与列表" else "Cached pages, documents and lists",
@@ -4901,28 +5163,45 @@ private fun StorageSettingsSubScreen(
                 subtitle = if (KettuStrings.isChinese()) "会话中的图片缩略图与网站图标" else "Inline images and link favicons",
                 color = colors.series[3],
             ),
+            StorageBucket(
+                kind = "downloads",
+                title = KettuStrings.t("Downloaded files & previews"),
+                subtitle = KettuStrings.t("Remote files, media previews, and Bot space"),
+                color = colors.series[4],
+            ),
+            StorageBucket(
+                kind = "temp",
+                title = KettuStrings.t("Other temporary files"),
+                subtitle = KettuStrings.t("Exports, shares, reports, and archives"),
+                color = colors.series[5],
+            ),
+            StorageBucket(
+                kind = "updates",
+                title = KettuStrings.t("App updates"),
+                subtitle = KettuStrings.t("Downloaded installers kept until installed"),
+                color = colors.success,
+                clearable = false,
+            ),
         )
     }
 
     val sizes = remember { mutableStateMapOf<String, Long>() }
+    var hasFileEditorDrafts by remember { mutableStateOf(false) }
     var measured by remember { mutableStateOf(false) }
     var clearingKind by remember { mutableStateOf<String?>(null) }
 
     suspend fun refreshSizes() {
-        val result = withContext(Dispatchers.IO) {
-            mapOf(
-                "sessions" to app.cacheSizeBytes("sessions"),
-                "artifacts" to app.cacheSizeBytes("artifacts"),
-                "favicons" to app.cacheSizeBytes("favicons"),
-            )
-        }
+        val result = app.measureStorageBuckets()
+        val draftBytes = withContext(Dispatchers.IO) { app.fileEditorDrafts.totalBytes() }
         sizes.putAll(result)
+        hasFileEditorDrafts = draftBytes > 0L
         measured = true
     }
 
     LaunchedEffect(Unit) { refreshSizes() }
 
     val totalBytes = buckets.sumOf { sizes[it.kind] ?: 0L }
+    val clearableBytes = buckets.filter { it.clearable }.sumOf { sizes[it.kind] ?: 0L }
 
     SettingsLazyPage(
         title = KettuStrings.t("Storage"),
@@ -4974,10 +5253,11 @@ private fun StorageSettingsSubScreen(
 
                     Spacer(Modifier.height(12.dp))
 
-                    // 三色图例
-                    Row(
+                    // 彩色图例（窄屏自动换行）
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         buckets.forEach { bucket ->
                             Row(
@@ -5040,14 +5320,14 @@ private fun StorageSettingsSubScreen(
                                     text = bucket.title,
                                     style = KettuType.rowTitle,
                                     color = colors.ink,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = bucket.subtitle,
                                     style = KettuType.facts,
                                     color = colors.ink3,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -5056,29 +5336,35 @@ private fun StorageSettingsSubScreen(
                                 style = KettuType.mono.copy(fontSize = 13.5.sp),
                                 color = colors.ink2,
                             )
-                            KettuButton(
-                                text = if (isClearing) "…" else KettuStrings.t("Clear"),
-                                style = KettuButtonStyle.Subtle,
-                                compact = true,
-                                enabled = measured && clearingKind == null && bytes > 0L,
-                                onClick = {
-                                    clearingKind = bucket.kind
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
+                            if (bucket.clearable) {
+                                KettuButton(
+                                    text = if (isClearing) "…" else KettuStrings.t("Clear"),
+                                    style = KettuButtonStyle.Subtle,
+                                    compact = true,
+                                    enabled = measured && clearingKind == null && bytes > 0L,
+                                    onClick = {
+                                        clearingKind = bucket.kind
+                                        scope.launch {
                                             app.clearCache(bucket.kind)
+                                            refreshSizes()
+                                            clearingKind = null
                                         }
-                                        refreshSizes()
-                                        clearingKind = null
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            } else {
+                                KettuTag(
+                                    text = KettuStrings.t("Kept (storage)"),
+                                    color = colors.ink3,
+                                    background = colors.subtle,
+                                )
+                            }
                         }
                     }
                 }
             }
 
             // 3. 全部清理快捷按钮
-            if (measured && totalBytes > 0L) {
+            if (measured && (clearableBytes > 0L || hasFileEditorDrafts)) {
                 item(key = "storage_clear_all") {
                     KettuButton(
                         text = if (KettuStrings.isChinese()) "清理全部本机缓存" else "Clear all cached data",
@@ -5088,11 +5374,7 @@ private fun StorageSettingsSubScreen(
                         onClick = {
                             clearingKind = "all"
                             scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    app.clearCache("sessions")
-                                    app.clearCache("artifacts")
-                                    app.clearCache("favicons")
-                                }
+                                app.clearCache("all")
                                 refreshSizes()
                                 clearingKind = null
                             }

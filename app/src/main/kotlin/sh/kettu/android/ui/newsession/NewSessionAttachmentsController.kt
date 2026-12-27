@@ -5,7 +5,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,26 +27,18 @@ import java.io.File
 import java.util.Locale
 import java.util.UUID
 
-private const val NEW_SESSION_ATTACHMENTS_FOLDER = "new-session-in"
-private const val NEW_SESSION_STALE_AFTER_MS = 24L * 60L * 60L * 1000L
-
 /** One staged attachment waiting to be uploaded with the opening message of a new session. */
 internal data class NewSessionPendingAttachment(
     val id: String,
     val preview: Attachment,
-    val source: Source,
+    val source: LocalFile,
 ) {
-    sealed interface Source {
-        /** A file received from the Android share sheet (managed under `cacheDir/shared-in`). */
-        data class Shared(val file: SharedFile) : Source
-
-        /** A file picked or photographed inside New Session (managed under `cacheDir/new-session-in`). */
-        data class LocalTemp(
-            val path: String,
-            val mimeType: String,
-            val name: String,
-        ) : Source
-    }
+    /** The copy kept on this device until the attachment is sent or removed. */
+    data class LocalFile(
+        val path: String,
+        val mimeType: String,
+        val name: String,
+    )
 }
 
 /** Observable attachment staging state for the New Session composer. */
@@ -69,23 +60,21 @@ internal data class NewSessionAttachmentsState(
         get() = processing > 0
 }
 
-/** Storage boundary for reading, caching, thumbnailing, and discarding New Session attachments. */
+/** Storage boundary for reading, keeping, thumbnailing, and discarding New Session attachments. */
 internal interface NewSessionAttachmentStorage {
     fun readShared(file: SharedFile): Pair<ByteArray, String>
     fun discardShared(file: SharedFile)
-    fun saveTemp(bytes: ByteArray, mimeType: String, name: String): NewSessionPendingAttachment.Source.LocalTemp
-    fun readTemp(source: NewSessionPendingAttachment.Source.LocalTemp): ByteArray
-    fun discardTemp(source: NewSessionPendingAttachment.Source.LocalTemp)
+    fun saveTemp(bytes: ByteArray, mimeType: String, name: String): NewSessionPendingAttachment.LocalFile
+    fun readTemp(source: NewSessionPendingAttachment.LocalFile): ByteArray
+    fun discardTemp(source: NewSessionPendingAttachment.LocalFile)
     fun createThumbnail(bytes: ByteArray, mimeType: String): String?
 }
 
-/** Android cache-backed implementation of [NewSessionAttachmentStorage]. */
+/** Keeps the copies in [root], one folder each so two files of one name keep it. */
 internal class AndroidNewSessionAttachmentStorage(
     private val appContext: Context,
+    private val root: File,
 ) : NewSessionAttachmentStorage {
-
-    private val tempRoot: File
-        get() = File(appContext.cacheDir, NEW_SESSION_ATTACHMENTS_FOLDER)
 
     override fun readShared(file: SharedFile): Pair<ByteArray, String> = file.read(appContext)
 
@@ -95,31 +84,29 @@ internal class AndroidNewSessionAttachmentStorage(
         bytes: ByteArray,
         mimeType: String,
         name: String,
-    ): NewSessionPendingAttachment.Source.LocalTemp {
-        val root = tempRoot
-        removeStaleTempFolders(root)
+    ): NewSessionPendingAttachment.LocalFile {
         val safeName = sanitizeStagedFileName(name)
         val folder = File(root, UUID.randomUUID().toString())
         folder.mkdirs()
         val copy = File(folder, safeName)
         copy.writeBytes(bytes)
-        return NewSessionPendingAttachment.Source.LocalTemp(
+        return NewSessionPendingAttachment.LocalFile(
             path = copy.path,
             mimeType = mimeType,
             name = safeName,
         )
     }
 
-    override fun readTemp(source: NewSessionPendingAttachment.Source.LocalTemp): ByteArray {
+    override fun readTemp(source: NewSessionPendingAttachment.LocalFile): ByteArray {
         val file = File(source.path)
-        val rootPrefix = tempRoot.canonicalPath + File.separator
+        val rootPrefix = root.canonicalPath + File.separator
         require(file.canonicalPath.startsWith(rootPrefix)) { "Not a managed attachment temp file" }
         return file.readBytes()
     }
 
-    override fun discardTemp(source: NewSessionPendingAttachment.Source.LocalTemp) {
+    override fun discardTemp(source: NewSessionPendingAttachment.LocalFile) {
         val folder = File(source.path).parentFile ?: return
-        val rootPrefix = tempRoot.canonicalPath + File.separator
+        val rootPrefix = root.canonicalPath + File.separator
         if (folder.canonicalPath.startsWith(rootPrefix)) {
             folder.deleteRecursively()
         }
@@ -127,22 +114,15 @@ internal class AndroidNewSessionAttachmentStorage(
 
     override fun createThumbnail(bytes: ByteArray, mimeType: String): String? =
         createImageThumbnailDataUrl(bytes, mimeType)
-
-    private fun removeStaleTempFolders(root: File) {
-        val now = System.currentTimeMillis()
-        root.listFiles()?.forEach { child ->
-            if (now - child.lastModified() > NEW_SESSION_STALE_AFTER_MS) {
-                child.deleteRecursively()
-            }
-        }
-    }
 }
 
 /**
  * Stages images, camera photos, local documents, and incoming Android share files for New Session.
  *
- * Files are validated, thumbnailed, and persisted into managed cache storage on pick so switching
- * target computers never leaves orphaned remote uploads and raw bytes are not retained in memory.
+ * Files are validated, thumbnailed, and copied into the draft's own storage on pick, so they last
+ * until sent or removed, switching target computers never leaves orphaned remote uploads, and raw
+ * bytes are not retained in memory. It outlives the page: a pick still being read when the page is
+ * closed is added to the draft.
  * On submit, each staged item is streamed one at a time to the selected host and rolled back on
  * failure so the user can retry or switch hosts without losing attachments.
  */
@@ -151,19 +131,16 @@ internal class NewSessionAttachmentsController(
     private val storage: NewSessionAttachmentStorage,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val maxCount: Int = MAX_ATTACHMENTS_PER_MESSAGE,
+    initial: List<NewSessionPendingAttachment> = emptyList(),
 ) {
-    private val _state = MutableStateFlow(NewSessionAttachmentsState())
+    private val _state = MutableStateFlow(NewSessionAttachmentsState(items = initial))
     val state: StateFlow<NewSessionAttachmentsState> = _state.asStateFlow()
 
     private val importedSharedPaths = LinkedHashSet<String>()
-    private val inFlightJobs = LinkedHashSet<Job>()
-
-    @Volatile
-    private var disposed: Boolean = false
 
     /** Imports files passed through [cn.sparkon.tutti.app.NewSessionTarget.sharedFiles] idempotently. */
     fun importSharedFiles(files: List<SharedFile>) {
-        if (disposed || files.isEmpty()) return
+        if (files.isEmpty()) return
         val fresh = files.filter { importedSharedPaths.add(it.path) }
         if (fresh.isEmpty()) return
 
@@ -194,7 +171,7 @@ internal class NewSessionAttachmentsController(
                 errors = (it.errors + initialErrors).distinct(),
             )
         }
-        launchTracked {
+        scope.launch {
             var remaining = plan.accepted.size
             val batchErrors = mutableListOf<String>()
             try {
@@ -202,20 +179,20 @@ internal class NewSessionAttachmentsController(
                     val result = runCatching {
                         withContext(ioDispatcher) {
                             val (bytes, mimeType) = storage.readShared(file)
+                            val saved = storage.saveTemp(bytes = bytes, mimeType = mimeType, name = file.name)
                             val thumb = storage.createThumbnail(bytes, mimeType)
+                            storage.discardShared(file)
                             buildPendingAttachment(
                                 name = file.name,
                                 mimeType = mimeType,
                                 size = bytes.size,
                                 thumb = thumb,
-                                source = NewSessionPendingAttachment.Source.Shared(file),
+                                source = saved,
                             )
                         }
                     }
                     result.onSuccess { staged ->
-                        if (!disposed) {
-                            _state.update { it.copy(items = it.items + staged) }
-                        }
+                        _state.update { it.copy(items = it.items + staged) }
                     }.onFailure { err ->
                         if (err is CancellationException) throw err
                         batchErrors += err.message?.takeIf { it.isNotBlank() }
@@ -229,7 +206,7 @@ internal class NewSessionAttachmentsController(
                     _state.update { it.copy(processing = (it.processing - remaining).coerceAtLeast(0)) }
                 }
             }
-            if (!disposed && batchErrors.isNotEmpty()) {
+            if (batchErrors.isNotEmpty()) {
                 _state.update { it.copy(errors = (it.errors + batchErrors).distinct()) }
             }
         }
@@ -243,7 +220,7 @@ internal class NewSessionAttachmentsController(
         loads: List<suspend () -> Triple<ByteArray, String, String>>,
         onAdded: () -> Unit = {},
     ) {
-        if (disposed || loads.isEmpty()) return
+        if (loads.isEmpty()) return
         val cur = _state.value
         val plan = planAttachmentBatch(
             picked = loads,
@@ -265,7 +242,7 @@ internal class NewSessionAttachmentsController(
                 errors = initialErrors,
             )
         }
-        launchTracked {
+        scope.launch {
             var remaining = plan.accepted.size
             var addedCount = 0
             val errors = initialErrors.toMutableList()
@@ -285,14 +262,12 @@ internal class NewSessionAttachmentsController(
                     _state.update { it.copy(processing = (it.processing - remaining).coerceAtLeast(0)) }
                 }
             }
-            if (!disposed) {
-                if (addedCount > 0) onAdded()
-                _state.update { it.copy(errors = errors.distinct()) }
-            }
+            if (addedCount > 0) onAdded()
+            _state.update { it.copy(errors = errors.distinct()) }
         }
     }
 
-    /** Removes a single staged attachment and deletes its local cached copy. */
+    /** Removes a single staged attachment and deletes its local copy. */
     fun remove(id: String) {
         var removed: NewSessionPendingAttachment? = null
         _state.update { cur ->
@@ -301,14 +276,14 @@ internal class NewSessionAttachmentsController(
         }
         val item = removed ?: return
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
-            discardSource(item.source)
+            runCatching { storage.discardTemp(item.source) }
         }
     }
 
     /** Records an external picker or camera error in the attachment notice banner. */
     fun reportError(message: String) {
         val cleaned = message.trim()
-        if (cleaned.isEmpty() || disposed) return
+        if (cleaned.isEmpty()) return
         _state.update { it.copy(errors = (it.errors + cleaned).distinct()) }
     }
 
@@ -330,7 +305,9 @@ internal class NewSessionAttachmentsController(
         val uploaded = mutableListOf<Attachment>()
         try {
             for (item in items) {
-                val (bytes, mimeType, name) = withContext(ioDispatcher) { readSource(item.source) }
+                val (bytes, mimeType, name) = withContext(ioDispatcher) {
+                    Triple(storage.readTemp(item.source), item.source.mimeType, item.source.name)
+                }
                 val thumb = item.preview.thumb ?: withContext(ioDispatcher) {
                     storage.createThumbnail(bytes, mimeType)
                 }
@@ -345,7 +322,7 @@ internal class NewSessionAttachmentsController(
         }
     }
 
-    /** Clears sent attachments from state and removes their local cached files. */
+    /** Clears sent attachments from state and removes their local files. */
     suspend fun markSent(sentIds: Set<String>) {
         if (sentIds.isEmpty()) return
         val sentItems = mutableListOf<NewSessionPendingAttachment>()
@@ -356,25 +333,7 @@ internal class NewSessionAttachmentsController(
         }
         if (sentItems.isNotEmpty()) {
             withContext(ioDispatcher + NonCancellable) {
-                sentItems.forEach { discardSource(it.source) }
-            }
-        }
-    }
-
-    /**
-     * Cancels in-flight reads and deletes unsent local temp files created inside New Session.
-     * Shared files passed via Android share intent are left for [markSent] or stale-cache cleanup.
-     */
-    fun dispose() {
-        if (disposed) return
-        disposed = true
-        val jobs = synchronized(inFlightJobs) { inFlightJobs.toList() }
-        jobs.forEach { it.cancel() }
-        val localTemps = _state.value.items
-            .mapNotNull { it.source as? NewSessionPendingAttachment.Source.LocalTemp }
-        if (localTemps.isNotEmpty()) {
-            CoroutineScope(SupervisorJob() + ioDispatcher).launch {
-                localTemps.forEach { runCatching { storage.discardTemp(it) } }
+                sentItems.forEach { runCatching { storage.discardTemp(it.source) } }
             }
         }
     }
@@ -388,10 +347,6 @@ internal class NewSessionAttachmentsController(
                 val saved = storage.saveTemp(bytes = bytes, mimeType = mimeType, name = name)
                 val previewThumb = storage.createThumbnail(bytes, mimeType)
                 saved to previewThumb
-            }
-            if (disposed) {
-                withContext(ioDispatcher + NonCancellable) { runCatching { storage.discardTemp(tempSource) } }
-                return null
             }
             val staged = buildPendingAttachment(
                 name = tempSource.name,
@@ -409,32 +364,12 @@ internal class NewSessionAttachmentsController(
         }
     }
 
-    private fun readSource(source: NewSessionPendingAttachment.Source): Triple<ByteArray, String, String> =
-        when (source) {
-            is NewSessionPendingAttachment.Source.Shared -> {
-                val (bytes, mime) = storage.readShared(source.file)
-                Triple(bytes, mime, source.file.name)
-            }
-            is NewSessionPendingAttachment.Source.LocalTemp -> {
-                Triple(storage.readTemp(source), source.mimeType, source.name)
-            }
-        }
-
-    private fun discardSource(source: NewSessionPendingAttachment.Source) {
-        runCatching {
-            when (source) {
-                is NewSessionPendingAttachment.Source.Shared -> storage.discardShared(source.file)
-                is NewSessionPendingAttachment.Source.LocalTemp -> storage.discardTemp(source)
-            }
-        }
-    }
-
     private fun buildPendingAttachment(
         name: String,
         mimeType: String,
         size: Int,
         thumb: String?,
-        source: NewSessionPendingAttachment.Source,
+        source: NewSessionPendingAttachment.LocalFile,
     ): NewSessionPendingAttachment {
         val localId = "local-${UUID.randomUUID()}"
         val normalizedMime = mimeType.trim().lowercase(Locale.ROOT)
@@ -457,17 +392,9 @@ internal class NewSessionAttachmentsController(
             source = source,
         )
     }
-
-    private fun launchTracked(block: suspend CoroutineScope.() -> Unit) {
-        val job = scope.launch(block = block)
-        synchronized(inFlightJobs) { inFlightJobs.add(job) }
-        job.invokeOnCompletion {
-            synchronized(inFlightJobs) { inFlightJobs.remove(job) }
-        }
-    }
 }
 
-/** Keeps staged filenames safe for cache storage without stripping readable extensions. */
+/** Keeps staged filenames safe for storage without stripping readable extensions. */
 internal fun sanitizeStagedFileName(raw: String): String {
     val safe = raw.trim().replace('/', '-').replace('\\', '-').replace(':', '-')
     return if (safe.trim('.').isBlank()) "Attachment" else safe

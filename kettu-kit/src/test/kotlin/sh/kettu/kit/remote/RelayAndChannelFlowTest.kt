@@ -1,10 +1,13 @@
 package sh.kettu.kit.remote
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -333,9 +336,15 @@ class RelayAndChannelFlowTest {
                 devEnd
             }
 
+            val firstEventSubscribed = CompletableDeferred<Unit>()
             val firstEventDeferred = async {
-                withTimeout(3_000L) { channel.events.first() }
+                withTimeout(3_000L) {
+                    (channel.events as SharedFlow<HostEvent>)
+                        .onSubscription { firstEventSubscribed.complete(Unit) }
+                        .first()
+                }
             }
+            withTimeout(3_000L) { firstEventSubscribed.await() }
 
             // 1. 完成首次扫码配对
             var confirmingCalled = false
@@ -357,11 +366,15 @@ class RelayAndChannelFlowTest {
             assertEquals("你好 Kettu", echoed.str("msg"))
 
             // 4. 模拟服务端断线，验证自动重连并通过 v2 resume 恢复会话
+            val resumedSubscribed = CompletableDeferred<Unit>()
             val resumedSignal = async {
                 withTimeout(5_000L) {
-                    channel.messages.first { it is ChannelMessage.Resumed }
+                    (channel.messages as SharedFlow<ChannelMessage>)
+                        .onSubscription { resumedSubscribed.complete(Unit) }
+                        .first { it is ChannelMessage.Resumed }
                 }
             }
+            withTimeout(5_000L) { resumedSubscribed.await() }
             currentHostTransport?.close()
             resumedSignal.await()
             // RemoteChannel emits Resumed just before transitioning connectionState to Online.

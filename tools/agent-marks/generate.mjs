@@ -223,7 +223,9 @@ function collectDefs(node, defs) {
           })),
       }
     } else if (child.name === 'mask') {
-      defs.masks[a.id] = child.children.map((c) => geometry(c)).join('')
+      defs.masks[a.id] = child.children.map((c) => geometry(c)).filter(Boolean).join('')
+    } else if (child.name === 'clipPath') {
+      defs.clips[a.id] = child.children.map((c) => geometry(c)).filter(Boolean).join('')
     } else if (child.name === 'filter') {
       const blur = child.children.find((c) => c.name === 'feGaussianBlur')
       if (blur) defs.filters[a.id] = num(blur.attrs.stdDeviation)
@@ -234,13 +236,21 @@ function collectDefs(node, defs) {
 }
 
 function flatten(svg) {
-  const defs = { gradients: {}, masks: {}, filters: {} }
+  const defs = { gradients: {}, masks: {}, clips: {}, filters: {} }
   const texts = []
   collectDefs(svg, defs)
   const layers = []
 
   function walk(node, state, ctm, opacity, blur, clip) {
-    if (node.name === 'defs' || node.name === 'mask' || node.name === 'filter' || node.name === '#text') return
+    if (
+      node.name === 'defs' ||
+      node.name === 'mask' ||
+      node.name === 'clipPath' ||
+      node.name === 'filter' ||
+      node.name === '#text'
+    ) {
+      return
+    }
     const a = node.attrs
     const own = { ...state }
     for (const key of Object.keys(INHERITED)) if (a[key] != null) own[key] = a[key]
@@ -257,6 +267,13 @@ function flatten(svg) {
     if (a.mask) {
       const id = a.mask.match(/^url\(#(.+)\)$/)[1]
       shapeClip = { d: defs.masks[id], m: ctm }
+    }
+    const clipPathRef = a['clip-path'] ?? a.clipPath ?? style['clip-path']
+    if (clipPathRef) {
+      const match = clipPathRef.match(/^url\(#(.+)\)$/)
+      if (match && defs.clips[match[1]]) {
+        shapeClip = { d: defs.clips[match[1]], m: here }
+      }
     }
     if (node.name === 'svg' || node.name === 'g') {
       for (const child of node.children) walk(child, own, node.name === 'svg' ? ctm : here, alpha, shapeBlur, shapeClip)

@@ -138,13 +138,34 @@ class KettuLinkResolverTest {
     }
 
     @Test
-    fun `handles invalid kettu paths, oauth callbacks, and session links explicitly`() = runTest {
-        val hostA = FakeHost("h-a", "Mac", sessionIds = setOf("sess_1"))
+    fun `handles invalid kettu paths and session or artifact links containing callback explicitly`() = runTest {
+        val artId = "art_01M8YG41KWYR99RSENN8EMKZHW"
+        val hostA = FakeHost("h-a", "Mac", artifacts = setOf(artId), sessionIds = setOf("sess_1", "callback-debug-1"))
         val hostB = FakeHost("h-b", "Linux", sessionIds = setOf("sess_2"))
 
         assertEquals(
-            KettuLinkResolution.OAuth("kettu://callback?code=123"),
+            KettuLinkResolution.Notice("Unsupported Kettu link."),
             resolveKettuLink("kettu://callback?code=123", hosts = listOf(hostA)),
+        )
+        assertEquals(
+            KettuLinkResolution.OpenRoute(
+                route = AppRoute.Artifact(
+                    hostId = "h-a",
+                    artifactId = artId,
+                    initialPlace = "section/oauth-callback-handling",
+                ),
+            ),
+            resolveKettuLink(
+                "kettu://artifact/$artId/section/oauth-callback-handling",
+                hosts = listOf(hostA),
+                preferredHostId = "h-a",
+            ),
+        )
+        assertEquals(
+            KettuLinkResolution.OpenRoute(
+                route = AppRoute.Session(SessionRef("h-a", "callback-debug-1")),
+            ),
+            resolveKettuLink("kettu://session/callback-debug-1", hosts = listOf(hostA), preferredHostId = "h-a"),
         )
         assertEquals(
             KettuLinkResolution.Notice("Invalid artifact link."),

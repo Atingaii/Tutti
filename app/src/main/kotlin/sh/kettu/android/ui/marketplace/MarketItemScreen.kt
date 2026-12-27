@@ -31,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,6 +38,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,26 +57,30 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.CountForms
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.system.copySensitiveText
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.ThemePreviewColors
+import cn.sparkon.tutti.theme.ThemeStore
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuMarkdown
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.addCommunityWorkflow
 import sh.kettu.kit.client.addSkill
 import sh.kettu.kit.client.bundleCancel
 import sh.kettu.kit.client.bundlePrepare
-import sh.kettu.kit.client.cancelConnect
 import sh.kettu.kit.client.communityListing
 import sh.kettu.kit.client.communityWorkflow
 import sh.kettu.kit.client.discardPlugin
@@ -102,11 +106,14 @@ import sh.kettu.kit.model.CommunityListing
 import sh.kettu.kit.model.CommunityWorkflow
 import sh.kettu.kit.model.ConnectStart
 import sh.kettu.kit.model.InstalledKettuPlugin
+import sh.kettu.kit.model.KettuThemeMode
 import sh.kettu.kit.model.MarketAgents
 import sh.kettu.kit.model.MarketConnection
 import sh.kettu.kit.model.MarketConnectionChange
 import sh.kettu.kit.model.MarketServer
 import sh.kettu.kit.model.MarketSettings
+import sh.kettu.kit.model.MarketThemeSummary
+import sh.kettu.kit.model.MarketVersion
 import sh.kettu.kit.model.McpSpec
 import sh.kettu.kit.model.PluginPlan
 import sh.kettu.kit.model.PluginSource
@@ -226,6 +233,9 @@ fun MarketItemScreen(
     var pluginPlan by remember { mutableStateOf<PluginPlan?>(null) }
     var snackbarState by remember { mutableStateOf<Pair<String, (() -> Unit)?>?>(null) }
     var showSkillAgentsSheet by remember { mutableStateOf<String?>(null) }
+    var themeConflict by remember { mutableStateOf<ThemeConflictPrompt?>(null) }
+    val themeStore = app.themeStore
+    val themeState by themeStore.state.collectAsState()
 
     suspend fun reload() {
         loading = true
@@ -234,6 +244,7 @@ fun MarketItemScreen(
             settings = runCatching { activeHost.client.marketplace() }.getOrDefault(settings)
             installedPlugins = runCatching { activeHost.client.plugins() }.getOrDefault(emptyList())
             workflows = runCatching { activeHost.client.workflows() }.getOrDefault(emptyList())
+            runCatching { themeStore.refresh(activeHost) }
             when (itemKind) {
                 "server" -> {
                     if (server == null) {
@@ -287,6 +298,7 @@ fun MarketItemScreen(
             "skill" -> DiscoverKindFilter.Skills
             "mcp-server" -> DiscoverKindFilter.Mcp
             "workflow" -> DiscoverKindFilter.Workflows
+            "theme" -> DiscoverKindFilter.Themes
             else -> DiscoverKindFilter.Plugins
         }
     }
@@ -375,13 +387,74 @@ fun MarketItemScreen(
     } else {
         null
     }
-    val isInstalled = installedServer != null || installedSkill != null || installedPlugin != null || installedWorkflow != null
+    val themeSummary: MarketThemeSummary? = listed?.listing?.theme ?: communityItem?.theme
+    val themeImageUrl: String? = listed?.listing?.resolvedThemeImage ?: communityItem?.themeImage ?: themeSummary?.image?.url
+    val installedTheme = if (itemKind == "community" && resolvedKindFilter == DiscoverKindFilter.Themes) {
+        themeState.installedForListing(itemId)
+    } else {
+        null
+    }
+    val isThemeActive = installedTheme != null &&
+        themeState.selectedId == installedTheme.id &&
+        themeState.brokenActiveTheme == null
+    val hasThemeUpdate = installedTheme != null &&
+        !versionText.isNullOrBlank() &&
+        installedTheme.marketplace?.version?.let { cur -> MarketVersion.compare(versionText, cur) > 0 } == true
+    val isInstalled = installedServer != null || installedSkill != null || installedPlugin != null ||
+        installedWorkflow != null || installedTheme != null
 
     val agentIds = remember(hostUi.agents) {
         hostUi.agents.map { it.id }.ifEmpty { listOf("claude-code", "codex") }
     }
 
+    fun installThemeAction(update: Boolean, use: Boolean) {
+        busy = true
+        error = null
+        scope.launch {
+            runCatching {
+                val res = themeStore.installMarketplace(
+                    listingId = itemId,
+                    host = activeHost,
+                    update = update,
+                    use = use,
+                )
+                when (res.status) {
+                    "installed" -> {
+                        app.showToast(
+                            when {
+                                update -> KettuStrings.tf("Updated \"%@\"", title)
+                                use -> KettuStrings.tf("Installed \"%@\" and switched to it.", title)
+                                else -> KettuStrings.tf("Installed \"%@\"", title)
+                            },
+                        )
+                    }
+                    "conflict" -> res.token?.let { tok ->
+                        themeConflict = ThemeConflictPrompt(
+                            token = tok,
+                            name = res.name ?: title,
+                            installedName = res.installedName ?: res.name ?: title,
+                        )
+                    }
+                    else -> error = res.error?.let { ThemeStore.describeThemeError(it) }
+                        ?: KettuStrings.t("Couldn't install theme")
+                }
+            }.onFailure { error = it.message ?: KettuStrings.t("Couldn't install theme") }
+            busy = false
+        }
+    }
+
     fun handleInstallPrimary() {
+        if (resolvedKindFilter == DiscoverKindFilter.Themes) {
+            when {
+                installedTheme != null && hasThemeUpdate -> installThemeAction(update = true, use = false)
+                installedTheme != null && !isThemeActive -> {
+                    themeStore.select(installedTheme.id, host = activeHost)
+                    app.showToast(KettuStrings.tf("Switched to \"%@\"", installedTheme.theme.name))
+                }
+                installedTheme == null -> installThemeAction(update = false, use = true)
+            }
+            return
+        }
         if (isInstalled) {
             when {
                 installedServer != null -> onNavigate(AppRoute.McpServerDetail(activeHost.id, installedServer.id))
@@ -412,6 +485,7 @@ fun MarketItemScreen(
                 scope.launch {
                     runCatching {
                         activeHost.client.addSkill(SkillSource.Catalog(sk.id))
+                        activeHost.marketplaceState.markInstalledDirty()
                         reload()
                         snackbarState = KettuStrings.tf("%@ is installed · all your agents can use it", sk.shownName(locale)) to {
                             showSkillAgentsSheet = sk.id
@@ -427,6 +501,7 @@ fun MarketItemScreen(
                 scope.launch {
                     runCatching {
                         activeHost.client.addSkill(SkillSource.Kettu(itemId))
+                        activeHost.marketplaceState.markInstalledDirty()
                         reload()
                         val keptId = CommunityIds.kept(itemId)
                         snackbarState = KettuStrings.tf("%@ is installed · all your agents can use it", title) to {
@@ -443,6 +518,7 @@ fun MarketItemScreen(
                 scope.launch {
                     runCatching {
                         val addedWf = activeHost.client.addCommunityWorkflow(itemId, approve = true)
+                        activeHost.marketplaceState.markInstalledDirty()
                         reload()
                         snackbarState = KettuStrings.tf("%@ is installed · all your agents can use it", addedWf.name) to {
                             onNavigate(AppRoute.WorkflowDetail(activeHost.id, addedWf.id))
@@ -518,6 +594,19 @@ fun MarketItemScreen(
                             onDismissRequest = { showMoreMenu = false },
                             containerColor = colors.raised,
                         ) {
+                            if (resolvedKindFilter == DiscoverKindFilter.Themes &&
+                                itemKind == "community" &&
+                                installedTheme == null
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(KettuStrings.t("Install without switching"), color = colors.ink) },
+                                    leadingIcon = { KettuIconView(KettuIcon.Download, size = 18.dp, tint = colors.ink2) },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        installThemeAction(update = false, use = false)
+                                    },
+                                )
+                            }
                             if (resolvedKindFilter == DiscoverKindFilter.Workflows &&
                                 itemKind == "community" &&
                                 installedWorkflow == null
@@ -532,6 +621,7 @@ fun MarketItemScreen(
                                             error = null
                                             runCatching {
                                                 activeHost.client.addCommunityWorkflow(itemId, approve = false)
+                                                activeHost.marketplaceState.markInstalledDirty()
                                                 reload()
                                                 app.showToast(KettuStrings.t("Workflow added"))
                                             }.onFailure { error = it.message }
@@ -615,17 +705,28 @@ fun MarketItemScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            MarketIconTile(
-                                title = title,
-                                iconUrl = iconUrl,
-                                siteUrl = siteUrl,
-                                fallbackIcon = kindFallbackIcon(resolvedKindFilter),
-                                size = 72.dp,
-                                cornerRadius = 18.dp,
-                                accentBackground = if (quietTile) colors.subtle else colors.card,
-                                accentTint = if (quietTile) colors.ink2 else colors.ink,
-                                useInitialFallback = false,
-                            )
+                            if (resolvedKindFilter == DiscoverKindFilter.Themes) {
+                                ThemeCardSwatch(
+                                    light = ThemePreviewColors.from(themeSummary, dark = false),
+                                    dark = ThemePreviewColors.from(themeSummary, dark = true),
+                                    pinnedMode = themeSummary?.pinnedMode,
+                                    imageUrl = themeImageUrl,
+                                    size = 72.dp,
+                                    cornerRadius = 18.dp,
+                                )
+                            } else {
+                                MarketIconTile(
+                                    title = title,
+                                    iconUrl = iconUrl,
+                                    siteUrl = siteUrl,
+                                    fallbackIcon = kindFallbackIcon(resolvedKindFilter),
+                                    size = 72.dp,
+                                    cornerRadius = 18.dp,
+                                    accentBackground = if (quietTile) colors.subtle else colors.card,
+                                    accentTint = if (quietTile) colors.ink2 else colors.ink,
+                                    useInitialFallback = false,
+                                )
+                            }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
                                     text = title,
@@ -663,12 +764,38 @@ fun MarketItemScreen(
 
                         Spacer(Modifier.height(16.dp))
 
+                        val primaryLabel = when {
+                            resolvedKindFilter == DiscoverKindFilter.Themes && isThemeActive ->
+                                KettuStrings.t("Active on this device")
+                            resolvedKindFilter == DiscoverKindFilter.Themes && installedTheme != null && hasThemeUpdate ->
+                                KettuStrings.t("Update")
+                            resolvedKindFilter == DiscoverKindFilter.Themes && installedTheme != null ->
+                                KettuStrings.t("Use")
+                            resolvedKindFilter == DiscoverKindFilter.Themes ->
+                                KettuStrings.t("Install and use")
+                            isInstalled -> KettuStrings.t("Installed")
+                            else -> KettuStrings.t("Install")
+                        }
+                        val primaryVariant = when {
+                            resolvedKindFilter == DiscoverKindFilter.Themes && isThemeActive -> MarketPillButtonVariant.Tonal
+                            resolvedKindFilter == DiscoverKindFilter.Themes -> MarketPillButtonVariant.Primary
+                            isInstalled -> MarketPillButtonVariant.Tonal
+                            else -> MarketPillButtonVariant.Primary
+                        }
+                        val primaryIcon = when {
+                            resolvedKindFilter == DiscoverKindFilter.Themes && isThemeActive -> KettuIcon.Check
+                            resolvedKindFilter != DiscoverKindFilter.Themes && isInstalled -> KettuIcon.Check
+                            else -> null
+                        }
+                        val primaryEnabled = communityDetail !is CommunityListing.TakenDown &&
+                            communityDetail !is CommunityListing.Gone &&
+                            !(resolvedKindFilter == DiscoverKindFilter.Themes && isThemeActive)
                         MarketPillButton(
-                            text = if (isInstalled) KettuStrings.t("Installed") else KettuStrings.t("Install"),
-                            variant = if (isInstalled) MarketPillButtonVariant.Tonal else MarketPillButtonVariant.Primary,
-                            icon = if (isInstalled) KettuIcon.Check else null,
+                            text = primaryLabel,
+                            variant = primaryVariant,
+                            icon = primaryIcon,
                             loading = busy,
-                            enabled = communityDetail !is CommunityListing.TakenDown && communityDetail !is CommunityListing.Gone,
+                            enabled = primaryEnabled,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { handleInstallPrimary() },
                         )
@@ -705,6 +832,39 @@ fun MarketItemScreen(
                     }
                 }
 
+                // 1.5 Theme interactive Light/Dark preview, live options (when installed), and amber contrast warning
+                if (resolvedKindFilter == DiscoverKindFilter.Themes && themeSummary != null) {
+                    item(key = "item_theme_preview") {
+                        ThemeDetailPreviewCard(
+                            summary = themeSummary,
+                            imageUrl = themeImageUrl,
+                        )
+                    }
+                    if (installedTheme != null && !installedTheme.theme.options.isNullOrEmpty()) {
+                        item(key = "item_theme_options") {
+                            val currentMode = installedTheme.theme.pinnedMode
+                                ?: if (colors.isDark) KettuThemeMode.DARK else KettuThemeMode.LIGHT
+                            ThemeOptionsSection(
+                                installed = installedTheme,
+                                storedValues = themeState.optionValuesFor(installedTheme.id),
+                                locale = locale,
+                                previewMode = currentMode,
+                                onSetOption = { optionId, value ->
+                                    themeStore.setThemeOption(installedTheme.id, optionId, value)
+                                },
+                                onReset = {
+                                    themeStore.resetThemeOptions(installedTheme.id)
+                                },
+                            )
+                        }
+                    }
+                    if (themeSummary.totalContrastIssues > 0) {
+                        item(key = "item_theme_contrast_warn") {
+                            ThemeContrastWarningBanner(summary = themeSummary)
+                        }
+                    }
+                }
+
                 // 2. 3-column Facts strip
                 item(key = "item_facts") {
                     ItemFactsStrip(
@@ -716,6 +876,7 @@ fun MarketItemScreen(
                         fallbackSteps = communityItem?.steps.orEmpty(),
                         fallbackWaits = communityItem?.waits.orEmpty(),
                         adds = listed?.listing?.adds ?: communityItem?.adds,
+                        themeSummary = themeSummary,
                         version = versionText,
                         updatedShort = updatedShort,
                     )
@@ -732,6 +893,7 @@ fun MarketItemScreen(
                         workflowPreview = workflowPreview,
                         fallbackWaits = communityItem?.waits.orEmpty(),
                         adds = listed?.listing?.adds ?: communityItem?.adds,
+                        themeSummary = themeSummary,
                     )
                     if (beforeRows.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -775,6 +937,13 @@ fun MarketItemScreen(
                                     expanded = expandSkillMd,
                                     onToggleExpand = { expandSkillMd = !expandSkillMd },
                                 )
+                            }
+                        }
+                    }
+                    DiscoverKindFilter.Themes -> {
+                        if (themeSummary != null && themeSummary.knownParts.isNotEmpty()) {
+                            item(key = "item_theme_parts") {
+                                ThemeIncludedPartsSection(summary = themeSummary)
                             }
                         }
                     }
@@ -943,7 +1112,10 @@ fun MarketItemScreen(
             stage = stage,
             currentServers = settings.mcp,
             onStageChange = { installFlowStage = it },
-            onSettingsUpdated = { settings = it },
+            onSettingsUpdated = {
+                settings = it
+                activeHost.marketplaceState.markInstalledDirty()
+            },
             onDismiss = { installFlowStage = null },
             onTryInNewSession = { prompt ->
                 installFlowStage = null
@@ -966,6 +1138,7 @@ fun MarketItemScreen(
             onInstalled = { updated ->
                 bundlePlan = null
                 settings = updated
+                activeHost.marketplaceState.markInstalledDirty()
                 app.showToast(KettuStrings.tf("%@ installed", ci.name))
                 scope.launch { reload() }
             },
@@ -983,10 +1156,38 @@ fun MarketItemScreen(
             },
             onInstalled = { installed ->
                 pluginPlan = null
+                activeHost.marketplaceState.markInstalledDirty()
                 app.showToast(KettuStrings.t("Plugin installed"))
                 scope.launch { reload() }
                 onNavigate(AppRoute.PluginHome(activeHost.id, installed.id))
             },
+        )
+    }
+
+    themeConflict?.let { conflict ->
+        ThemeConflictDialog(
+            conflict = conflict,
+            onConfirmReplace = {
+                themeConflict = null
+                busy = true
+                scope.launch {
+                    runCatching {
+                        val res = themeStore.replaceConflict(
+                            token = conflict.token,
+                            host = activeHost,
+                            activate = true,
+                        )
+                        if (res.status == "installed") {
+                            app.showToast(KettuStrings.tf("Installed \"%@\" and switched to it.", conflict.name))
+                        } else {
+                            error = res.error?.let { ThemeStore.describeThemeError(it) }
+                                ?: KettuStrings.t("Couldn't replace this theme.")
+                        }
+                    }.onFailure { error = it.message }
+                    busy = false
+                }
+            },
+            onDismiss = { themeConflict = null },
         )
     }
 
@@ -1007,6 +1208,7 @@ fun MarketItemScreen(
                                 if (it.id == skId) it.copy(agents = nextAgents) else it
                             }
                             settings = activeHost.client.setMarketSkills(updatedList)
+                            activeHost.marketplaceState.markInstalledDirty()
                             app.showToast(KettuStrings.t("Saved"))
                         }.onFailure { error = it.message }
                     }
@@ -1094,6 +1296,7 @@ private fun ItemFactsStrip(
     fallbackSteps: List<String>,
     fallbackWaits: List<String>,
     adds: List<sh.kettu.kit.model.MarketPublishEntry.Adds>?,
+    themeSummary: MarketThemeSummary? = null,
     version: String?,
     updatedShort: String?,
 ) {
@@ -1107,6 +1310,31 @@ private fun ItemFactsStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             when (kindFilter) {
+                DiscoverKindFilter.Themes -> {
+                    val modesValue = themeSummary?.let { ThemePresentation.modesDescription(it.modes) }
+                        ?: KettuStrings.t("Light and Dark")
+                    val partsCount = themeSummary?.knownParts?.size ?: 0
+                    FactCell(
+                        label = KettuStrings.t("Modes"),
+                        value = modesValue,
+                        sub = if (themeSummary?.pinnedMode != null) KettuStrings.t("Single mode") else KettuStrings.t("Dual mode"),
+                        modifier = Modifier.weight(1f),
+                    )
+                    FactDivider()
+                    FactCell(
+                        label = KettuStrings.t("Includes"),
+                        value = if (partsCount > 0) partsCount.toString() else "-",
+                        sub = if (themeSummary?.css == true) KettuStrings.t("Includes desktop CSS") else KettuStrings.t("Theme parts"),
+                        modifier = Modifier.weight(1f),
+                    )
+                    FactDivider()
+                    FactCell(
+                        label = KettuStrings.t("Version"),
+                        value = version ?: "-",
+                        sub = updatedShort.orEmpty(),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 DiscoverKindFilter.Workflows -> {
                     val stepsCount = workflowPreview?.workflow?.steps?.size ?: fallbackSteps.size
                     val waitsCount = workflowPreview?.workflow?.steps?.count { it.by == StepBy.YOU || it.youReview }
@@ -1289,6 +1517,7 @@ private fun buildBeforeYouInstallRows(
     workflowPreview: CommunityWorkflow?,
     fallbackWaits: List<String>,
     adds: List<sh.kettu.kit.model.MarketPublishEntry.Adds>?,
+    themeSummary: MarketThemeSummary? = null,
 ): List<BeforeInstallRow> = buildList {
     when (kindFilter) {
         DiscoverKindFilter.Mcp -> {
@@ -1415,6 +1644,38 @@ private fun buildBeforeYouInstallRows(
                         icon = KettuIcon.ShieldCheck,
                         title = KettuStrings.t("Content only"),
                         subtitle = KettuStrings.t("Adds commands, roles, skills, or workflows without running custom code."),
+                    ),
+                )
+            }
+        }
+        DiscoverKindFilter.Themes -> {
+            add(
+                BeforeInstallRow(
+                    icon = KettuIcon.Phone,
+                    title = KettuStrings.t("Applied only on this device"),
+                    subtitle = KettuStrings.tf(
+                        "Stored on %@ and cached locally for offline use. Other devices keep their own chosen theme.",
+                        hostName,
+                    ),
+                ),
+            )
+            add(
+                BeforeInstallRow(
+                    icon = KettuIcon.ShieldCheck,
+                    title = KettuStrings.t("Text size and trust sheets stay protected"),
+                    subtitle = KettuStrings.t(
+                        "Themes never override your Text size in Settings > Appearance, and trust sheets always stay in the built-in Kettu palette.",
+                    ),
+                ),
+            )
+            if (themeSummary?.css == true) {
+                add(
+                    BeforeInstallRow(
+                        icon = KettuIcon.Info,
+                        title = KettuStrings.t("Desktop custom CSS is ignored on Android"),
+                        subtitle = KettuStrings.t(
+                            "This theme package includes custom CSS for desktop Kettu. Android ignores custom CSS and applies all supported tokens and assets.",
+                        ),
                     ),
                 )
             }
@@ -1790,11 +2051,9 @@ internal fun MarketMcpInstallFlowSheet(
         is McpInstallFlowStage.WaitingDevice -> stage.title
         else -> null
     }
-    val waitingLoginId = when (stage) {
-        is McpInstallFlowStage.WaitingBrowser -> stage.loginId
-        is McpInstallFlowStage.WaitingDevice -> stage.device.loginId
-        else -> null
-    }
+    val waitingLoginId = waitingLoginIdFor(stage)
+    val pendingLogin = rememberPendingMcpLoginHandle(host = activeHost, loginId = waitingLoginId)
+    val latestPendingLogin by rememberUpdatedState(pendingLogin)
     val waitingAgentSummary = when (stage) {
         is McpInstallFlowStage.WaitingBrowser -> stage.agentSummary
         else -> agentListSummary
@@ -1808,6 +2067,7 @@ internal fun MarketMcpInstallFlowSheet(
             MarketConnectionChange.fromEvent(obj)?.takeIf { it.serverId == srvId }?.let { change ->
                 when (val conn = change.connection) {
                     is MarketConnection.Connected -> {
+                        latestPendingLogin?.markCompleted()
                         onStageChange(
                             McpInstallFlowStage.Ready(
                                 serverId = srvId,
@@ -1836,6 +2096,7 @@ internal fun MarketMcpInstallFlowSheet(
             val conns = runCatching { activeHost.client.marketConnections() }.getOrNull() ?: continue
             val conn = conns[srvId]
             if (conn is MarketConnection.Connected) {
+                latestPendingLogin?.markCompleted()
                 onStageChange(
                     McpInstallFlowStage.Ready(
                         serverId = srvId,
@@ -1850,24 +2111,13 @@ internal fun MarketMcpInstallFlowSheet(
         }
     }
 
-    DisposableEffect(waitingLoginId) {
-        onDispose {
-            // Only cancel in-flight OAuth when the sheet itself leaves the wait stage without finishing.
-        }
-    }
-
     fun cancelWaitingAndClose() {
-        val login = waitingLoginId
-        if (login != null) {
-            scope.launch { runCatching { activeHost.client.cancelConnect(login) } }
-        }
+        pendingLogin?.cancelIfPending()
         onDismiss()
     }
 
     ModalBottomSheet(
-        onDismissRequest = {
-            if (waitingLoginId != null) cancelWaitingAndClose() else onDismiss()
-        },
+        onDismissRequest = ::cancelWaitingAndClose,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.desk,
     ) {
@@ -1924,7 +2174,10 @@ internal fun MarketMcpInstallFlowSheet(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { selectedAgents[ag.id] = !checked }
+                                            .kettuSwitchRow(
+                                                checked = checked,
+                                                onCheckedChange = { selectedAgents[ag.id] = it },
+                                            )
                                             .padding(horizontal = 16.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1939,6 +2192,7 @@ internal fun MarketMcpInstallFlowSheet(
                                         KettuSwitch(
                                             checked = checked,
                                             onCheckedChange = { selectedAgents[ag.id] = it },
+                                            decorative = true,
                                         )
                                     }
                                 }
@@ -2432,6 +2686,7 @@ internal fun MarketMcpInstallFlowSheet(
                                                     activeHost.client.marketConnections()[stage.serverId]
                                                 }.getOrNull()
                                                 if (conn is MarketConnection.Connected) {
+                                                    latestPendingLogin?.markCompleted()
                                                     onStageChange(
                                                         McpInstallFlowStage.Ready(
                                                             serverId = stage.serverId,
@@ -2528,7 +2783,7 @@ internal fun MarketMcpInstallFlowSheet(
                                 .background(colors.card)
                                 .border(0.5.dp, colors.line, RoundedCornerShape(16.dp))
                                 .clickable {
-                                    clipboard.setText(AnnotatedString(stage.device.userCode))
+                                    copySensitiveText(context, "device-code", stage.device.userCode)
                                     app.showToast(KettuStrings.t("Code copied"))
                                 }
                                 .padding(vertical = 18.dp),
@@ -2551,15 +2806,13 @@ internal fun MarketMcpInstallFlowSheet(
                                     nowMs = System.currentTimeMillis().toDouble()
                                 }
                             }
-                            val remainingMin = kotlin.math.ceil((stage.device.expiresAt - nowMs) / 60_000.0).toInt()
+                            val remainingMin = kotlin.math.ceil((hostUi.phoneTime(stage.device.expiresAt) - nowMs) / 60_000.0).toInt()
                             Text(
                                 text = if (remainingMin > 0) {
                                     if (KettuStrings.isChinese()) {
                                         "验证码将在 $remainingMin 分钟后过期"
-                                    } else if (remainingMin == 1) {
-                                        "Code expires in 1 minute"
                                     } else {
-                                        "Code expires in $remainingMin minutes"
+                                        CountForms.english("Code expires in %lld {minute|minutes}", remainingMin)
                                     }
                                 } else {
                                     KettuStrings.t("Code expired")
@@ -2773,14 +3026,17 @@ internal fun SkillAgentsChoiceSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { selected[ag.id] = !on }
+                                    .kettuSwitchRow(
+                                        checked = on,
+                                        onCheckedChange = { selected[ag.id] = it },
+                                    )
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 AgentMark(agentId = ag.id, size = 20.dp)
                                 Text(text = ag.name, style = KettuType.body, color = colors.ink, modifier = Modifier.weight(1f))
-                                KettuSwitch(checked = on, onCheckedChange = { selected[ag.id] = it })
+                                KettuSwitch(checked = on, onCheckedChange = { selected[ag.id] = it }, decorative = true)
                             }
                         }
                     }

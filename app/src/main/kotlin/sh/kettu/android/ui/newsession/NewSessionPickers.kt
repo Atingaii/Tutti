@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.formatModelChoiceLabel
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
 import cn.sparkon.tutti.theme.KettuIcon
@@ -66,6 +67,7 @@ import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.composer.PluginMentionGroup
 import cn.sparkon.tutti.ui.main.pickerConnection
@@ -143,11 +145,7 @@ internal fun NewSessionComputerSheet(
         ) {
             SheetHeaderRow(
                 title = KettuStrings.t("Computer"),
-                note = if (pairedHosts.size == 1) {
-                    KettuStrings.t("1 computer")
-                } else {
-                    KettuStrings.tf("%lld computers", pairedHosts.size)
-                },
+                note = KettuStrings.tf("%lld computers", pairedHosts.size),
                 onClose = onDismiss,
             )
 
@@ -170,7 +168,9 @@ internal fun NewSessionComputerSheet(
                 )
             } else {
                 KettuCard(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sheetProtectedBody(),
                     cornerRadius = 16.dp,
                     padding = PaddingValues(0.dp),
                 ) {
@@ -290,7 +290,12 @@ internal fun NewSessionProjectSheet(
     val recentProjects = remember(hostState.projects) {
         hostState.projects
             .filterNot { it.missing || it.archivedAt != null }
-            .sortedByDescending { it.lastOpenedAt }
+            .sortedWith(
+                compareByDescending<Project> { it.isPinnedGlobally }
+                    .thenByDescending { it.isPinned }
+                    .thenBy { it.pinnedAt ?: Double.MAX_VALUE }
+                    .thenByDescending { it.lastOpenedAt },
+            )
     }
     val trimmed = query.trim()
     val matching = remember(recentProjects, trimmed) {
@@ -315,9 +320,7 @@ internal fun NewSessionProjectSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             SheetHeaderRow(
@@ -326,6 +329,15 @@ internal fun NewSessionProjectSheet(
                 onClose = onDismiss,
             )
 
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .sheetProtectedBody()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             PickerSearchField(
                 query = query,
                 onQueryChange = { query = it },
@@ -543,6 +555,7 @@ internal fun NewSessionProjectSheet(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -572,6 +585,17 @@ internal fun NewSessionAgentSheet(
     val busyAgents = remember(host.id) { mutableStateMapOf<String, Boolean>() }
 
     val usableAgents = remember(hostState.agents) { hostState.agents.menuAgents() }
+    val configuredDefaultAgentId = remember(
+        usableAgents,
+        hostState.defaultAgentId,
+        hostState.disabledAgentIds,
+    ) {
+        resolveConfiguredDefaultAgentId(
+            usableAgents = usableAgents,
+            configuredDefaultAgentId = hostState.defaultAgentId,
+            disabledAgentIds = hostState.disabledAgentIds,
+        )
+    }
     val outdatedAgents = remember(hostState.agents) {
         hostState.agents.filter { NewSessionAgentFormat.isOutdatedForNewSession(it) }
     }
@@ -594,21 +618,24 @@ internal fun NewSessionAgentSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SheetHeaderRow(
                 title = KettuStrings.t("Agent"),
-                note = if (allListed.size == 1) {
-                    KettuStrings.tf("1 agent on %@", hostState.name)
-                } else {
-                    KettuStrings.tf("%lld agents on %@", allListed.size, hostState.name)
-                },
+                note = KettuStrings.tf("%lld agents on %@", allListed.size, hostState.name),
                 onClose = onDismiss,
             )
 
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .sheetProtectedBody()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Text(
                 text = KettuStrings.t("Agents"),
                 style = KettuType.section.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
@@ -633,15 +660,23 @@ internal fun NewSessionAgentSheet(
                     val isOutdated = status in outdatedAgents
                     val isTurnedOff = status in turnedOffAgents
                     val isNotInstalled = status in notInstalledAgents
-                    val needsSignIn = isUsable && status.signIn == "required"
+                    val officialDisabled = hostState.isOfficialDisabled(status.id)
+                    val boundProviderNames = hostState.boundProviders(status.id).map { it.provider.name }
+                    val needsSignIn = isUsable && status.signIn == "required" && boundProviderNames.isEmpty() && !officialDisabled
                     val isSelected = isUsable && !agentNeedsChoice && status.id == selectedAgentId
                     val isBusy = busyAgents[status.id] == true || status.task?.state == "running"
+                    val fallbackHarnessName = hostState.agents.firstOrNull { it.id == status.harnessId }?.name
                     val title = NewSessionAgentFormat.title(
                         status = status,
-                        fallbackHarnessName = hostState.agents.firstOrNull { it.id == status.harnessId }?.name,
+                        fallbackHarnessName = fallbackHarnessName,
                     )
-                    val subtitle = NewSessionAgentFormat.sheetSubtitle(status)
-                    val usageTag = if (isUsable && !needsSignIn) {
+                    val subtitle = NewSessionAgentFormat.sheetSubtitle(
+                        status = status,
+                        officialDisabled = officialDisabled,
+                        boundProviderNames = boundProviderNames,
+                        fallbackHarnessName = fallbackHarnessName,
+                    )
+                    val usageTag = if (isUsable && !needsSignIn && !officialDisabled) {
                         NewSessionAgentFormat.usageWarningTag(status)
                     } else null
 
@@ -671,7 +706,12 @@ internal fun NewSessionAgentSheet(
                         horizontalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
                         Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
-                            AgentMark(agentId = status.id, size = 20.dp)
+                            AgentMark(
+                                agentId = status.id,
+                                size = 20.dp,
+                                color = status.color,
+                                dotRingColor = colors.card,
+                            )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
@@ -697,7 +737,7 @@ internal fun NewSessionAgentSheet(
                             }
                         }
 
-                        if (isUsable && status.isDefault == true && !needsSignIn) {
+                        if (isUsable && status.id == configuredDefaultAgentId && !needsSignIn) {
                             KettuTag(
                                 text = KettuStrings.t("Default"),
                                 color = colors.ink3,
@@ -813,7 +853,8 @@ internal fun NewSessionAgentSheet(
                             role.suggests.agent?.let { aid ->
                                 hostState.agents.firstOrNull { it.id == aid }?.name ?: aid
                             },
-                            role.suggests.model,
+                            role.suggests.agent?.let { hostState.formatModelChoiceLabel(it, role.suggests.model) }
+                                ?: role.suggests.model,
                             role.suggests.effort,
                         ).joinToString(" · ").takeIf { it.isNotEmpty() }
                         val originLabel = when (val orig = role.origin) {
@@ -901,6 +942,7 @@ internal fun NewSessionAgentSheet(
                     )
                     KettuIconView(icon = KettuIcon.ChevronRight, size = 15.dp, tint = colors.faint)
                 }
+            }
             }
         }
     }

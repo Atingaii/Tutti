@@ -57,6 +57,7 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
@@ -66,13 +67,16 @@ import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.client.acceptMcpTools
 import sh.kettu.kit.client.checkMcp
+import sh.kettu.kit.client.communityInstalled
 import sh.kettu.kit.client.disconnectServer
 import sh.kettu.kit.client.editMarketServers
+import sh.kettu.kit.client.marketCatalog
 import sh.kettu.kit.client.marketConnect
 import sh.kettu.kit.client.marketConnections
 import sh.kettu.kit.client.marketKeys
@@ -83,9 +87,6 @@ import sh.kettu.kit.client.mcpInsight
 import sh.kettu.kit.client.mcpInstances
 import sh.kettu.kit.client.mcpLogs
 import sh.kettu.kit.client.mcpTerminal
-import sh.kettu.kit.client.mcpTerminalOff
-import sh.kettu.kit.client.mcpTerminalOn
-import sh.kettu.kit.client.mcpTerminalPlan
 import sh.kettu.kit.client.mcpToolChanges
 import sh.kettu.kit.client.mcpToolDiff
 import sh.kettu.kit.client.stopMcp
@@ -96,6 +97,7 @@ import sh.kettu.kit.model.MarketConnection
 import sh.kettu.kit.model.MarketConnectionChange
 import sh.kettu.kit.model.MarketServer
 import sh.kettu.kit.model.MarketSettings
+import sh.kettu.kit.model.MarketVersion
 import sh.kettu.kit.model.McpCallRecord
 import sh.kettu.kit.model.McpCheck
 import sh.kettu.kit.model.McpCheckChange
@@ -165,6 +167,7 @@ fun McpServerDetailScreen(
     var confirmRemove by remember { mutableStateOf(false) }
     var confirmUrl by remember { mutableStateOf<String?>(null) }
     var reconnectStage by remember { mutableStateOf<McpInstallFlowStage?>(null) }
+    var availableUpdateVersion by remember(host.id, serverId) { mutableStateOf<String?>(null) }
 
     val server = remember(settings.mcp, serverId) { settings.mcp.firstOrNull { it.id == serverId } }
 
@@ -226,6 +229,7 @@ fun McpServerDetailScreen(
             error = null
             runCatching {
                 settings = host.client.editMarketServers(put = listOf(updated), kept = settings.mcp)
+                host.marketplaceState.markInstalledDirty()
                 if (triggerRecheck) {
                     runCatching { host.client.checkMcp(updated.id) }
                 }
@@ -316,6 +320,50 @@ fun McpServerDetailScreen(
                         containerColor = colors.card,
                     ) {
                         DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Check for updates"), color = colors.ink) },
+                            onClick = {
+                                showOverflowMenu = false
+                                scope.launch {
+                                    busy = true
+                                    error = null
+                                    runCatching {
+                                        val srv = server
+                                        val listingId = CommunityIds.listingOf(serverId)
+                                        var foundUpdate: String? = null
+                                        when {
+                                            listingId != null -> {
+                                                val ci = host.client.communityInstalled(refresh = true)
+                                                host.marketplaceState.update { it.copy(communityInstalledState = ci) }
+                                                foundUpdate = ci.standings[listingId]?.updateFrom(srv?.version)
+                                            }
+                                            srv?.source == "registry" -> {
+                                                val catalog = host.client.marketCatalog(refresh = true)
+                                                val remote = catalog.sections.asSequence()
+                                                    .flatMap { it.items.asSequence() }
+                                                    .firstOrNull { it.id == srv.id }
+                                                val remoteVer = remote?.version?.takeIf { it.isNotBlank() }
+                                                if (remoteVer != null &&
+                                                    (srv.version.isNullOrBlank() || MarketVersion.compare(remoteVer, srv.version!!) > 0)
+                                                ) {
+                                                    foundUpdate = remoteVer
+                                                }
+                                            }
+                                            else -> {
+                                                host.client.checkMcp(serverId)
+                                            }
+                                        }
+                                        reloadDetail()
+                                        availableUpdateVersion = foundUpdate
+                                        app.showToast(
+                                            if (foundUpdate != null) KettuStrings.tf("Update v%@ available", foundUpdate)
+                                            else KettuStrings.t("Up to date"),
+                                        )
+                                    }.onFailure { error = it.message }
+                                    busy = false
+                                }
+                            },
+                        )
+                        DropdownMenuItem(
                             text = { Text(KettuStrings.t("Re-check"), color = colors.ink) },
                             onClick = {
                                 showOverflowMenu = false
@@ -369,6 +417,22 @@ fun McpServerDetailScreen(
                                 },
                             )
                         }
+                        val discoverRoute = when {
+                            CommunityIds.listingOf(serverId) != null ->
+                                AppRoute.MarketItem(host.id, "community", CommunityIds.listingOf(serverId)!!)
+                            server?.source == "registry" ->
+                                AppRoute.MarketItem(host.id, "server", serverId)
+                            else -> null
+                        }
+                        if (discoverRoute != null) {
+                            DropdownMenuItem(
+                                text = { Text(KettuStrings.t("View in Discover"), color = colors.ink) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onNavigate(discoverRoute)
+                                },
+                            )
+                        }
                         if (server != null && !server.isFromPlugin) {
                             HorizontalDivider(color = colors.lineSubtle)
                             DropdownMenuItem(
@@ -391,6 +455,47 @@ fun McpServerDetailScreen(
         ) {
             if (!error.isNullOrBlank()) {
                 item(key = "mcp_error") { MarketBanner(text = error!!, tone = "danger") }
+            }
+
+            if (availableUpdateVersion != null) {
+                val updateDiscoverRoute = when {
+                    CommunityIds.listingOf(serverId) != null ->
+                        AppRoute.MarketItem(host.id, "community", CommunityIds.listingOf(serverId)!!)
+                    server?.source == "registry" ->
+                        AppRoute.MarketItem(host.id, "server", serverId)
+                    else -> null
+                }
+                item(key = "mcp_update_banner") {
+                    MarketGroupedCard(padding = PaddingValues(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = KettuStrings.t("Update available"),
+                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                                    color = colors.ink,
+                                )
+                                Text(
+                                    text = KettuStrings.tf("Update v%@ available", availableUpdateVersion!!),
+                                    style = KettuType.facts.copy(fontSize = 13.sp),
+                                    color = colors.ink2,
+                                )
+                            }
+                            if (updateDiscoverRoute != null) {
+                                MarketTonalSmallButton(
+                                    text = KettuStrings.t("View"),
+                                    onClick = { onNavigate(updateDiscoverRoute) },
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (loading && server == null) {
@@ -476,8 +581,7 @@ fun McpServerDetailScreen(
                             else KettuStrings.t("Needs sign-in")
                         ) to "warn"
                         changeCount > 0 -> (
-                            if (changeCount == 1) KettuStrings.t("1 tool changed")
-                            else KettuStrings.tf("%lld tools changed", changeCount)
+                            KettuStrings.tf("%lld tools changed", changeCount)
                         ) to "warn"
                         missingKeys.isNotEmpty() -> KettuStrings.t("Needs keys") to "warn"
                         shownCheck is McpCheck.Error -> KettuStrings.t("Could not reach") to "danger"
@@ -543,11 +647,7 @@ fun McpServerDetailScreen(
                         }
                         changeCount > 0 -> {
                             MarketPillButton(
-                                text = if (changeCount == 1) {
-                                    KettuStrings.t("Review 1 tool change")
-                                } else {
-                                    KettuStrings.tf("Review %lld tool changes", changeCount)
-                                },
+                                text = KettuStrings.tf("Review %lld tool changes", changeCount),
                                 variant = MarketPillButtonVariant.Primary,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = { showDiffSheet = true },
@@ -581,9 +681,18 @@ fun McpServerDetailScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     MarketSectionHeader(title = KettuStrings.t("Who can use it"))
                     MarketGroupedCard {
+                        val onToggleAllAgents: (Boolean) -> Unit = { all ->
+                            val next = if (all) MarketAgents.All else MarketAgents.Some(allAgentIds)
+                            updateServer(server.copy(agents = next))
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .kettuSwitchRow(
+                                    checked = isAllAgents,
+                                    enabled = !busy,
+                                    onCheckedChange = onToggleAllAgents,
+                                )
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -603,10 +712,8 @@ fun McpServerDetailScreen(
                             KettuSwitch(
                                 checked = isAllAgents,
                                 enabled = !busy,
-                                onCheckedChange = { all ->
-                                    val next = if (all) MarketAgents.All else MarketAgents.Some(allAgentIds)
-                                    updateServer(server.copy(agents = next))
-                                },
+                                onCheckedChange = onToggleAllAgents,
+                                decorative = true,
                             )
                         }
 
@@ -678,6 +785,7 @@ fun McpServerDetailScreen(
                                     KettuSwitch(
                                         checked = terminalState.checked,
                                         enabled = !busy,
+                                        label = KettuStrings.t("Also in the terminal"),
                                         onCheckedChange = { desired ->
                                             when (
                                                 val action = decideMcpServerTerminalToggle(
@@ -695,6 +803,7 @@ fun McpServerDetailScreen(
                                                                 put = listOf(action.updatedServer),
                                                                 kept = settings.mcp,
                                                             )
+                                                            host.marketplaceState.markInstalledDirty()
                                                         }.onFailure { err ->
                                                             error = if (isUnsupportedServerTerminalError(err)) {
                                                                 formatUnsupportedServerTerminalMessage(hostUi.name)
@@ -716,6 +825,7 @@ fun McpServerDetailScreen(
                                                                     put = listOf(toEnable),
                                                                     kept = settings.mcp,
                                                                 )
+                                                                host.marketplaceState.markInstalledDirty()
                                                             }.onFailure { err ->
                                                                 error = if (isUnsupportedServerTerminalError(err)) {
                                                                     formatUnsupportedServerTerminalMessage(hostUi.name)
@@ -809,11 +919,7 @@ fun McpServerDetailScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     MarketWarningInline(
-                                        text = if (changeCount == 1) {
-                                            KettuStrings.t("1 tool changed")
-                                        } else {
-                                            KettuStrings.tf("%lld tools changed", changeCount)
-                                        },
+                                        text = KettuStrings.tf("%lld tools changed", changeCount),
                                     )
                                     Text(
                                         text = KettuStrings.t("Agents won't see them until you review"),
@@ -874,9 +980,19 @@ fun McpServerDetailScreen(
                                 shown.forEachIndexed { idx, tool ->
                                     if (idx > 0) MarketCardDivider()
                                     val isOn = !tool.off && tool.name !in offSet
+                                    val onToggleTool: (Boolean) -> Unit = { enabled ->
+                                        val nextOff = offSet.toMutableSet()
+                                        if (enabled) nextOff.remove(tool.name) else nextOff.add(tool.name)
+                                        updateServer(server.withToolsOff(nextOff.sorted()))
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .kettuSwitchRow(
+                                                checked = isOn,
+                                                enabled = !busy,
+                                                onCheckedChange = onToggleTool,
+                                            )
                                             .padding(horizontal = 14.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -920,11 +1036,8 @@ fun McpServerDetailScreen(
                                         KettuSwitch(
                                             checked = isOn,
                                             enabled = !busy,
-                                            onCheckedChange = { enabled ->
-                                                val nextOff = offSet.toMutableSet()
-                                                if (enabled) nextOff.remove(tool.name) else nextOff.add(tool.name)
-                                                updateServer(server.withToolsOff(nextOff.sorted()))
-                                            },
+                                            onCheckedChange = onToggleTool,
+                                            decorative = true,
                                         )
                                     }
                                 }
@@ -1012,6 +1125,7 @@ fun McpServerDetailScreen(
                                                 busy = true
                                                 runCatching {
                                                     host.client.disconnectServer(server.id)
+                                                    host.marketplaceState.markInstalledDirty()
                                                     reloadDetail()
                                                 }.onFailure { error = it.message }
                                                 busy = false
@@ -1049,9 +1163,15 @@ fun McpServerDetailScreen(
                 }
 
                 MarketGroupedCard {
+                    val onToggleServerOn: (Boolean) -> Unit = { on -> updateServer(server.copy(on = on)) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .kettuSwitchRow(
+                                checked = server.on,
+                                enabled = !busy,
+                                onCheckedChange = onToggleServerOn,
+                            )
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1071,7 +1191,8 @@ fun McpServerDetailScreen(
                         KettuSwitch(
                             checked = server.on,
                             enabled = !busy,
-                            onCheckedChange = { on -> updateServer(server.copy(on = on)) },
+                            onCheckedChange = onToggleServerOn,
+                            decorative = true,
                         )
                     }
                     MarketCardDivider()
@@ -1259,10 +1380,12 @@ fun McpServerDetailScreen(
     // Per-target terminal apps & backups sheet
     if (showTerminalAppsSheet) {
         McpTerminalAppsSheet(
-            host = host,
             rows = terminalRows,
             agentNames = agentNames,
-            onChanged = { next -> terminalRows = next },
+            onSwitch = { row, on ->
+                showTerminalAppsSheet = false
+                terminalAction = terminalSwitchAction(row, on)
+            },
             onResolveDrift = { row ->
                 showTerminalAppsSheet = false
                 terminalAction = TerminalSheetAction.ResolveDrift(row)
@@ -1317,6 +1440,7 @@ fun McpServerDetailScreen(
                         scope.launch {
                             runCatching {
                                 host.client.editMarketServers(remove = listOf(server.id), kept = settings.mcp)
+                                host.marketplaceState.markInstalledDirty()
                                 app.showToast(KettuStrings.t("Server removed"))
                                 onBack()
                             }.onFailure { error = it.message }
@@ -1411,7 +1535,18 @@ private fun McpToolDiffSheet(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (canAccept) {
+                                            Modifier.kettuSwitchRow(
+                                                checked = checked,
+                                                onCheckedChange = { selected[diff.name] = it },
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
@@ -1478,6 +1613,7 @@ private fun McpToolDiffSheet(
                                     KettuSwitch(
                                         checked = checked,
                                         onCheckedChange = { selected[diff.name] = it },
+                                        decorative = true,
                                     )
                                 }
                             }
@@ -1531,6 +1667,7 @@ private fun McpToolDiffSheet(
                         scope.launch {
                             runCatching {
                                 host.client.acceptMcpTools(server.id, acceptList)
+                                host.marketplaceState.markInstalledDirty()
                                 app.showToast(KettuStrings.t("Tools accepted"))
                                 onAccepted()
                             }.onFailure { error = it.message }
@@ -1564,7 +1701,7 @@ private fun McpActivitySheet(
         loading = true
         error = null
         val since = System.currentTimeMillis() - days.toLong() * 86_400_000L
-        runCatching {
+        runCatchingActive {
             calls = host.client.mcpCalls(
                 serverId = serverId,
                 failed = failedOnly,
@@ -1953,9 +2090,17 @@ private fun McpAdvancedSettingsSheet(
                                 projects.forEachIndexed { idx, p ->
                                     if (idx > 0) MarketCardDivider(startIndent = 0.dp)
                                     val checked = p.path in scopePaths
+                                    val onToggleScopePath: (Boolean) -> Unit = { on ->
+                                        val nextPaths = if (on) scopePaths + p.path else scopePaths - p.path
+                                        onSaveServer(
+                                            server.withProjects(McpProjects(mode = scopeMode, paths = nextPaths.toList())),
+                                            false,
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .kettuSwitchRow(checked = checked, onCheckedChange = onToggleScopePath)
                                             .padding(vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1968,13 +2113,8 @@ private fun McpAdvancedSettingsSheet(
                                         )
                                         KettuSwitch(
                                             checked = checked,
-                                            onCheckedChange = { on ->
-                                                val nextPaths = if (on) scopePaths + p.path else scopePaths - p.path
-                                                onSaveServer(
-                                                    server.withProjects(McpProjects(mode = scopeMode, paths = nextPaths.toList())),
-                                                    false,
-                                                )
-                                            },
+                                            onCheckedChange = onToggleScopePath,
+                                            decorative = true,
                                         )
                                     }
                                 }
@@ -2090,19 +2230,15 @@ private fun McpAdvancedSettingsSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun McpTerminalAppsSheet(
-    host: HostModel,
     rows: List<McpTerminalRow>,
     agentNames: Map<String, String>,
-    onChanged: (List<McpTerminalRow>) -> Unit,
+    onSwitch: (McpTerminalRow, Boolean) -> Unit,
     onResolveDrift: (McpTerminalRow) -> Unit,
     onOpenBackups: (McpTerminalRow) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = Palette.colors
-    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
@@ -2114,7 +2250,6 @@ private fun McpTerminalAppsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             MarketSheetHeader(title = KettuStrings.t("Terminal apps & backups"), onClose = onDismiss)
-            if (!error.isNullOrBlank()) MarketBanner(text = error!!, tone = "danger")
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2141,7 +2276,13 @@ private fun McpTerminalAppsSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .kettuSwitchRow(
+                                        checked = row.on,
+                                        enabled = !row.switchDisabled,
+                                        onCheckedChange = { on -> onSwitch(row, on) },
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -2155,23 +2296,10 @@ private fun McpTerminalAppsSheet(
                                 }
                                 KettuSwitch(
                                     checked = row.on,
-                                    enabled = !busy && !row.switchDisabled,
-                                    onCheckedChange = { enable ->
-                                        scope.launch {
-                                            busy = true
-                                            error = null
-                                            runCatching {
-                                                if (enable) {
-                                                    val plan = host.client.mcpTerminalPlan(row.target)
-                                                    host.client.mcpTerminalOn(row.target, plan.id)
-                                                } else {
-                                                    host.client.mcpTerminalOff(row.target)
-                                                }
-                                                onChanged(host.client.mcpTerminal())
-                                            }.onFailure { error = it.message }
-                                            busy = false
-                                        }
-                                    },
+                                    enabled = !row.switchDisabled,
+                                    // It moves once the change was confirmed and done, not here.
+                                    onCheckedChange = { on -> onSwitch(row, on) },
+                                    decorative = true,
                                 )
                             }
                             if (row.changed > 0 || row.backedUpAt != null) {

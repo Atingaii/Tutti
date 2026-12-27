@@ -92,6 +92,10 @@ import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.LinkConfirmationDialog
 import cn.sparkon.tutti.ui.common.ViewerImage
+import cn.sparkon.tutti.ui.common.collectKeyedHostStates
+import cn.sparkon.tutti.ui.hosts.HostReportDraftOutcome
+import cn.sparkon.tutti.ui.hosts.hostReportDraftLanguage
+import cn.sparkon.tutti.ui.hosts.requestHostReportDraft
 import cn.sparkon.tutti.ui.requests.formatProblemReportFailure
 import sh.kettu.kit.account.AccountNetworkException
 import sh.kettu.kit.account.AccountNotSignedInException
@@ -822,6 +826,7 @@ internal fun AcknowledgementsSettingsSubScreen(
             Triple("Jetpack Compose & AndroidX", "Apache-2.0", "https://developer.android.com/jetpack/compose"),
             Triple("Kotlin Coroutines & Serialization", "Apache-2.0", "https://github.com/Kotlin/kotlinx.coroutines"),
             Triple("OkHttp", "Apache-2.0", "https://square.github.io/okhttp/"),
+            Triple("WebRTC (stream-webrtc-android)", "Apache-2.0 / BSD-3-Clause", "https://github.com/GetStream/stream-webrtc-android"),
             Triple("Coil", "Apache-2.0", "https://github.com/coil-kt/coil"),
             Triple("ZXing", "Apache-2.0", "https://github.com/zxing/zxing"),
             Triple("KaTeX", "MIT", "https://github.com/KaTeX/KaTeX"),
@@ -1040,7 +1045,7 @@ fun PhoneReportScreen(
     val scope = rememberCoroutineScope()
 
     val signedIn = accountStatus is AccountStatus.SignedIn
-    val hostPairs = ui.hosts.map { it to it.state.collectAsState().value }
+    val hostPairs = collectKeyedHostStates(ui.hosts)
     val onlineHosts = remember(hostPairs) {
         hostPairs.filter { it.second.linkVisual == HostLinkVisual.Online }
     }
@@ -1172,33 +1177,44 @@ fun PhoneReportScreen(
     fun requestHostDraft() {
         val target = chosenOnlineHost ?: return
         if (drafting) return
+        val hostOnline = target.second.effectiveLinkVisual() == HostLinkVisual.Online && target.first.isOnline
         drafting = true
         scope.launch {
-            runCatching {
-                target.first.client.draftReport(
-                    origin = if (includeCrash || withCrash) ReportOrigin.CRASH else null,
-                    sessionId = null,
-                    agentId = null,
-                    error = null,
-                    language = if (KettuStrings.isChinese()) "zh-CN" else "en",
-                )
-            }.onSuccess { draft ->
-                val text = draft.draft?.trim()
-                if (!text.isNullOrEmpty()) {
-                    description = text
-                    val by = draft.agent ?: target.second.name
-                    draftNote = if (KettuStrings.isChinese()) {
-                        "已由 ${target.second.name} 上的 $by 结合最近状态起草，可自由编辑。"
-                    } else {
-                        "Drafted by $by on ${target.second.name}. Edit it freely."
+            try {
+                when (
+                    val outcome = requestHostReportDraft(
+                        isHostOnline = hostOnline,
+                        hostName = target.second.name,
+                        origin = if (includeCrash || withCrash) ReportOrigin.CRASH else null,
+                        language = hostReportDraftLanguage(),
+                    ) { origin, lang ->
+                        target.first.client.draftReport(
+                            origin = origin,
+                            sessionId = null,
+                            agentId = null,
+                            error = null,
+                            language = lang,
+                        )
                     }
-                } else {
-                    app.showToast(if (KettuStrings.isChinese()) "电脑暂未生成草稿，请手动描述问题" else "No draft generated")
+                ) {
+                    is HostReportDraftOutcome.Drafted -> {
+                        description = outcome.draft
+                        draftNote = outcome.note
+                    }
+                    is HostReportDraftOutcome.Empty -> {
+                        draftNote = outcome.message
+                        app.showToast(outcome.message)
+                    }
+                    is HostReportDraftOutcome.HostOffline -> {
+                        app.showToast(outcome.message)
+                    }
+                    is HostReportDraftOutcome.Failed -> {
+                        app.showToast(outcome.message)
+                    }
                 }
-            }.onFailure {
-                app.showToast(if (KettuStrings.isChinese()) "无法从电脑起草描述" else "Couldn't draft from computer")
+            } finally {
+                drafting = false
             }
-            drafting = false
         }
     }
 
@@ -1330,7 +1346,7 @@ fun PhoneReportScreen(
                                     KettuIconView(icon = KettuIcon.Sparkles, size = 14.dp, tint = colors.control)
                                 }
                                 Text(
-                                    text = if (KettuStrings.isChinese()) "由电脑起草" else "Draft from computer",
+                                    text = KettuStrings.t("Draft from computer"),
                                     style = KettuType.buttonSmall.copy(fontSize = 13.sp),
                                     color = colors.control,
                                 )

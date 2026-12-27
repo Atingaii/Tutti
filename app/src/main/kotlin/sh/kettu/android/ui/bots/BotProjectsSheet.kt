@@ -61,7 +61,10 @@ import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
+import cn.sparkon.tutti.ui.common.collectKeyedHostStates
 import sh.kettu.kit.model.BotChanges
 import sh.kettu.kit.model.BotTargetRef
 import sh.kettu.kit.model.BotView
@@ -102,7 +105,7 @@ internal fun BotProjectsSheet(
 
     val appState by app.state.collectAsState()
     val hostState by host.state.collectAsState()
-    val allHostPairs = appState.hosts.map { it to it.state.collectAsState().value }
+    val allHostPairs = collectKeyedHostStates(appState.hosts)
     val isOnline = hostState.linkVisual == HostLinkVisual.Online
     val liveBot = when (mode) {
         is BotProjectsSheetMode.Live -> hostState.bots.firstOrNull { it.id == mode.bot.id } ?: mode.bot
@@ -325,7 +328,8 @@ internal fun BotProjectsSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false),
+                    .weight(1f, fill = false)
+                    .sheetProtectedBody(),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -337,7 +341,12 @@ internal fun BotProjectsSheet(
                         padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .kettuSwitchRow(
+                                    checked = anyProject,
+                                    onCheckedChange = { anyProject = it },
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -359,6 +368,7 @@ internal fun BotProjectsSheet(
                             KettuSwitch(
                                 checked = anyProject,
                                 onCheckedChange = { anyProject = it },
+                                decorative = true,
                             )
                         }
                     }

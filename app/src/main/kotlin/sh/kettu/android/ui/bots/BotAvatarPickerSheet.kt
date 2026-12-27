@@ -116,13 +116,16 @@ fun BotAvatarPickerSheet(
     val initialTab = when (initialAvatar) {
         is BotAvatar.Preset -> AvatarPickerTab.Origami
         is BotAvatar.Monogram -> AvatarPickerTab.Monogram
-        is BotAvatar.Image -> if (host != null && botId != null) AvatarPickerTab.Photo else AvatarPickerTab.Origami
+        // These show the current avatar until another one is picked.
+        is BotAvatar.Image, is BotAvatar.Pack, is BotAvatar.Unknown ->
+            if (host != null && botId != null) AvatarPickerTab.Photo else AvatarPickerTab.Origami
     }
     val initialPreset = (initialAvatar as? BotAvatar.Preset)?.preset ?: BotAvatarPreset.Fox
     val initialPalette = when (initialAvatar) {
         is BotAvatar.Preset -> initialAvatar.palette
         is BotAvatar.Monogram -> initialAvatar.palette
-        is BotAvatar.Image -> BotAvatarPalette.FOX
+        is BotAvatar.Pack -> initialAvatar.tilePalette
+        is BotAvatar.Image, is BotAvatar.Unknown -> BotAvatarPalette.FOX
     }
     val initialMono = (initialAvatar as? BotAvatar.Monogram)?.text?.take(2)
         ?: botName.trim().take(2).uppercase(Locale.ROOT).ifEmpty { "B" }

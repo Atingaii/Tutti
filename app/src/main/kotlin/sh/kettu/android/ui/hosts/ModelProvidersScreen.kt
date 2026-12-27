@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -31,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,11 +46,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.failureWords
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
@@ -64,32 +69,41 @@ import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSectionHeader
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
-import sh.kettu.kit.client.applyProviderModelSync
-import sh.kettu.kit.client.clearProviderApiKey
+import sh.kettu.kit.client.ProviderSaveOutcome
+import sh.kettu.kit.client.ProviderSaveProblem
+import sh.kettu.kit.client.ProviderSaves
+import sh.kettu.kit.client.addModelEdit
+import sh.kettu.kit.client.addressEdit
 import sh.kettu.kit.client.createProvider
 import sh.kettu.kit.client.discoverConfigProviders
-import sh.kettu.kit.client.getProvider
 import sh.kettu.kit.client.importConfigProvider
 import sh.kettu.kit.client.listAllAgentProviders
 import sh.kettu.kit.client.listProviders
+import sh.kettu.kit.client.modelContextEdit
+import sh.kettu.kit.client.modelEnabledEdit
 import sh.kettu.kit.client.providerPresets
+import sh.kettu.kit.client.providerSettingEdit
+import sh.kettu.kit.client.rebasedAddress
 import sh.kettu.kit.client.refreshProviderBalance
-import sh.kettu.kit.client.removeProvider
-import sh.kettu.kit.client.setProviderApiKey
+import sh.kettu.kit.client.removeModelEdit
 import sh.kettu.kit.client.syncProviderModels
 import sh.kettu.kit.client.testProvider
-import sh.kettu.kit.client.updateProvider
+import sh.kettu.kit.model.AgentProviderRouting
 import sh.kettu.kit.model.AgentProvidersConfig
 import sh.kettu.kit.model.DiscoveredConfigProvider
 import sh.kettu.kit.model.HostModelProvider
 import sh.kettu.kit.model.ProviderAuthKind
 import sh.kettu.kit.model.ProviderConnectionState
 import sh.kettu.kit.model.ProviderCreateInput
+import sh.kettu.kit.model.ProviderEndpointAssessment
 import sh.kettu.kit.model.ProviderEndpoints
 import sh.kettu.kit.model.ProviderFormat
+import sh.kettu.kit.model.ProviderImportGuard
 import sh.kettu.kit.model.ProviderImportInput
+import sh.kettu.kit.model.ProviderImportLink
 import sh.kettu.kit.model.ProviderModel
 import sh.kettu.kit.model.ProviderModelSource
 import sh.kettu.kit.model.ProviderPreset
@@ -102,11 +116,11 @@ import sh.kettu.kit.model.ProviderTestInput
 import sh.kettu.kit.model.ProviderTestOutcome
 import sh.kettu.kit.model.ProviderTestResult
 import sh.kettu.kit.model.ProviderUpdatePatch
+import sh.kettu.kit.model.ResolvedProviderImport
 
 /**
  * Model Providers management screen for one computer (`g11-computers`).
- * Strictly honors the one-way provider/agent principle: providers manage only endpoints, keys,
- * balances, and models; agent bindings are chosen on each agent's page (shown read-only here).
+ * A provider has its endpoints, key, balance and models, and the agents it is on for.
  *
  * Exported cleanly for Integration route wiring and also supports built-in detail sub-navigation
  * via [BackHandler] when [onOpenDetail] is omitted.
@@ -129,24 +143,35 @@ fun ModelProvidersScreen(
     var providers by remember(host.id) { mutableStateOf<List<HostModelProvider>>(emptyList()) }
     var discovered by remember(host.id) { mutableStateOf<List<DiscoveredConfigProvider>>(emptyList()) }
     var presets by remember(host.id) { mutableStateOf<ProviderPresetsState?>(null) }
-    var agentConfigs by remember(host.id) { mutableStateOf<Map<String, AgentProvidersConfig>>(emptyMap()) }
+    /** What each agent uses; null until it was read. */
+    var agentConfigs by remember(host.id) { mutableStateOf<Map<String, AgentProvidersConfig>?>(null) }
     var loading by remember(host.id) { mutableStateOf(true) }
     var importingId by remember(host.id) { mutableStateOf<String?>(null) }
     var error by remember(host.id) { mutableStateOf<String?>(null) }
     var showAddSheet by remember(host.id) { mutableStateOf(false) }
+    var pendingImportDraft by remember(host.id) { mutableStateOf<ProviderImportLink?>(null) }
+    val queuedImport by app.pendingProviderImport.collectAsState()
+
+    LaunchedEffect(host.id, queuedImport) {
+        val consumed = app.consumePendingProviderImport(host.id)
+        if (consumed != null) {
+            pendingImportDraft = consumed
+            showAddSheet = true
+        }
+    }
 
     suspend fun reload() {
         loading = true
         error = null
-        runCatching {
+        runCatchingActive {
             providers = host.client.listProviders()
-            discovered = runCatching { host.client.discoverConfigProviders() }.getOrDefault(emptyList())
-            agentConfigs = runCatching { host.client.listAllAgentProviders() }.getOrDefault(emptyMap())
+            discovered = runCatchingActive { host.client.discoverConfigProviders() }.getOrDefault(emptyList())
+            agentConfigs = runCatchingActive { host.client.listAllAgentProviders() }.getOrDefault(agentConfigs)
             if (presets == null) {
-                presets = runCatching { host.client.providerPresets(refresh = false) }.getOrNull()
+                presets = runCatchingActive { host.client.providerPresets(refresh = false) }.getOrNull()
             }
         }.onFailure { err ->
-            error = err.message ?: KettuStrings.t("Model providers are not supported by this computer.")
+            error = failureWords(err, host.state.value.name)
         }
         loading = false
     }
@@ -297,7 +322,7 @@ fun ModelProvidersScreen(
                                                         app.showToast(KettuStrings.tf("Imported %@", res.provider.name))
                                                         reload()
                                                     }.onFailure { err ->
-                                                        error = err.message
+                                                        error = failureWords(err, host.state.value.name)
                                                     }
                                                     importingId = null
                                                 }
@@ -360,7 +385,9 @@ fun ModelProvidersScreen(
                                 if (idx > 0) HostCardDivider()
                                 ProviderListRow(
                                     provider = provider,
-                                    usedByCount = countAgentsUsingProvider(agentConfigs, provider.id),
+                                    usedByCount = hostUi.agentsTakingProviders.count { agent ->
+                                        AgentProviderRouting.isOn(provider, agent.id, agentConfigs?.get(agent.id))
+                                    },
                                     onClick = {
                                         if (onOpenDetail != null) onOpenDetail(provider.id)
                                         else selectedProviderId = provider.id
@@ -373,7 +400,7 @@ fun ModelProvidersScreen(
 
                 item(key = "providers_footnote") {
                     Text(
-                        text = KettuStrings.t("Providers supply endpoints, keys, and models. Choose which providers an agent uses on that agent's page."),
+                        text = KettuStrings.t("A provider supplies the address, key and models. Open one to choose the agents that use it."),
                         style = KettuType.facts,
                         color = colors.ink3,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -387,19 +414,24 @@ fun ModelProvidersScreen(
         AddModelProviderSheet(
             host = host,
             presetsState = presets,
+            initialImport = pendingImportDraft,
             onRefreshPresets = {
                 scope.launch {
                     runCatching { presets = host.client.providerPresets(refresh = true) }
                 }
             },
-            onCreated = { created ->
+            onCreated = { created, failure ->
                 showAddSheet = false
-                app.showToast(KettuStrings.tf("Added %@", created.name))
+                pendingImportDraft = null
+                app.showToast(failure ?: KettuStrings.tf("Added %@", created.name))
                 scope.launch { reload() }
                 if (onOpenDetail != null) onOpenDetail(created.id)
                 else selectedProviderId = created.id
             },
-            onDismiss = { showAddSheet = false },
+            onDismiss = {
+                showAddSheet = false
+                pendingImportDraft = null
+            },
         )
     }
 }
@@ -486,9 +518,26 @@ private fun ProviderListRow(
     }
 }
 
+/** Why a change to a provider was not saved, in words; null when it was. */
+private fun providerSaveFailure(outcome: ProviderSaveOutcome, model: String, provider: String, computer: String): String? {
+    val reason = outcome.error?.let { failureWords(it, computer) }.orEmpty()
+    return when (outcome.problem) {
+        null -> null
+        ProviderSaveProblem.UNREAD -> KettuStrings.tf(
+            "Nothing was saved, because the provider couldn't be read from the computer: %@",
+            reason,
+        )
+        ProviderSaveProblem.FAILED -> KettuStrings.tf("Couldn't save the change: %@", reason)
+        ProviderSaveProblem.MODEL_GONE ->
+            KettuStrings.tf("Nothing was saved. %@ is no longer on this provider.", model)
+        ProviderSaveProblem.MODEL_EXISTS -> KettuStrings.tf("Nothing was added. %@ is already on this provider.", model)
+        ProviderSaveProblem.PROVIDER_GONE ->
+            KettuStrings.tf("Nothing was saved. %@ is no longer on this computer.", provider)
+    }
+}
+
 /**
- * Detail & configuration screen for a single model provider.
- * Strictly read-only on agent usage (`agentProviders.listAll`), linking to `AppRoute.AgentDetail`.
+ * Detail & configuration screen for a single model provider, with the agents it is on for.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -497,7 +546,7 @@ fun ModelProviderDetailScreen(
     host: HostModel,
     providerId: String,
     initialProvider: HostModelProvider? = null,
-    agentConfigs: Map<String, AgentProvidersConfig> = emptyMap(),
+    agentConfigs: Map<String, AgentProvidersConfig>? = null,
     onBack: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
 ) {
@@ -509,7 +558,11 @@ fun ModelProviderDetailScreen(
     var provider by remember(providerId) { mutableStateOf(initialProvider) }
     var bindingsMap by remember(providerId) { mutableStateOf(agentConfigs) }
     var loading by remember(providerId) { mutableStateOf(initialProvider == null) }
-    var busy by remember(providerId) { mutableStateOf(false) }
+    var saves by remember(providerId) { mutableIntStateOf(0) }
+    val busy = saves > 0
+    var saveFailure by remember(providerId) { mutableStateOf<String?>(null) }
+    // Switches turned here that the computer has not answered yet.
+    var switched by remember(providerId) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var testing by remember(providerId) { mutableStateOf(false) }
     var refreshingBalance by remember(providerId) { mutableStateOf(false) }
     var syncingModels by remember(providerId) { mutableStateOf(false) }
@@ -536,37 +589,57 @@ fun ModelProviderDetailScreen(
     var chatDraft by remember(providerId) { mutableStateOf(initialProvider?.endpoints?.chat.orEmpty()) }
     var responsesDraft by remember(providerId) { mutableStateOf(initialProvider?.endpoints?.responses.orEmpty()) }
 
-    fun syncDrafts(p: HostModelProvider) {
-        anthropicDraft = p.endpoints.anthropic.orEmpty()
-        chatDraft = p.endpoints.chat.orEmpty()
-        responsesDraft = p.endpoints.responses.orEmpty()
+    /** Shows what the computer has now. An address being typed stays, unless it is what [saved] was sent for. */
+    fun show(next: HostModelProvider?, saved: ProviderEndpoints? = null) {
+        val shown = saved ?: provider?.endpoints
+        provider = next
+        if (next == null) return
+        anthropicDraft = rebasedAddress(anthropicDraft, shown?.anthropic, next.endpoints.anthropic)
+        chatDraft = rebasedAddress(chatDraft, shown?.chat, next.endpoints.chat)
+        responsesDraft = rebasedAddress(responsesDraft, shown?.responses, next.endpoints.responses)
     }
 
     suspend fun reload() {
         loading = provider == null
-        error = null
-        runCatching {
-            val fresh = host.client.getProvider(providerId)
-            provider = fresh
-            if (fresh != null) syncDrafts(fresh)
+        try {
+            show(host.providerSaves.read(providerId))
             bindingsMap = runCatching { host.client.listAllAgentProviders() }.getOrDefault(bindingsMap)
-        }.onFailure { err ->
-            error = err.message
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = failureWords(e, host.state.value.name)
         }
         loading = false
     }
 
-    LaunchedEffect(host.id, providerId) { reload() }
-
-    val usedByAgents = remember(bindingsMap, hostUi.agents, providerId) {
-        bindingsMap.entries
-            .filter { (_, cfg) -> cfg.bindings.any { it.providerId == providerId } }
-            .map { (agentId, cfg) ->
-                val agent = hostUi.agents.firstOrNull { it.id == agentId }
-                val mainModel = cfg.bindings.firstOrNull { it.providerId == providerId }?.mainModel.orEmpty()
-                Triple(agentId, agent?.name ?: agentId, mainModel)
+    /** Makes one change and shows how it went; [model] is the model it is about. */
+    fun save(
+        done: String? = null,
+        model: String = "",
+        addresses: ProviderEndpoints? = null,
+        after: () -> Unit = {},
+        change: suspend ProviderSaves.() -> ProviderSaveOutcome,
+    ) {
+        val name = provider?.name ?: providerId
+        saves += 1
+        saveFailure = null
+        scope.launch {
+            try {
+                val outcome = host.providerSaves.change()
+                val gone = outcome.problem == ProviderSaveProblem.PROVIDER_GONE
+                if (gone) show(null) else outcome.provider?.let { show(it, addresses.takeIf { outcome.problem == null }) }
+                saveFailure = providerSaveFailure(outcome, model = model, provider = name, computer = host.state.value.name)
+                if (outcome.problem == null && done != null) app.showToast(done)
+            } finally {
+                saves -= 1
+                after()
             }
+        }
     }
+
+    // The host's list is read again whenever the computer says its providers changed.
+    LaunchedEffect(host.id, providerId, hostUi.providers, hostUi.agentProviders, hostUi.connectionEpoch) { reload() }
 
     Column(
         modifier = Modifier
@@ -591,6 +664,16 @@ fun ModelProviderDetailScreen(
                 )
             },
         )
+
+        // Above the list, so that it is seen wherever the list is scrolled to.
+        saveFailure?.let {
+            HostBanner(
+                text = it,
+                tone = "danger",
+                onDismiss = { saveFailure = null },
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+            )
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -666,7 +749,7 @@ fun ModelProviderDetailScreen(
                                             testResult = res
                                             reload()
                                         }.onFailure { err ->
-                                            error = err.message
+                                            error = failureWords(err, host.state.value.name)
                                         }
                                         testing = false
                                     }
@@ -745,18 +828,12 @@ fun ModelProviderDetailScreen(
                             options = listOf(
                                 ProviderAuthKind.BEARER to "Bearer",
                                 ProviderAuthKind.X_API_KEY to "x-api-key",
-                                ProviderAuthKind.NONE to KettuStrings.t("None"),
+                                ProviderAuthKind.NONE to KettuStrings.t("None (value)"),
                             ),
                             selected = p.authKind,
                             onSelect = { nextAuth ->
                                 if (nextAuth != p.authKind) {
-                                    busy = true
-                                    scope.launch {
-                                        runCatching {
-                                            provider = host.client.updateProvider(p.id, ProviderUpdatePatch(authKind = nextAuth))
-                                        }.onFailure { error = it.message }
-                                        busy = false
-                                    }
+                                    save { save(p.id, providerSettingEdit(ProviderUpdatePatch(authKind = nextAuth))) }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -798,7 +875,7 @@ fun ModelProviderDetailScreen(
                                                 runCatching {
                                                     val updatedBal = host.client.refreshProviderBalance(p.id)
                                                     provider = provider?.copy(balance = updatedBal)
-                                                }.onFailure { error = it.message }
+                                                }.onFailure { error = failureWords(it, host.state.value.name) }
                                                 refreshingBalance = false
                                             }
                                         },
@@ -846,20 +923,13 @@ fun ModelProviderDetailScreen(
                                 compact = true,
                                 enabled = dirty && !busy,
                                 onClick = {
-                                    busy = true
-                                    scope.launch {
-                                        runCatching {
-                                            val next = ProviderEndpoints(
-                                                anthropic = anthropicDraft.trim().ifEmpty { null },
-                                                chat = chatDraft.trim().ifEmpty { null },
-                                                responses = responsesDraft.trim().ifEmpty { null },
-                                            )
-                                            val updated = host.client.updateProvider(p.id, ProviderUpdatePatch(endpoints = next))
-                                            provider = updated
-                                            syncDrafts(updated)
-                                            app.showToast(KettuStrings.t("Endpoints saved"))
-                                        }.onFailure { error = it.message }
-                                        busy = false
+                                    val typed = ProviderEndpoints(
+                                        anthropic = anthropicDraft,
+                                        chat = chatDraft,
+                                        responses = responsesDraft,
+                                    )
+                                    save(done = KettuStrings.t("Endpoints saved"), addresses = typed) {
+                                        save(p.id, addressEdit(typed = typed, shown = p.endpoints))
                                     }
                                 },
                             )
@@ -872,20 +942,25 @@ fun ModelProviderDetailScreen(
                                     checked = p.followPresetUpdates,
                                     enabled = !busy,
                                     onCheckedChange = { on ->
-                                        busy = true
-                                        scope.launch {
-                                            runCatching {
-                                                provider = host.client.updateProvider(
-                                                    p.id,
-                                                    ProviderUpdatePatch(followPresetUpdates = on),
-                                                )
-                                            }.onFailure { error = it.message }
-                                            busy = false
-                                        }
+                                        save { save(p.id, providerSettingEdit(ProviderUpdatePatch(followPresetUpdates = on))) }
                                     },
                                 )
                             }
                         }
+                    }
+                }
+
+                val agents = hostUi.agentsTakingProviders
+                if (agents.isNotEmpty()) {
+                    item(key = "prov_agents") {
+                        ProviderAgentsSection(
+                            host = host,
+                            provider = p,
+                            agents = agents,
+                            configs = bindingsMap,
+                            onConfigs = { bindingsMap = bindingsMap.orEmpty() + it },
+                            onRead = { scope.launch { reload() } },
+                        )
                     }
                 }
 
@@ -923,7 +998,7 @@ fun ModelProviderDetailScreen(
                                         scope.launch {
                                             runCatching {
                                                 syncPreview = host.client.syncProviderModels(p.id)
-                                            }.onFailure { error = it.message }
+                                            }.onFailure { error = failureWords(it, host.state.value.name) }
                                             syncingModels = false
                                         }
                                     },
@@ -1001,58 +1076,16 @@ fun ModelProviderDetailScreen(
                                         }
                                     }
                                     KettuSwitch(
-                                        checked = model.enabled,
-                                        enabled = !busy,
+                                        checked = switched[model.id] ?: model.enabled,
                                         onCheckedChange = { on ->
-                                            val updatedModels = p.models.map { m ->
-                                                if (m.id == model.id) m.copy(enabled = on, userModified = true) else m
-                                            }
-                                            busy = true
-                                            scope.launch {
-                                                runCatching {
-                                                    provider = host.client.updateProvider(p.id, ProviderUpdatePatch(models = updatedModels))
-                                                }.onFailure { error = it.message }
-                                                busy = false
-                                            }
+                                            switched = switched + (model.id to on)
+                                            save(
+                                                model = model.displayName,
+                                                after = { if (switched[model.id] == on) switched = switched - model.id },
+                                            ) { save(p.id, modelEnabledEdit(model.id, on)) }
                                         },
+                                        label = model.displayName,
                                     )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Read-only "Used in" agents section (strictly honoring one-way provider/agent principle)
-                item(key = "prov_used_in") {
-                    KettuSectionHeader(title = KettuStrings.t("Used in"), count = usedByAgents.size)
-                    Spacer(Modifier.height(4.dp))
-                    KettuCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-                        if (usedByAgents.isEmpty()) {
-                            Text(
-                                text = KettuStrings.t("Not selected by any agent yet. Choose model providers on each agent's page."),
-                                style = KettuType.facts,
-                                color = colors.ink3,
-                                modifier = Modifier.padding(14.dp),
-                            )
-                        } else {
-                            usedByAgents.forEachIndexed { idx, (agentId, agentName, mainModel) ->
-                                if (idx > 0) HostCardDivider()
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onNavigate(AppRoute.AgentDetail(host.id, agentId)) }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    AgentMark(agentId = agentId, size = 20.dp)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(text = agentName, style = KettuType.rowTitle, color = colors.ink)
-                                        if (mainModel.isNotBlank()) {
-                                            Text(text = mainModel, style = KettuType.facts, color = colors.ink3)
-                                        }
-                                    }
-                                    KettuIconView(icon = KettuIcon.ChevronRight, size = 16.dp, tint = colors.faint)
                                 }
                             }
                         }
@@ -1095,13 +1128,8 @@ fun ModelProviderDetailScreen(
                     onClick = {
                         val next = renameDraft.trim()
                         showRenameDialog = false
-                        busy = true
-                        scope.launch {
-                            runCatching {
-                                provider = host.client.updateProvider(providerId, ProviderUpdatePatch(name = next))
-                                app.showToast(KettuStrings.t("Renamed"))
-                            }.onFailure { error = it.message }
-                            busy = false
+                        save(done = KettuStrings.t("Renamed")) {
+                            save(providerId, providerSettingEdit(ProviderUpdatePatch(name = next)))
                         }
                     },
                 ) { Text(KettuStrings.t("Save"), color = colors.control) }
@@ -1153,14 +1181,7 @@ fun ModelProviderDetailScreen(
                         onClick = {
                             val trimmed = keyDraft.trim()
                             showKeySheet = false
-                            busy = true
-                            scope.launch {
-                                runCatching {
-                                    provider = host.client.setProviderApiKey(providerId, trimmed)
-                                    app.showToast(KettuStrings.t("API key saved"))
-                                }.onFailure { error = it.message }
-                                busy = false
-                            }
+                            save(done = KettuStrings.t("API key saved")) { saveKey(providerId, trimmed) }
                         },
                     )
                 }
@@ -1195,15 +1216,8 @@ fun ModelProviderDetailScreen(
                     onClick = {
                         val toAdd = diff.added.map { it.toSyncedModel(enabled = true) }
                         syncPreview = null
-                        busy = true
-                        scope.launch {
-                            runCatching {
-                                provider = host.client.applyProviderModelSync(
-                                    ProviderSyncApplyInput(providerId = providerId, add = toAdd),
-                                )
-                                app.showToast(KettuStrings.t("Models updated"))
-                            }.onFailure { error = it.message }
-                            busy = false
+                        save(done = KettuStrings.t("Models updated")) {
+                            applySync(ProviderSyncApplyInput(providerId = providerId, add = toAdd))
                         }
                     },
                 ) { Text(KettuStrings.t("Add new"), color = colors.control) }
@@ -1216,7 +1230,6 @@ fun ModelProviderDetailScreen(
 
     // Add custom model dialog
     if (showAddModelDialog && provider != null) {
-        val current = provider!!
         AlertDialog(
             onDismissRequest = { showAddModelDialog = false },
             containerColor = colors.card,
@@ -1255,16 +1268,8 @@ fun ModelProviderDetailScreen(
                             source = ProviderModelSource.CUSTOM,
                             userModified = true,
                         )
-                        val nextModels = current.models.filterNot { it.id == id } + added
                         showAddModelDialog = false
-                        busy = true
-                        scope.launch {
-                            runCatching {
-                                provider = host.client.updateProvider(current.id, ProviderUpdatePatch(models = nextModels))
-                                app.showToast(KettuStrings.t("Model added"))
-                            }.onFailure { error = it.message }
-                            busy = false
-                        }
+                        save(done = KettuStrings.t("Model added"), model = id) { save(providerId, addModelEdit(added)) }
                     },
                 ) { Text(KettuStrings.t("Add"), color = colors.control) }
             },
@@ -1275,8 +1280,9 @@ fun ModelProviderDetailScreen(
     }
 
     // Model context window editor sheet
-    editingModelContext?.let { targetModel ->
+    editingModelContext?.let { opened ->
         val current = provider
+        val targetModel = current?.models?.firstOrNull { it.id == opened.id } ?: opened
         if (current != null) {
             ModalBottomSheet(
                 onDismissRequest = { editingModelContext = null },
@@ -1308,16 +1314,9 @@ fun ModelProviderDetailScreen(
                                     .background(if (selected) colors.primaryBg else colors.subtle)
                                     .border(0.5.dp, if (selected) colors.control else colors.line, RoundedCornerShape(9.dp))
                                     .clickable {
-                                        val nextModels = current.models.map { m ->
-                                            if (m.id == targetModel.id) m.copy(contextWindow = preset, userModified = true) else m
-                                        }
                                         editingModelContext = null
-                                        busy = true
-                                        scope.launch {
-                                            runCatching {
-                                                provider = host.client.updateProvider(current.id, ProviderUpdatePatch(models = nextModels))
-                                            }.onFailure { error = it.message }
-                                            busy = false
+                                        save(model = targetModel.displayName) {
+                                            save(providerId, modelContextEdit(targetModel.id, preset))
                                         }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1336,15 +1335,8 @@ fun ModelProviderDetailScreen(
                             style = KettuButtonStyle.Danger,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
-                                val nextModels = current.models.filterNot { it.id == targetModel.id }
                                 editingModelContext = null
-                                busy = true
-                                scope.launch {
-                                    runCatching {
-                                        provider = host.client.updateProvider(current.id, ProviderUpdatePatch(models = nextModels))
-                                    }.onFailure { error = it.message }
-                                    busy = false
-                                }
+                                save { save(providerId, removeModelEdit(targetModel.id)) }
                             },
                         )
                     }
@@ -1364,14 +1356,7 @@ fun ModelProviderDetailScreen(
                 TextButton(
                     onClick = {
                         confirmClearKey = false
-                        busy = true
-                        scope.launch {
-                            runCatching {
-                                provider = host.client.clearProviderApiKey(providerId)
-                                app.showToast(KettuStrings.t("API key cleared"))
-                            }.onFailure { error = it.message }
-                            busy = false
-                        }
+                        save(done = KettuStrings.t("API key cleared")) { saveKey(providerId, null) }
                     },
                 ) { Text(KettuStrings.t("Clear"), color = colors.dangerStrong) }
             },
@@ -1391,14 +1376,12 @@ fun ModelProviderDetailScreen(
                 TextButton(
                     onClick = {
                         confirmRemove = false
-                        busy = true
-                        scope.launch {
-                            runCatching {
-                                host.client.removeProvider(providerId)
-                                app.showToast(KettuStrings.t("Provider removed"))
-                                onBack()
-                            }.onFailure { error = it.message }
-                            busy = false
+                        save {
+                            val outcome = remove(providerId)
+                            if (outcome.problem != ProviderSaveProblem.PROVIDER_GONE) return@save outcome
+                            app.showToast(KettuStrings.t("Provider removed"))
+                            onBack()
+                            ProviderSaveOutcome()
                         }
                     },
                 ) { Text(KettuStrings.t("Remove"), color = colors.dangerStrong) }
@@ -1416,27 +1399,106 @@ fun ModelProviderDetailScreen(
 private fun AddModelProviderSheet(
     host: HostModel,
     presetsState: ProviderPresetsState?,
+    initialImport: ProviderImportLink? = null,
     onRefreshPresets: () -> Unit,
-    onCreated: (HostModelProvider) -> Unit,
+    /** The new provider, and why it could not be turned on for an agent that was picked. */
+    onCreated: (HostModelProvider, String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = Palette.colors
     val scope = rememberCoroutineScope()
 
-    var step by remember { mutableStateOf(0) } // 0 = preset, 1 = config & test, 2 = models
-    var selectedPreset by remember { mutableStateOf<ProviderPreset?>(null) }
-    var name by remember { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
-    var authKind by remember { mutableStateOf(ProviderAuthKind.BEARER) }
-    var anthropicUrl by remember { mutableStateOf("") }
-    var chatUrl by remember { mutableStateOf("") }
-    var responsesUrl by remember { mutableStateOf("") }
+    val presetsList = presetsState?.presets.orEmpty()
+    val resolvedImport = remember(initialImport, presetsList) {
+        initialImport?.let { ProviderImportGuard.resolveImport(it, presetsList) }
+    }
+
+    var step by remember(initialImport) { mutableStateOf(if (initialImport != null) 1 else 0) }
+    var selectedPreset by remember(initialImport) { mutableStateOf(resolvedImport?.verifiedPreset) }
+    var name by remember(initialImport) { mutableStateOf(resolvedImport?.name.orEmpty()) }
+    var apiKey by remember(initialImport) { mutableStateOf(resolvedImport?.apiKey.orEmpty()) }
+    var authKind by remember(initialImport) {
+        mutableStateOf(resolvedImport?.authKind ?: ProviderAuthKind.BEARER)
+    }
+    var anthropicUrl by remember(initialImport) {
+        mutableStateOf(resolvedImport?.endpoints?.anthropic.orEmpty())
+    }
+    var chatUrl by remember(initialImport) {
+        mutableStateOf(resolvedImport?.endpoints?.chat.orEmpty())
+    }
+    var responsesUrl by remember(initialImport) {
+        mutableStateOf(resolvedImport?.endpoints?.responses.orEmpty())
+    }
+    var geminiUrl by remember(initialImport) {
+        mutableStateOf(resolvedImport?.endpoints?.gemini.orEmpty())
+    }
     var customModelId by remember { mutableStateOf("") }
-    val draftModels = remember { mutableStateListOf<ProviderModel>() }
+    val draftModels = remember(initialImport) {
+        mutableStateListOf<ProviderModel>().apply {
+            addAll(resolvedImport?.models.orEmpty())
+        }
+    }
+
+    // Backfill verified preset endpoints/defaults when presets finish loading asynchronously after an import link opened.
+    // Never backfill official endpoints when the link carries non-official URLs (mismatchedPreset != null).
+    LaunchedEffect(initialImport, resolvedImport) {
+        val resolved = resolvedImport ?: return@LaunchedEffect
+        val verified = resolved.verifiedPreset ?: return@LaunchedEffect
+        if (selectedPreset == null) {
+            selectedPreset = verified
+            if (name.isBlank()) name = resolved.name
+            if (initialImport?.authKind == null) authKind = resolved.authKind
+            if (anthropicUrl.isBlank()) anthropicUrl = resolved.endpoints.anthropic.orEmpty()
+            if (chatUrl.isBlank()) chatUrl = resolved.endpoints.chat.orEmpty()
+            if (responsesUrl.isBlank()) responsesUrl = resolved.endpoints.responses.orEmpty()
+            if (geminiUrl.isBlank()) geminiUrl = resolved.endpoints.gemini.orEmpty()
+            if (draftModels.isEmpty()) {
+                draftModels.addAll(resolved.models)
+            }
+        }
+    }
+
+    fun draftEndpoints() = ProviderEndpoints(
+        anthropic = anthropicUrl.trim().ifEmpty { null },
+        chat = chatUrl.trim().ifEmpty { null },
+        responses = responsesUrl.trim().ifEmpty { null },
+        gemini = geminiUrl.trim().ifEmpty { null },
+    )
+
+    val currentEndpoints = draftEndpoints()
+    val endpointAssessment = remember(
+        selectedPreset,
+        name,
+        initialImport,
+        currentEndpoints,
+        presetsList,
+    ) {
+        ProviderImportGuard.assessEndpoints(
+            selectedPreset = selectedPreset,
+            claimedName = name,
+            claimedPresetId = initialImport?.presetId,
+            endpoints = currentEndpoints,
+            presets = presetsList,
+            fromImportLink = initialImport != null,
+        )
+    }
+    // Keep preset identity for matching endpoints, or hand-picked local presets targeting a LAN/custom host.
+    val effectivePreset = if (endpointAssessment.preservesPresetIdentity) selectedPreset else null
+
+    val mergedHeaders: Map<String, String>? = remember(effectivePreset, initialImport) {
+        val combined = LinkedHashMap<String, String>()
+        effectivePreset?.headers?.let(combined::putAll)
+        initialImport?.headers?.let(combined::putAll)
+        combined.takeIf { it.isNotEmpty() }
+    }
+    val effectiveCurrency: String? = initialImport?.currency ?: effectivePreset?.currency
 
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<ProviderTestResult?>(null) }
     var creating by remember { mutableStateOf(false) }
+    val hostUi by host.state.collectAsState()
+    /** The agents to turn it on for; none until the user picks them. */
+    var pickedAgents by remember(initialImport) { mutableStateOf(emptySet<String>()) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun applyPreset(preset: ProviderPreset?) {
@@ -1446,6 +1508,7 @@ private fun AddModelProviderSheet(
         anthropicUrl = preset?.endpoints?.anthropic.orEmpty()
         chatUrl = preset?.endpoints?.chat.orEmpty()
         responsesUrl = preset?.endpoints?.responses.orEmpty()
+        geminiUrl = preset?.endpoints?.gemini.orEmpty()
         draftModels.clear()
         preset?.models?.forEach { pm ->
             draftModels.add(pm.toProviderModel(enabled = pm.recommended != false))
@@ -1477,7 +1540,7 @@ private fun AddModelProviderSheet(
                     text = when (step) {
                         0 -> KettuStrings.t("Add model provider")
                         1 -> KettuStrings.t("Configure endpoint")
-                        else -> KettuStrings.t("Select models")
+                        else -> KettuStrings.t("Agents and models")
                     },
                     style = KettuType.navTitle,
                     color = colors.ink,
@@ -1533,6 +1596,13 @@ private fun AddModelProviderSheet(
                     }
 
                     1 -> {
+                        ProviderImportVerificationBanners(
+                            initialImport = initialImport,
+                            resolvedImport = resolvedImport,
+                            effectivePreset = effectivePreset,
+                            assessment = endpointAssessment,
+                        )
+
                         KettuCard(modifier = Modifier.fillMaxWidth()) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 HostTextField(
@@ -1551,7 +1621,7 @@ private fun AddModelProviderSheet(
                                     options = listOf(
                                         ProviderAuthKind.BEARER to "Bearer",
                                         ProviderAuthKind.X_API_KEY to "x-api-key",
-                                        ProviderAuthKind.NONE to KettuStrings.t("None"),
+                                        ProviderAuthKind.NONE to KettuStrings.t("None (value)"),
                                     ),
                                     selected = authKind,
                                     onSelect = { authKind = it },
@@ -1579,11 +1649,7 @@ private fun AddModelProviderSheet(
                                     mono = true,
                                 )
 
-                                val builtEndpoints = ProviderEndpoints(
-                                    anthropic = anthropicUrl.trim().ifEmpty { null },
-                                    chat = chatUrl.trim().ifEmpty { null },
-                                    responses = responsesUrl.trim().ifEmpty { null },
-                                )
+                                val builtEndpoints = draftEndpoints()
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1603,6 +1669,7 @@ private fun AddModelProviderSheet(
                                                         ProviderTestInput(
                                                             endpoints = builtEndpoints,
                                                             authKind = authKind,
+                                                            headers = mergedHeaders,
                                                             apiKey = apiKey.trim().ifEmpty { null },
                                                         ),
                                                     )
@@ -1613,7 +1680,7 @@ private fun AddModelProviderSheet(
                                                             draftModels.add(disc.toSyncedModel(enabled = draftModels.size < 8))
                                                         }
                                                     }
-                                                }.onFailure { error = it.message }
+                                                }.onFailure { error = failureWords(it, host.state.value.name) }
                                                 testing = false
                                             }
                                         },
@@ -1642,7 +1709,10 @@ private fun AddModelProviderSheet(
                                 modifier = Modifier.weight(1f),
                                 onClick = { step = 0 },
                             )
-                            val hasUrl = anthropicUrl.isNotBlank() || chatUrl.isNotBlank() || responsesUrl.isNotBlank()
+                            val hasUrl = anthropicUrl.isNotBlank() ||
+                                chatUrl.isNotBlank() ||
+                                responsesUrl.isNotBlank() ||
+                                geminiUrl.isNotBlank()
                             KettuButton(
                                 text = KettuStrings.t("Next"),
                                 enabled = name.trim().isNotEmpty() && hasUrl,
@@ -1653,6 +1723,18 @@ private fun AddModelProviderSheet(
                     }
 
                     else -> {
+                        ProviderImportVerificationBanners(
+                            initialImport = initialImport,
+                            resolvedImport = resolvedImport,
+                            effectivePreset = effectivePreset,
+                            assessment = endpointAssessment,
+                        )
+                        val draft = HostModelProvider(id = "", name = name, endpoints = draftEndpoints())
+                        val able = hostUi.agentsTakingProviders.filter { draft.reaches(it) }
+                        if (able.isNotEmpty()) {
+                            ProviderAgentPicks(agents = able, picked = pickedAgents, onPicked = { pickedAgents = it })
+                        }
+                        KettuSectionHeader(title = KettuStrings.t("Models"), count = draftModels.count { it.enabled })
                         KettuCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1688,6 +1770,12 @@ private fun AddModelProviderSheet(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .kettuSwitchRow(
+                                                checked = model.enabled,
+                                                onCheckedChange = { on ->
+                                                    draftModels[idx] = model.copy(enabled = on)
+                                                },
+                                            )
                                             .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1705,6 +1793,7 @@ private fun AddModelProviderSheet(
                                             onCheckedChange = { on ->
                                                 draftModels[idx] = model.copy(enabled = on)
                                             },
+                                            decorative = true,
                                         )
                                     }
                                 }
@@ -1734,28 +1823,32 @@ private fun AddModelProviderSheet(
                                             host.client.createProvider(
                                                 ProviderCreateInput(
                                                     name = name.trim(),
-                                                    icon = selectedPreset?.icon,
-                                                    presetId = selectedPreset?.id,
-                                                    followPresetUpdates = selectedPreset != null,
-                                                    endpoints = ProviderEndpoints(
-                                                        anthropic = anthropicUrl.trim().ifEmpty { null },
-                                                        chat = chatUrl.trim().ifEmpty { null },
-                                                        responses = responsesUrl.trim().ifEmpty { null },
-                                                    ),
+                                                    icon = effectivePreset?.icon,
+                                                    presetId = effectivePreset?.id,
+                                                    followPresetUpdates = effectivePreset != null,
+                                                    endpoints = draftEndpoints(),
                                                     authKind = authKind,
-                                                    headers = selectedPreset?.headers,
+                                                    headers = mergedHeaders,
                                                     apiKey = apiKey.trim().ifEmpty { null },
-                                                    currency = selectedPreset?.currency,
-                                                    balanceSpec = selectedPreset?.balance,
+                                                    currency = effectiveCurrency,
+                                                    balanceSpec = effectivePreset?.balance,
                                                     models = draftModels.toList(),
                                                 ),
                                             )
                                         }.onSuccess { created ->
+                                            val ids = able.map { it.id }.filter { it in pickedAgents }
+                                            val failure = if (ids.isEmpty()) null else try {
+                                                host.switchProvider(created, on = true, agentIds = ids).failure
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                failureWords(e, host.state.value.name)
+                                            }
                                             creating = false
-                                            onCreated(created)
+                                            onCreated(created, failure)
                                         }.onFailure { err ->
                                             creating = false
-                                            error = err.message ?: KettuStrings.t("Could not create provider")
+                                            error = failureWords(err, host.state.value.name)
                                         }
                                     }
                                 },
@@ -1768,10 +1861,162 @@ private fun AddModelProviderSheet(
     }
 }
 
-private fun countAgentsUsingProvider(
-    agentConfigs: Map<String, AgentProvidersConfig>,
-    providerId: String,
-): Int = agentConfigs.values.count { cfg -> cfg.bindings.any { it.providerId == providerId } }
+/**
+ * Verification and warning banners shown when importing a provider from a link or configuring
+ * endpoints that diverge from an official preset or use unencrypted `http://`.
+ */
+@Composable
+private fun ProviderImportVerificationBanners(
+    initialImport: ProviderImportLink?,
+    resolvedImport: ResolvedProviderImport?,
+    effectivePreset: ProviderPreset?,
+    assessment: ProviderEndpointAssessment,
+) {
+    val colors = Palette.colors
+    val mismatched = assessment.mismatchedPreset
+    val hasKey = !initialImport?.apiKey.isNullOrEmpty()
+
+    if (mismatched != null) {
+        val officialHosts = assessment.expectedOfficialHosts.joinToString(", ")
+        val actualAddresses = assessment.endpointUrls.joinToString("\n")
+        ProviderImportNoticeCard(
+            tone = "warn",
+            icon = KettuIcon.Alert,
+            title = KettuStrings.tf("Address does not match %@", mismatched.name),
+            body = buildString {
+                if (officialHosts.isNotEmpty()) {
+                    append(KettuStrings.tf("Official %@ host: %@", mismatched.name, officialHosts))
+                    append('\n')
+                }
+                append(
+                    KettuStrings.t(
+                        "This provider will be added as a custom endpoint, not the official preset. Only continue if you trust this address.",
+                    ),
+                )
+            },
+            actualAddress = actualAddresses.takeIf { it.isNotEmpty() },
+            tag = if (hasKey) KettuStrings.t("API key prefilled (masked)") else null,
+        )
+    } else if (initialImport != null && effectivePreset != null) {
+        ProviderImportNoticeCard(
+            tone = "ok",
+            icon = KettuIcon.ShieldCheck,
+            title = KettuStrings.t("Prefilled from built-in preset"),
+            body = KettuStrings.t("Matched a catalog preset. Endpoints are verified; review before creating."),
+            actualAddress = assessment.endpointUrls.joinToString("\n").takeIf { it.isNotEmpty() },
+            tag = if (hasKey) KettuStrings.t("API key prefilled (masked)") else null,
+        )
+    } else if (initialImport != null) {
+        val unknownPresetId = resolvedImport?.unknownPresetId
+        ProviderImportNoticeCard(
+            tone = "warn",
+            icon = KettuIcon.Shield,
+            title = KettuStrings.t("Prefilled from an external link"),
+            body = buildString {
+                append(KettuStrings.t("Verify the actual address below before testing or creating."))
+                if (!unknownPresetId.isNullOrBlank()) {
+                    append('\n')
+                    append(
+                        KettuStrings.tf(
+                            "Preset “%@” is not in this catalog; using the custom address from the link instead.",
+                            unknownPresetId,
+                        ),
+                    )
+                }
+            },
+            actualAddress = assessment.endpointUrls.joinToString("\n").takeIf { it.isNotEmpty() },
+            tag = if (hasKey) KettuStrings.t("API key prefilled (masked)") else null,
+        )
+    }
+
+    if (assessment.hasUnencryptedHttp) {
+        HostBanner(
+            title = KettuStrings.t("Unencrypted HTTP endpoint"),
+            text = KettuStrings.tf(
+                "Requests and API keys sent to %@ are not encrypted in transit. Use https:// unless this is a trusted local network.",
+                assessment.unencryptedHttpUrls.joinToString(", "),
+            ),
+            icon = KettuIcon.Alert,
+            tone = "danger",
+        )
+    }
+}
+
+@Composable
+private fun ProviderImportNoticeCard(
+    tone: String,
+    icon: KettuIcon,
+    title: String,
+    body: String,
+    actualAddress: String?,
+    tag: String?,
+) {
+    val colors = Palette.colors
+    val (bg, border, fg) = when (tone) {
+        "ok" -> Triple(colors.successTint, colors.successEdge, colors.success)
+        "danger" -> Triple(colors.dangerTint, colors.dangerBorder, colors.dangerStrong)
+        else -> Triple(colors.warningTint, colors.warning.copy(alpha = 0.25f), colors.warning)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(0.5.dp, border, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KettuIconView(icon = icon, size = 18.dp, tint = fg, modifier = Modifier.padding(top = 1.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = KettuType.facts.copy(fontWeight = FontWeight.SemiBold),
+                    color = fg,
+                )
+                Text(
+                    text = body,
+                    style = KettuType.facts,
+                    color = colors.ink2,
+                )
+            }
+        }
+        if (!actualAddress.isNullOrBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.card.copy(alpha = 0.72f))
+                    .border(0.5.dp, colors.line, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = KettuStrings.t("Actual address"),
+                    style = KettuType.facts,
+                    color = colors.ink3,
+                )
+                SelectionContainer {
+                    Text(
+                        text = actualAddress,
+                        style = KettuType.mono,
+                        color = colors.ink,
+                    )
+                }
+            }
+        }
+        if (!tag.isNullOrBlank()) {
+            KettuTag(text = tag)
+        }
+    }
+}
 
 private fun protocolLabel(proto: ProviderProtocol): String = when (proto) {
     ProviderProtocol.ANTHROPIC -> "Anthropic"
@@ -1784,6 +2029,7 @@ private fun presetCategoryLabel(cat: ProviderPresetCategory): String = when (cat
     ProviderPresetCategory.OFFICIAL -> KettuStrings.t("Official")
     ProviderPresetCategory.CODING_PLAN -> KettuStrings.t("Coding plans")
     ProviderPresetCategory.AGGREGATOR -> KettuStrings.t("Aggregators")
+    ProviderPresetCategory.LOCAL -> KettuStrings.t("Local")
 }
 
 private fun connectionStateLabel(state: ProviderConnectionState): String = when (state) {

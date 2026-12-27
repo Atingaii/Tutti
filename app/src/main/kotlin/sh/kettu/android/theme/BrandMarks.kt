@@ -15,7 +15,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -48,6 +51,7 @@ import androidx.core.graphics.PathParser
 import androidx.core.graphics.createBitmap
 import cn.sparkon.tutti.R
 import cn.sparkon.tutti.system.KettuAppIcon
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.max
@@ -117,6 +121,10 @@ fun KettuAppIcon.previewDrawableRes(): Int = when (this) {
     KettuAppIcon.OrigamiSage -> R.drawable.app_icon_preview_origami_sage
     KettuAppIcon.OrigamiIndigo -> R.drawable.app_icon_preview_origami_indigo
     KettuAppIcon.OrigamiRose -> R.drawable.app_icon_preview_origami_rose
+    KettuAppIcon.CurledWarm -> R.drawable.app_icon_preview_curled_warm
+    KettuAppIcon.CurledNight -> R.drawable.app_icon_preview_curled_night
+    KettuAppIcon.CurledSnow -> R.drawable.app_icon_preview_curled_snow
+    KettuAppIcon.CurledInk -> R.drawable.app_icon_preview_curled_ink
 }
 
 /**
@@ -551,45 +559,86 @@ private fun rasterizeAgentMark(
     inkArgb: Int,
 ): ImageBitmap = rasterizeAgentMarkCached(harness, art, pxSize, isDark, mono, inkArgb).imageBitmap
 
-/** 绘制 Agent 品牌标志（全量 40+ harness 1:1 复刻桌面端与 iOS 端，缺失时回退首字母方块）。 */
+/** Maps an added agent instance color token (`teal`, `violet`, `amber`, `rose`, `green`, `slate`) to its [Color]. */
+fun agentColorValue(name: String?): Color? = when (name?.trim()?.lowercase(Locale.ROOT)) {
+    "teal" -> Color(0xFF14B8A6)
+    "violet" -> Color(0xFF8B5CF6)
+    "amber" -> Color(0xFFF59E0B)
+    "rose" -> Color(0xFFF43F5E)
+    "green" -> Color(0xFF22C55E)
+    "slate" -> Color(0xFF64748B)
+    else -> null
+}
+
+/** Draws the agent brand mark with an optional bottom-end semantic instance color dot. */
 @Composable
 fun AgentMark(
     agentId: String,
     modifier: Modifier = Modifier,
     size: Dp = 20.dp,
     mono: Boolean = false,
+    color: String? = null,
+    dotRingColor: Color = Palette.colors.card,
 ) {
     val harness = remember(agentId) { agentId.substringBefore("~") }
     val art = remember(harness) { AgentMarkArt.of(harness) }
     val colors = Palette.colors
     val tint = if (mono) LocalContentColor.current else colors.ink
-    if (art != null) {
-        val density = LocalDensity.current
-        val pxSize = ceil(with(density) { size.toPx() }).toInt().coerceAtLeast(16)
-        val bmp = remember(harness, pxSize, colors.isDark, mono, tint) {
-            rasterizeAgentMark(harness, art, pxSize, colors.isDark, mono, tint.toArgb())
+    val dotColor = remember(color) { agentColorValue(color) }
+
+    val markContent: @Composable (Modifier) -> Unit = { contentModifier ->
+        if (art != null) {
+            val density = LocalDensity.current
+            val pxSize = ceil(with(density) { size.toPx() }).toInt().coerceAtLeast(16)
+            val bmp = remember(harness, pxSize, colors.isDark, mono, tint) {
+                rasterizeAgentMark(harness, art, pxSize, colors.isDark, mono, tint.toArgb())
+            }
+            Image(
+                bitmap = bmp,
+                contentDescription = null,
+                modifier = contentModifier.size(size),
+            )
+        } else {
+            val initial = (agentId.firstOrNull()?.uppercaseChar() ?: 'A').toString()
+            Box(
+                modifier = contentModifier
+                    .size(size)
+                    .background(
+                        if (mono) Color.Transparent else colors.subtle,
+                        RoundedCornerShape(size * 0.25f),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = initial,
+                    fontSize = (size.value * 0.58f).sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (mono) tint else colors.ink2,
+                )
+            }
         }
-        Image(
-            bitmap = bmp,
-            contentDescription = null,
-            modifier = modifier.size(size),
-        )
+    }
+
+    if (dotColor == null) {
+        markContent(modifier)
     } else {
-        val initial = (agentId.firstOrNull()?.uppercaseChar() ?: 'A').toString()
+        val dotDiameter = (size.value / 3.4f).coerceIn(4.5f, 7f).dp
+        val ringWidth = (dotDiameter.value * 0.22f).coerceIn(1f, 1.5f).dp
         Box(
-            modifier = modifier
-                .size(size)
-                .background(
-                    if (mono) Color.Transparent else colors.subtle,
-                    RoundedCornerShape(size * 0.25f),
-                ),
+            modifier = modifier.size(size),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = initial,
-                fontSize = (size.value * 0.58f).sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (mono) tint else colors.ink2,
+            markContent(Modifier)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = ringWidth, y = ringWidth)
+                    .size(dotDiameter + ringWidth * 2)
+                    .clip(CircleShape)
+                    .background(dotRingColor)
+                    .padding(ringWidth)
+                    .clip(CircleShape)
+                    .background(dotColor),
             )
         }
     }

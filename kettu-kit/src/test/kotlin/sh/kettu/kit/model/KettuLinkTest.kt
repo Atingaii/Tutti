@@ -96,15 +96,43 @@ class KettuLinkTest {
     }
 
     @Test
-    fun `parses session links, oauth callbacks, and unknown routes with explicit reasons`() {
+    fun `parses artifact, session, and provider links containing callback or code without misrouting`() {
+        val id = "art_01M8YG41KWYR99RSENN8EMKZHW"
+
         assertEquals(
-            KettuLink.OAuthCallback,
+            KettuLink.Artifact(id, KettuLink.Artifact.Place.Section("oauth-callback-handling")),
+            KettuLink.parse("kettu://artifact/$id/section/oauth-callback-handling"),
+        )
+        assertEquals(
+            KettuLink.Artifact(id, KettuLink.Artifact.Place.File("docs/callback.html")),
+            KettuLink.parse("kettu://artifact/$id/file/docs/callback.html"),
+        )
+        assertEquals(
+            KettuLink.Artifact(id, null),
+            KettuLink.parse("kettu://artifact/$id?code=1"),
+        )
+        assertEquals(
+            KettuLink.Session(sessionId = "callback-debug-1", hostId = null),
+            KettuLink.parse("kettu://session/callback-debug-1"),
+        )
+        assertEquals(
+            KettuLink.Session(sessionId = "sess_1", hostId = null),
+            KettuLink.parse("kettu://session/sess_1?code=abc"),
+        )
+        val provider = KettuLink.parse("kettu://provider/import?preset=deepseek&name=callback")
+        assertTrue(provider is KettuLink.ProviderImport)
+        assertEquals(
+            KettuLink.Invalid("kettu://callback?code=abc&state=xyz", KettuLink.InvalidReason.UNKNOWN_ROUTE),
             KettuLink.parse("kettu://callback?code=abc&state=xyz"),
         )
         assertEquals(
-            KettuLink.OAuthCallback,
+            KettuLink.Invalid("kettu://auth/callback?state=123", KettuLink.InvalidReason.UNKNOWN_ROUTE),
             KettuLink.parse("kettu://auth/callback?state=123"),
         )
+    }
+
+    @Test
+    fun `parses session links and unknown routes with explicit reasons`() {
         assertEquals(
             KettuLink.Session(sessionId = "sess_123", hostId = null),
             KettuLink.parse("kettu://session/sess_123"),

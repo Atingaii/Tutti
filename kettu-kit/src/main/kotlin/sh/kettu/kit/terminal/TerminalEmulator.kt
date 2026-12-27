@@ -1030,12 +1030,17 @@ class TerminalEmulator(
         }
 
         val params = parseCsiIntParams(paramBody)
-        fun p1(index: Int): Int {
+        fun p1(index: Int, max: Int = MAX_CSI_PARAM): Int {
             val v = params.getOrNull(index)
-            return if (v == null || v <= 0) 1 else v
+            val upper = max.coerceAtLeast(1)
+            return if (v == null || v <= 0) 1 else v.coerceIn(1, upper)
         }
 
-        fun p0(index: Int): Int = params.getOrNull(index)?.coerceAtLeast(0) ?: 0
+        fun p0(index: Int, max: Int = MAX_CSI_PARAM): Int {
+            val v = params.getOrNull(index)
+            val upper = max.coerceAtLeast(0)
+            return if (v == null || v <= 0) 0 else v.coerceIn(0, upper)
+        }
 
         if (cmd != 'b') {
             clearLastPrinted()
@@ -1044,67 +1049,76 @@ class TerminalEmulator(
         when (cmd) {
             'A' -> { // CUU 光标上移
                 val minRow = if (cursorRow >= scrollTop) scrollTop else 0
-                cursorRow = (cursorRow - p1(0)).coerceAtLeast(minRow)
+                cursorRow = (cursorRow - p1(0, rows)).coerceIn(minRow, rows - 1)
                 pendingWrap = false
             }
             'B', 'e' -> { // CUD / VPR 光标下移
                 val maxRow = if (cursorRow <= scrollBottom) scrollBottom else rows - 1
-                cursorRow = (cursorRow + p1(0)).coerceAtMost(maxRow)
+                cursorRow = (cursorRow + p1(0, rows)).coerceIn(0, maxRow)
                 pendingWrap = false
             }
             'C', 'a' -> { // CUF / HPR 光标右移
-                cursorCol = (cursorCol + p1(0)).coerceAtMost(cols - 1)
+                cursorCol = (cursorCol + p1(0, cols)).coerceIn(0, cols - 1)
                 pendingWrap = false
             }
             'D' -> { // CUB 光标左移
-                cursorCol = (cursorCol - p1(0)).coerceAtLeast(0)
+                cursorCol = (cursorCol - p1(0, cols)).coerceIn(0, cols - 1)
                 pendingWrap = false
             }
             'E' -> { // CNL 下移并归零列
                 val maxRow = if (cursorRow <= scrollBottom) scrollBottom else rows - 1
-                cursorRow = (cursorRow + p1(0)).coerceAtMost(maxRow)
+                cursorRow = (cursorRow + p1(0, rows)).coerceIn(0, maxRow)
                 cursorCol = 0
                 pendingWrap = false
             }
             'F' -> { // CPL 上移并归零列
                 val minRow = if (cursorRow >= scrollTop) scrollTop else 0
-                cursorRow = (cursorRow - p1(0)).coerceAtLeast(minRow)
+                cursorRow = (cursorRow - p1(0, rows)).coerceIn(minRow, rows - 1)
                 cursorCol = 0
                 pendingWrap = false
             }
             'G', '`' -> { // CHA / HPA 绝对列定位（1-based）
-                cursorCol = (p1(0) - 1).coerceIn(0, cols - 1)
+                cursorCol = (p1(0, cols) - 1).coerceIn(0, cols - 1)
                 pendingWrap = false
             }
             'd' -> { // VPA 绝对行定位（1-based）
+                val rowParam = p1(0, rows)
                 val targetRow = if (originMode) {
-                    (scrollTop + p1(0) - 1).coerceIn(scrollTop, scrollBottom)
+                    (scrollTop + rowParam - 1).coerceIn(scrollTop, scrollBottom)
                 } else {
-                    (p1(0) - 1).coerceIn(0, rows - 1)
+                    (rowParam - 1).coerceIn(0, rows - 1)
                 }
                 cursorRow = targetRow
                 pendingWrap = false
             }
             'H', 'f' -> { // CUP / HVP 绝对行列定位（1-based）
+                val rowParam = p1(0, rows)
+                val colParam = p1(1, cols)
                 val targetRow = if (originMode) {
-                    (scrollTop + p1(0) - 1).coerceIn(scrollTop, scrollBottom)
+                    (scrollTop + rowParam - 1).coerceIn(scrollTop, scrollBottom)
                 } else {
-                    (p1(0) - 1).coerceIn(0, rows - 1)
+                    (rowParam - 1).coerceIn(0, rows - 1)
                 }
-                val targetCol = (p1(1) - 1).coerceIn(0, cols - 1)
+                val targetCol = (colParam - 1).coerceIn(0, cols - 1)
                 cursorRow = targetRow
                 cursorCol = targetCol
                 pendingWrap = false
             }
             'I' -> { // CHT 向前跳 n 个制表位
-                repeat(p1(0)) { horizontalTab() }
+                val steps = p1(0, cols)
+                for (step in 0 until steps) {
+                    horizontalTab()
+                    if (cursorCol >= cols - 1) break
+                }
             }
             'Z' -> { // CBT 向后跳 n 个制表位
                 pendingWrap = false
-                repeat(p1(0)) {
+                val steps = p1(0, cols)
+                for (step in 0 until steps) {
+                    if (cursorCol <= 0) break
                     var prev = cursorCol - 1
                     while (prev > 0 && !tabStops[prev]) prev--
-                    cursorCol = prev.coerceAtLeast(0)
+                    cursorCol = prev.coerceIn(0, cols - 1)
                 }
             }
             'g' -> { // TBC 清除制表位
@@ -1115,21 +1129,21 @@ class TerminalEmulator(
             }
             'J' -> eraseDisplay(p0(0))
             'K' -> eraseLine(p0(0))
-            'X' -> eraseChars(p1(0))
-            '@' -> insertBlankCharsAtCursor(p1(0))
-            'P' -> deleteCharsAtCursor(p1(0))
-            'L' -> insertLinesAtCursor(p1(0))
-            'M' -> deleteLinesAtCursor(p1(0))
-            'S' -> scrollUpRegion(p1(0))
-            'T' -> scrollDownRegion(p1(0))
-            'b' -> repeatLastPrinted(p1(0))
+            'X' -> eraseChars(p1(0, cols))
+            '@' -> insertBlankCharsAtCursor(p1(0, cols))
+            'P' -> deleteCharsAtCursor(p1(0, cols))
+            'L' -> insertLinesAtCursor(p1(0, rows))
+            'M' -> deleteLinesAtCursor(p1(0, rows))
+            'S' -> scrollUpRegion(p1(0, rows))
+            'T' -> scrollDownRegion(p1(0, rows))
+            'b' -> repeatLastPrinted(p1(0, cols * rows))
             'r' -> { // DECSTBM 设置上下滚动区域
-                val top = (p1(0) - 1).coerceIn(0, rows - 1)
+                val top = (p1(0, rows) - 1).coerceIn(0, rows - 1)
                 val rawBottom = params.getOrNull(1)
                 val bottom = if (rawBottom == null || rawBottom <= 0) {
                     rows - 1
                 } else {
-                    (rawBottom - 1).coerceIn(0, rows - 1)
+                    (rawBottom.coerceIn(1, rows) - 1).coerceIn(0, rows - 1)
                 }
                 if (top < bottom) {
                     scrollTop = top
@@ -1318,7 +1332,8 @@ class TerminalEmulator(
 
     private fun eraseChars(count: Int) {
         pendingWrap = false
-        val end = (cursorCol + count).coerceAtMost(cols)
+        val safeCount = count.coerceIn(0, (cols - cursorCol).coerceAtLeast(0))
+        val end = (cursorCol + safeCount).coerceIn(cursorCol, cols)
         if (cursorCol >= end) return
         clearWideCollision(cursorRow, cursorCol)
         clearWideCollision(cursorRow, end - 1)
@@ -1426,7 +1441,7 @@ class TerminalEmulator(
                 i++
                 continue
             }
-            val code = if (token.isEmpty()) 0 else (token.toIntOrNull() ?: -1)
+            val code = if (token.isEmpty()) 0 else (parseBoundedDecimal(token, MAX_CSI_PARAM) ?: -1)
             when (code) {
                 0 -> resetSgr()
                 1 -> curFlags = curFlags or TerminalCell.FLAG_BOLD
@@ -1451,16 +1466,16 @@ class TerminalEmulator(
                 in 100..107 -> curBg = ANSI_BRIGHT_COLORS[code - 100]
                 38, 48 -> {
                     val isFg = code == 38
-                    val mode = tokens.getOrNull(i + 1)?.toIntOrNull()
+                    val mode = tokens.getOrNull(i + 1)?.let { parseBoundedDecimal(it, MAX_CSI_PARAM) }
                     if (mode == 5 && i + 2 < tokens.size) {
-                        val idx = tokens[i + 2].toIntOrNull() ?: 0
+                        val idx = parseBoundedDecimal(tokens[i + 2], 255) ?: 0
                         val color = xterm256Color(idx)
                         if (isFg) curFg = color else curBg = color
                         i += 2
                     } else if (mode == 2 && i + 4 < tokens.size) {
-                        val r = (tokens[i + 2].toIntOrNull() ?: 0).coerceIn(0, 255)
-                        val g = (tokens[i + 3].toIntOrNull() ?: 0).coerceIn(0, 255)
-                        val b = (tokens[i + 4].toIntOrNull() ?: 0).coerceIn(0, 255)
+                        val r = (parseBoundedDecimal(tokens[i + 2], 255) ?: 0).coerceIn(0, 255)
+                        val g = (parseBoundedDecimal(tokens[i + 3], 255) ?: 0).coerceIn(0, 255)
+                        val b = (parseBoundedDecimal(tokens[i + 4], 255) ?: 0).coerceIn(0, 255)
                         val color = packRgb(r, g, b)
                         if (isFg) curFg = color else curBg = color
                         i += 4
@@ -1474,10 +1489,10 @@ class TerminalEmulator(
     /** 解析 ITU T.416 冒号子参数形式的 SGR，例如 `38:2::217:119:87`、`38:5:208`、`4:3`。 */
     private fun applySgrColonToken(token: String) {
         val parts = token.split(':')
-        val main = parts.firstOrNull()?.toIntOrNull() ?: return
+        val main = parts.firstOrNull()?.let { parseBoundedDecimal(it, MAX_CSI_PARAM) } ?: return
         when (main) {
             4 -> {
-                val style = parts.getOrNull(1)?.toIntOrNull() ?: 1
+                val style = parts.getOrNull(1)?.let { parseBoundedDecimal(it, MAX_CSI_PARAM) } ?: 1
                 curFlags = if (style == 0) {
                     curFlags and TerminalCell.FLAG_UNDERLINE.inv()
                 } else {
@@ -1486,18 +1501,18 @@ class TerminalEmulator(
             }
             38, 48 -> {
                 val isFg = main == 38
-                val mode = parts.getOrNull(1)?.toIntOrNull() ?: return
+                val mode = parts.getOrNull(1)?.let { parseBoundedDecimal(it, MAX_CSI_PARAM) } ?: return
                 if (mode == 5 && parts.size >= 3) {
-                    val idx = parts[2].toIntOrNull() ?: 0
+                    val idx = parseBoundedDecimal(parts[2], 255) ?: 0
                     val color = xterm256Color(idx)
                     if (isFg) curFg = color else curBg = color
                 } else if (mode == 2) {
                     // 兼容 `38:2:colorSpace:r:g:b`（6段）与省略 colorSpace 的 `38:2:r:g:b`（5段）
                     val rgbStart = if (parts.size >= 6) 3 else 2
                     if (parts.size >= rgbStart + 3) {
-                        val r = (parts[rgbStart].toIntOrNull() ?: 0).coerceIn(0, 255)
-                        val g = (parts[rgbStart + 1].toIntOrNull() ?: 0).coerceIn(0, 255)
-                        val b = (parts[rgbStart + 2].toIntOrNull() ?: 0).coerceIn(0, 255)
+                        val r = (parseBoundedDecimal(parts[rgbStart], 255) ?: 0).coerceIn(0, 255)
+                        val g = (parseBoundedDecimal(parts[rgbStart + 1], 255) ?: 0).coerceIn(0, 255)
+                        val b = (parseBoundedDecimal(parts[rgbStart + 2], 255) ?: 0).coerceIn(0, 255)
                         val color = packRgb(r, g, b)
                         if (isFg) curFg = color else curBg = color
                     }
@@ -1509,7 +1524,7 @@ class TerminalEmulator(
     private fun handleOsc(payload: String) {
         val sep = payload.indexOf(';')
         if (sep <= 0) return
-        val cmd = payload.substring(0, sep).toIntOrNull() ?: return
+        val cmd = parseBoundedDecimal(payload.substring(0, sep), MAX_CSI_PARAM) ?: return
         if (cmd == 0 || cmd == 2) {
             windowTitle = payload.substring(sep + 1)
         }
@@ -1555,9 +1570,24 @@ class TerminalEmulator(
         val out = ArrayList<Int?>(parts.size)
         for (part in parts) {
             val main = part.substringBefore(':')
-            out.add(if (main.isEmpty()) null else main.toIntOrNull())
+            out.add(parseBoundedDecimal(main, MAX_CSI_PARAM))
         }
         return out
+    }
+
+    /**
+     * Parses a non-negative decimal parameter without risking `Int` overflow on arbitrarily long
+     * digit strings; values above [max] saturate to [max] to match VT500/xterm clamping.
+     */
+    private fun parseBoundedDecimal(raw: String, max: Int): Int? {
+        if (raw.isEmpty()) return null
+        var acc = 0
+        for (ch in raw) {
+            if (ch !in '0'..'9') return null
+            val digit = ch - '0'
+            acc = if (acc > (max - digit) / 10) max else acc * 10 + digit
+        }
+        return acc
     }
 
     private fun codePointToString(cp: Int): String =
@@ -1571,6 +1601,9 @@ class TerminalEmulator(
         const val DEFAULT_COLS: Int = 80
         const val DEFAULT_ROWS: Int = 24
 
+        // Upper bound for CSI numeric parameters: accommodates the maximum grid cell count
+        // (MAX_COLS * MAX_ROWS) and DEC private modes while keeping all cursor arithmetic overflow-free.
+        private const val MAX_CSI_PARAM = MAX_COLS * MAX_ROWS
         private const val MAX_CSI_LENGTH = 256
         private const val MAX_OSC_LENGTH = 4096
         private const val MAX_STRING_IGNORE_LENGTH = 65_536

@@ -375,7 +375,7 @@ object RelayRegions {
     const val PREFERRED: Int = 2
 
     const val MAX_RTT: Int = 60_000
-    const val MAX_PAYLOAD: Int = 16 * 1024
+    const val MAX_PAYLOAD: Int = 64 * 1024
     const val MAX_NAME: Int = 64
     const val MAX_LOCALIZED_NAMES: Int = 16
     /** Maximum signed STUN endpoints retained from a region list. */

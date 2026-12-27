@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -53,6 +54,7 @@ class AccountTest {
         var patchClientErrorStatus: Int? = null
         var patchClientDelayMs: Long = 0L
         var failNextPatchWithNetwork: Boolean = false
+        var relayTokenGroupsJson: String? = null
         val patchRequests = mutableListOf<AccountHttpRequest>()
         val patchPayloads = mutableListOf<Map<String, String>>()
 
@@ -145,7 +147,8 @@ class AccountTest {
                     }
                     path == "/api/v1/relay/token" && req.method == "POST" -> {
                         if (bearer(req) == null) return@synchronized invalidToken
-                        200 to """{"token":"kr1.opaque-relay-token","expiresAt":1763203600000}"""
+                        val groupsField = relayTokenGroupsJson?.let { ""","relayGroups":$it""" } ?: ""
+                        200 to """{"token":"kr1.opaque-relay-token","expiresAt":1763203600000$groupsField}"""
                     }
                     path == "/api/v1/reports" && req.method == "POST" -> {
                         reportTimeouts.add(req.timeoutMs)
@@ -392,17 +395,59 @@ class AccountTest {
     }
 
     @Test
-    fun `a callback of another sign-in is refused and ends the kept one`() = runBlocking {
+    fun `a callback with another state or address is ignored and keeps the pending sign-in`() = runBlocking {
         val server = FakeAccountServer()
         val secrets = MemorySecretStore()
-        val (left, _) = signInLeftInBrowser(account(server, secrets))
+        val (left, url) = signInLeftInBrowser(account(server, secrets))
         val relaunched = account(server, secrets)
-        assertEquals(
-            AccountStatus.SignedOut(reason = null, failure = SignInFailure.SERVICE),
-            relaunched.completeSignIn("${AccountService.DEFAULT_REDIRECT_URI}?code=abc&state=forged"),
-        )
+
+        // Mismatched state or wrong redirect URI must not consume or cancel the pending sign-in.
+        assertNull(relaunched.completeSignIn("${AccountService.DEFAULT_REDIRECT_URI}?code=abc&state=other"))
+        assertNull(relaunched.completeSignIn("kettu://x?code=abc&state=other"))
+        assertEquals(AccountStatus.PlainSignedOut, relaunched.status.value)
+        assertNotNull(secrets.read(AccountStore.PENDING_KEY))
+
+        // The real callback with the matching state still completes sign-in afterward.
+        val status = relaunched.completeSignIn(server.approve(url))
+        assertEquals("ada@example.com", status?.accountOrNull?.profile?.email)
         assertNull(secrets.read(AccountStore.PENDING_KEY))
         left.cancel()
+    }
+
+    @Test
+    fun `isCallbackAddress and matchesActiveSignIn require exact redirect URI and active state`() = runBlocking {
+        val server = FakeAccountServer()
+        val secrets = MemorySecretStore()
+        val acc = account(server, secrets)
+
+        assertTrue(KettuAccount.isCallbackAddress("${AccountService.DEFAULT_REDIRECT_URI}?code=1&state=s"))
+        assertFalse(KettuAccount.isCallbackAddress("kettu://callback?code=1&state=s"))
+        assertFalse(KettuAccount.isCallbackAddress("kettu://anything?code=1&state=s"))
+        assertFalse(KettuAccount.isCallbackAddress("sh.kettu.ios:/signin/callback?code=1&state=s"))
+        assertFalse(KettuAccount.isCallbackAddress("cn.sparkon.tutti://other/signin/callback?code=1&state=s"))
+        assertFalse(KettuAccount.isCallbackAddress("cn.sparkon.tutti:/other/callback?code=1&state=s"))
+
+        val opened = CompletableDeferred<String>()
+        val callback = CompletableDeferred<String>()
+        val job = launch(Dispatchers.Default) {
+            acc.signIn { url ->
+                opened.complete(url)
+                callback.await()
+            }
+        }
+        val authUrl = opened.await()
+        val state = KettuAccount.parseQueryParams(authUrl)["state"]!!
+
+        assertFalse(acc.matchesActiveSignIn("${AccountService.DEFAULT_REDIRECT_URI}?code=1&state=wrong"))
+        assertFalse(acc.matchesActiveSignIn("${AccountService.DEFAULT_REDIRECT_URI}?code=1"))
+        assertFalse(acc.matchesActiveSignIn("kettu://x?code=1&state=$state"))
+        assertTrue(acc.matchesActiveSignIn("${AccountService.DEFAULT_REDIRECT_URI}?code=1&state=$state"))
+        assertTrue(acc.matchesActiveSignIn("${AccountService.DEFAULT_REDIRECT_URI}?error=access_denied&state=$state"))
+
+        callback.complete(server.approve(authUrl))
+        job.join()
+        assertTrue(acc.status.value is AccountStatus.SignedIn)
+        assertFalse(acc.matchesActiveSignIn("${AccountService.DEFAULT_REDIRECT_URI}?code=1&state=$state"))
     }
 
     @Test
@@ -759,5 +804,108 @@ class AccountTest {
         assertNotNull(reading)
         assertEquals(AccountPlan(id = "free", name = "Free", maxDevices = null, storageBytes = 104_857_600L), reading!!.account.plan)
         assertEquals(AccountUsage(devices = 9, storageBytes = 1024L), reading.account.usage)
+    }
+
+    @Test
+    fun `relayToken backfills relayGroups into SignedInAccount when me omits relayGroups`() = runBlocking {
+        val server = FakeAccountServer().apply {
+            relayTokenGroupsJson = """["official","community"]"""
+        }
+        val account = KettuAccount(
+            service = server.service(),
+            store = AccountStore(MemorySecretStore()),
+            client = AccountClientInfo("Pixel", "Android", "arm64", "0.1.0"),
+        )
+        val signedIn = account.signIn { url -> server.approve(url) } as AccountStatus.SignedIn
+        assertNull(signedIn.account.relayGroups)
+        assertFalse(signedIn.account.hasOfficialRelayEntitlement)
+
+        val token = account.relayToken()
+        assertEquals(
+            listOf(sh.kettu.kit.remote.RelayGroup.OFFICIAL, sh.kettu.kit.remote.RelayGroup.COMMUNITY),
+            token.effectiveRelayGroups,
+        )
+        val updated = account.status.value as AccountStatus.SignedIn
+        assertTrue(updated.account.hasOfficialRelayEntitlement)
+        assertEquals(
+            listOf(sh.kettu.kit.remote.RelayGroup.OFFICIAL, sh.kettu.kit.remote.RelayGroup.COMMUNITY),
+            updated.account.relayGroups,
+        )
+    }
+
+    @Test
+    fun `token refresh and partial profile check preserve avatarUrl while explicit null clears it`() = runBlocking {
+        val googleAvatar = "https://lh3.googleusercontent.com/a/ACg8ocPreserved=s96-c"
+        val updatedAvatar = "https://www.kettu.test/api/v1/avatars/new.webp"
+        var mePayload = """{"account":{"id":"account-g","email":"g@example.com","name":"Grace","avatarUrl":" $googleAvatar "},"subscription":{"status":"none"}}"""
+
+        val secrets = MemorySecretStore()
+        var refreshSeq = 0
+        val service = AccountService(
+            baseUrl = "https://www.kettu.test",
+            fetcher = { req ->
+                val path = URI(req.url).path
+                when (path) {
+                    "/api/oauth/token" -> {
+                        refreshSeq += 1
+                        AccountHttpResponse(
+                            statusCode = 200,
+                            body = """{"access_token":"at-$refreshSeq","token_type":"Bearer","expires_in":3600,"refresh_token":"rt-$refreshSeq"}"""
+                                .toByteArray(Charsets.UTF_8),
+                        )
+                    }
+                    "/api/v1/me" -> AccountHttpResponse(
+                        statusCode = 200,
+                        body = mePayload.toByteArray(Charsets.UTF_8),
+                    )
+                    else -> AccountHttpResponse(statusCode = 404, body = ByteArray(0))
+                }
+            },
+        )
+        val account = KettuAccount(
+            service = service,
+            store = AccountStore(secrets),
+            client = AccountClientInfo("Pixel", "Android 15", "arm64", "0.0.38"),
+        )
+
+        val signedIn = account.signIn { url ->
+            val state = KettuAccount.parseQueryParams(url)["state"]
+            "${AccountService.DEFAULT_REDIRECT_URI}?code=ok&state=$state"
+        } as AccountStatus.SignedIn
+        assertEquals(googleAvatar, signedIn.account.profile.avatarUrl)
+
+        // 1. Token refresh on a restarted instance preserves profile.avatarUrl.
+        val restarted = KettuAccount(
+            service = service,
+            store = AccountStore(secrets),
+            client = AccountClientInfo("Pixel", "Android 15", "arm64", "0.0.38"),
+            nowMs = { Long.MAX_VALUE / 2 },
+        )
+        assertNotNull(restarted.accessToken())
+        assertEquals(googleAvatar, restarted.status.value.accountOrNull?.profile?.avatarUrl)
+        assertEquals(googleAvatar, AccountStore(secrets).read()?.account?.profile?.avatarUrl)
+
+        // 2. Partial `/api/v1/me` omitting `avatarUrl` (and `name`) must NOT clobber stored values.
+        mePayload = """{"account":{"id":"account-g","email":"g@example.com"},"subscription":{"status":"active"}}"""
+        val afterOmitted = restarted.check() as AccountStatus.SignedIn
+        assertEquals(googleAvatar, afterOmitted.account.profile.avatarUrl)
+        assertEquals("Grace", afterOmitted.account.profile.name)
+        assertEquals("active", afterOmitted.account.subscription)
+
+        // 3. Unparseable or non-HTTP `avatarUrl` must NOT clobber stored valid `avatarUrl`.
+        mePayload = """{"account":{"id":"account-g","email":"g@example.com","name":"Grace","avatarUrl":"javascript:alert(1)"},"subscription":{"status":"active"}}"""
+        val afterInvalidScheme = restarted.check() as AccountStatus.SignedIn
+        assertEquals(googleAvatar, afterInvalidScheme.account.profile.avatarUrl)
+
+        // 4. Valid updated relative `avatarUrl` updates cleanly.
+        mePayload = """{"account":{"id":"account-g","email":"g@example.com","name":"Grace","avatarUrl":"/api/v1/avatars/new.webp"},"subscription":{"status":"active"}}"""
+        val afterUpdate = restarted.check() as AccountStatus.SignedIn
+        assertEquals(updatedAvatar, afterUpdate.account.profile.avatarUrl)
+
+        // 5. Explicit `avatarUrl: null` clears the avatar as intended.
+        mePayload = """{"account":{"id":"account-g","email":"g@example.com","name":null,"avatarUrl":null},"subscription":{"status":"active"}}"""
+        val afterExplicitClear = restarted.check() as AccountStatus.SignedIn
+        assertNull(afterExplicitClear.account.profile.avatarUrl)
+        assertNull(afterExplicitClear.account.profile.name)
     }
 }

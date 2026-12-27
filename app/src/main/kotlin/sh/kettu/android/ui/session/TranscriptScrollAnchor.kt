@@ -61,12 +61,30 @@ internal class ReaderScroll : NestedScrollConnection {
     }
 }
 
+/** Strategy for keeping a bottom-latched transcript pinned to the tail during streaming. */
+internal enum class TranscriptFollowScrollMode {
+    /** No scroll adjustment needed. */
+    NONE,
+
+    /** Tail item is visible with a finite pixel gap; apply synchronously via `dispatchRawDelta`. */
+    RAW_DELTA,
+
+    /** Tail item lies below the viewport (`Int.MAX_VALUE`); snap via tracked `scrollToEnd`. */
+    JUMP_TO_END,
+}
+
 /** Outcome of evaluating follow-bottom state after a transcript layout or scroll update. */
 internal data class TranscriptFollowUpdate(
     val nextFollowBottom: Boolean,
     val cancelActiveScroll: Boolean,
     val clearHasNewBelow: Boolean,
     val scrollToEndNow: Boolean,
+    val scrollMode: TranscriptFollowScrollMode = if (scrollToEndNow) {
+        TranscriptFollowScrollMode.JUMP_TO_END
+    } else {
+        TranscriptFollowScrollMode.NONE
+    },
+    val rawDeltaPx: Int = 0,
 )
 
 /**
@@ -112,13 +130,73 @@ internal fun resolveTranscriptFollowAction(
             !isScrollInProgress &&
             !isLoadingOlderAnchorPending &&
             distanceToEndPx > bottomTolerancePx
+        val scrollMode = when {
+            !shouldFollowTail -> TranscriptFollowScrollMode.NONE
+            distanceToEndPx in 1 until Int.MAX_VALUE -> TranscriptFollowScrollMode.RAW_DELTA
+            else -> TranscriptFollowScrollMode.JUMP_TO_END
+        }
         TranscriptFollowUpdate(
             nextFollowBottom = followBottom,
             cancelActiveScroll = false,
             clearHasNewBelow = false,
             scrollToEndNow = shouldFollowTail,
+            scrollMode = scrollMode,
+            rawDeltaPx = if (scrollMode == TranscriptFollowScrollMode.RAW_DELTA) distanceToEndPx else 0,
         )
     }
+}
+
+/** Outcome of evaluating side-chat scroll follow state after a scroll or content-height change. */
+internal data class SideChatScrollAction(
+    val nextFollowBottom: Boolean,
+    val scrollToBottom: Boolean,
+)
+
+/**
+ * Pure follow-bottom policy for `SideChatSheet`'s vertical `ScrollState`:
+ * - Starts pinned to the latest turn (`followBottom = true`) so opening side chat lands at the
+ *   bottom once content is measured (`maxValuePx != Int.MAX_VALUE`).
+ * - Detaches when the reader scrolls up past [bottomTolerancePx] so incoming replies or new turns
+ *   do not pull the reader away from earlier messages.
+ * - Re-attaches when the reader scrolls back down within [followSlopPx] of the bottom, or resets
+ *   to `true` once the side chat is cleared (`hasEntries = false`).
+ */
+internal fun resolveSideChatScrollAction(
+    followBottom: Boolean,
+    hasEntries: Boolean,
+    userScroll: UserScrollDirection,
+    isScrollInProgress: Boolean,
+    scrollValuePx: Int,
+    maxValuePx: Int,
+    followSlopPx: Float,
+    bottomTolerancePx: Int = ThreadScrollSettlePlan.BOTTOM_TOLERANCE_PX,
+): SideChatScrollAction {
+    if (!hasEntries) {
+        return SideChatScrollAction(
+            nextFollowBottom = true,
+            scrollToBottom = false,
+        )
+    }
+    if (maxValuePx == Int.MAX_VALUE || maxValuePx < 0) {
+        return SideChatScrollAction(
+            nextFollowBottom = followBottom,
+            scrollToBottom = false,
+        )
+    }
+    val distanceToEndPx = (maxValuePx - scrollValuePx).coerceAtLeast(0)
+    val update = resolveTranscriptFollowAction(
+        followBottom = followBottom,
+        userScroll = userScroll,
+        isScrollInProgress = isScrollInProgress,
+        isLoadingOlderAnchorPending = false,
+        distanceToEndPx = distanceToEndPx,
+        followSlopPx = followSlopPx,
+        bottomTolerancePx = bottomTolerancePx,
+    )
+    return SideChatScrollAction(
+        nextFollowBottom = update.nextFollowBottom,
+        scrollToBottom = update.scrollToEndNow,
+    )
 }
 
 /**
@@ -198,15 +276,7 @@ internal fun findTranscriptIndexForEntry(
     entryId: String,
     headerCount: Int,
 ): Int {
-    val idx = items.indexOfFirst { item ->
-        when (item) {
-            is SessionTimelineItem.Entry -> item.entry.id == entryId
-            is SessionTimelineItem.WorkGroup -> item.steps.any { it.id == entryId }
-            is SessionTimelineItem.WorkflowCard -> item.suggestion.id == entryId
-            is SessionTimelineItem.Changes -> item.id == entryId
-            is SessionTimelineItem.TurnFooter -> item.id == entryId || item.reply.id == entryId
-        }
-    }
+    val idx = items.indexOfFirst { timelineItemMatchesEntryId(it, entryId) }
     return if (idx >= 0) idx + headerCount else -1
 }
 
@@ -242,6 +312,20 @@ internal fun LazyListState.tailMetrics(): ThreadScrollSettlePlan.TailMetrics {
         lastVisibleEndPx = if (last != null) last.offset + last.size else 0,
         viewportEndPx = info.viewportEndOffset - info.afterContentPadding,
     )
+}
+
+/**
+ * Synchronously advances a bottom-latched [LazyListState] by [deltaPx] without acquiring the
+ * scroll mutex or toggling `isScrollInProgress`, preventing multi-frame push-down/snap-up bounce
+ * during streaming. Returns true if an asynchronous [scrollToEnd] fallback is still required.
+ */
+internal fun LazyListState.followTailDeltaSync(
+    deltaPx: Int,
+    bottomTolerancePx: Int = ThreadScrollSettlePlan.BOTTOM_TOLERANCE_PX,
+): Boolean {
+    if (deltaPx <= 0) return false
+    dispatchRawDelta(deltaPx.toFloat())
+    return layoutInfo.distanceToEnd() > bottomTolerancePx
 }
 
 /** Scrolls to the very end, below the top of a last row taller than the list. */

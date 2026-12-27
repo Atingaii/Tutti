@@ -200,6 +200,43 @@ suspend fun HostClient.cancelContinue(sessionId: String) {
     send("sessions.cancelContinue", buildJsonObject { put("sessionId", sessionId) })
 }
 
+/**
+ * Sends the message of the latest turn again, where that turn ended at the `turn_end` entry
+ * [entryId] with an empty reply (`sessions.retryEmpty`). The same [requestId] is sent only once.
+ */
+suspend fun HostClient.retryEmptyReply(sessionId: String, entryId: String, requestId: String) {
+    send(
+        "sessions.retryEmpty",
+        buildJsonObject {
+            put("sessionId", sessionId)
+            put("entryId", entryId)
+            put("requestId", requestId)
+        },
+    )
+}
+
+/** Resumes a session interrupted by a host restart, update, or crash (`sessions.resumeInterrupted`). */
+suspend fun HostClient.resumeInterrupted(sessionId: String): Boolean = try {
+    val result = channel.request(
+        "sessions.resumeInterrupted",
+        buildJsonObject { put("sessionId", sessionId) },
+    ) as? JsonObject
+    result?.bool("resumed") ?: true
+} catch (e: HostRpcException) {
+    if (e.isMethodUnavailable) false else throw e
+}
+
+/** Dismisses the interrupted-by-restart banner on a session (`sessions.dismissInterrupted`). */
+suspend fun HostClient.dismissInterrupted(sessionId: String): Boolean = try {
+    channel.request(
+        "sessions.dismissInterrupted",
+        buildJsonObject { put("sessionId", sessionId) },
+    )
+    true
+} catch (e: HostRpcException) {
+    if (e.isMethodUnavailable) false else throw e
+}
+
 /** Reads `lastTurn.continuesAt` for a rate-limited session directly from `sessions.list` JSON. */
 suspend fun HostClient.sessionContinuesAt(sessionId: String): Double? {
     val raw = channel.request("sessions.list") as? JsonArray ?: return null
@@ -224,6 +261,7 @@ suspend fun HostClient.delegate(
     mode: String? = null,
     title: String? = null,
     language: String? = null,
+    requestId: String? = null,
 ): SessionSummary = call(
     "sessions.delegate",
     buildJsonObject {
@@ -233,6 +271,7 @@ suspend fun HostClient.delegate(
         if (!mode.isNullOrBlank()) put("mode", mode)
         if (!title.isNullOrBlank()) put("title", title)
         if (!language.isNullOrBlank()) put("language", language)
+        if (requestId != null) put("requestId", requestId)
     },
 )
 
@@ -344,6 +383,22 @@ suspend fun HostClient.answerComputerApp(
 
 suspend fun HostClient.declineComputerSetup(sessionId: String, entryId: String) {
     send("computer.declineSetup", buildJsonObject {
+        put("sessionId", sessionId)
+        put("entryId", entryId)
+    })
+}
+
+/** Declines a blocking `request_file_access` permission card from a paired client. */
+suspend fun HostClient.declineFileAccess(sessionId: String, entryId: String) {
+    send("fileAccess.decline", buildJsonObject {
+        put("sessionId", sessionId)
+        put("entryId", entryId)
+    })
+}
+
+/** Dismisses a non-blocking turn-end file access fallback hint card. */
+suspend fun HostClient.dismissFileAccessFallback(sessionId: String, entryId: String) {
+    send("fileAccess.dismissFallback", buildJsonObject {
         put("sessionId", sessionId)
         put("entryId", entryId)
     })
@@ -568,26 +623,28 @@ suspend fun HostClient.stopTask(sessionId: String, taskId: String) {
     })
 }
 
+/** One session as the lists show it; null when the host does not have it. */
+suspend fun HostClient.sessionSummary(sessionId: String): SessionSummary? {
+    val answer = channel.request("sessions.summary", buildJsonObject { put("sessionId", sessionId) }) as? JsonObject
+    return (answer?.get("summary") as? JsonObject)?.let { ModelJson.decodeFromJsonElement<SessionSummary>(it) }
+}
+
 suspend fun HostClient.inspectWorktree(sessionId: String): WorktreeInspection =
     call("worktrees.inspect", buildJsonObject { put("sessionId", sessionId) })
 
+/**
+ * Removes the session's worktree, and its branch when [deleteBranch] and safe; refused with
+ * `conflict` when it changed since [inspected] was read, or holds what that did not say.
+ */
 suspend fun HostClient.removeWorktree(
     sessionId: String,
     deleteBranch: Boolean,
     inspected: WorktreeInspection,
 ): SessionSummary {
-    val expected = buildJsonObject {
-        put("exists", inspected.exists)
-        put("branchExists", inspected.branchExists)
-        put("head", inspected.head?.let { JsonPrimitive(it) } ?: JsonNull)
-        put("uncommitted", inspected.uncommitted)
-        put("unpushed", inspected.unpushed)
-        put("merged", inspected.merged)
-    }
     return call("worktrees.remove", buildJsonObject {
         put("sessionId", sessionId)
         put("branch", if (deleteBranch) "delete" else "keep")
-        put("expected", expected)
+        put("expected", inspected.expectedJson())
     })
 }
 
@@ -635,12 +692,14 @@ suspend fun HostClient.sideAsk(
     question: String,
     quote: String? = null,
     agentId: String? = null,
+    requestId: String? = null,
 ) {
     send("sessions.sideAsk", buildJsonObject {
         put("sessionId", sessionId)
         put("question", question)
         if (quote != null) put("quote", quote)
         if (agentId != null) put("agentId", agentId)
+        if (requestId != null) put("requestId", requestId)
     })
 }
 

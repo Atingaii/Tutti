@@ -31,6 +31,7 @@ import sh.kettu.kit.model.BotDispatchParams
 import sh.kettu.kit.model.BotDraft
 import sh.kettu.kit.model.BotExportResult
 import sh.kettu.kit.model.BotGrantLevel
+import sh.kettu.kit.model.BotGroupsState
 import sh.kettu.kit.model.BotHandoffResult
 import sh.kettu.kit.model.BotHostTarget
 import sh.kettu.kit.model.BotList
@@ -47,7 +48,9 @@ import sh.kettu.kit.model.BotWorkspaceEntry
 import sh.kettu.kit.model.BotWorkspaceFileContent
 import sh.kettu.kit.model.BotWorkspaceList
 import sh.kettu.kit.model.ModelJson
+import sh.kettu.kit.model.PinScope
 import sh.kettu.kit.model.UserContent
+import sh.kettu.kit.model.WorktreeInspection
 
 // ============================================================================
 // HostClient RPC extensions for Kettu Bots v2, multi-chat, space, webhooks,
@@ -55,7 +58,7 @@ import sh.kettu.kit.model.UserContent
 // ============================================================================
 
 /** True when the connected host predates the requested RPC method. */
-internal val HostRpcException.isMethodUnavailable: Boolean
+val HostRpcException.isMethodUnavailable: Boolean
     get() = code == "unknown_method" || code == "method_not_found"
 
 // ----------------------------------------------------------------------------
@@ -77,6 +80,41 @@ suspend fun HostClient.bot(botId: String): BotView = call(
     "bots.get",
     buildJsonObject { put("botId", botId) },
 )
+
+/**
+ * Fetches host-side Bot groups and pins (`bots.groups`).
+ * Returns [BotGroupsState.EMPTY] on older hosts that do not implement `bots.groups`.
+ */
+suspend fun HostClient.botGroups(): BotGroupsState = try {
+    val raw = channel.request("bots.groups") as? JsonObject ?: return BotGroupsState.EMPTY
+    BotGroupsState.fromJson(raw)
+} catch (e: HostRpcException) {
+    if (e.isMethodUnavailable) BotGroupsState.EMPTY else throw e
+}
+
+/**
+ * Pins or unpins a Bot on its computer or globally (`bots.pin`).
+ * Never sent to a host without `sidebarPins`.
+ */
+suspend fun HostClient.pinBot(
+    botId: String,
+    pinned: Boolean,
+    scope: PinScope? = null,
+    sidebarPins: Boolean = true,
+) {
+    if (!sidebarPins) {
+        throw HostRpcException("unsupported", "Host does not support bots.pin")
+    }
+    if (pinned && scope == PinScope.PROJECT) {
+        throw HostRpcException("invalid_params", "Bots cannot be pinned in project scope")
+    }
+    val wireScope = if (pinned) scope else null
+    send("bots.pin", buildJsonObject {
+        put("botId", botId)
+        put("pinned", pinned)
+        if (wireScope != null) put("scope", wireScope.rawValue)
+    })
+}
 
 /**
  * Reports the currently visible Bot (and optional chat session) to clear unread completion state
@@ -190,6 +228,7 @@ suspend fun HostClient.sendBotChat(
     text: String,
     content: List<UserContent>? = null,
     start: BotChatStart? = null,
+    requestId: String? = null,
 ): BotSendMainResult = call(
     "bots.sendChat",
     buildJsonObject {
@@ -198,6 +237,7 @@ suspend fun HostClient.sendBotChat(
         put("text", text)
         if (content != null) put("content", ModelJson.encodeToJsonElement(content))
         if (start != null) put("start", start.toJsonObject())
+        if (requestId != null) put("requestId", requestId)
     },
 )
 
@@ -227,6 +267,7 @@ suspend fun HostClient.handoffToBot(
     sessionId: String,
     text: String,
     contextSummary: String? = null,
+    requestId: String? = null,
 ): BotHandoffResult = call(
     "bots.handoff",
     buildJsonObject {
@@ -234,6 +275,7 @@ suspend fun HostClient.handoffToBot(
         put("sessionId", sessionId)
         put("text", text)
         if (!contextSummary.isNullOrBlank()) put("contextSummary", contextSummary)
+        if (requestId != null) put("requestId", requestId)
     },
 )
 
@@ -372,12 +414,21 @@ suspend fun HostClient.cancelBotRequest(requestId: String): BotRequest = call(
     buildJsonObject { put("requestId", requestId) },
 )
 
-/** Executes a user delivery action (`push_pr`, `merge`, `discard`, `hold`, `continue`) (`bots.deliveryAction`). */
-suspend fun HostClient.botDeliveryAction(requestId: String, action: BotDeliveryAction): BotRequest = call(
+/**
+ * Executes a user delivery action (`push_pr`, `merge`, `discard`, `hold`, `continue`) (`bots.deliveryAction`).
+ * [inspected] is what the user was shown before a discard that loses work: refused with `conflict`
+ * when it changed since. Without it, a host that knows of such work keeps the worktree.
+ */
+suspend fun HostClient.botDeliveryAction(
+    requestId: String,
+    action: BotDeliveryAction,
+    inspected: WorktreeInspection? = null,
+): BotRequest = call(
     "bots.deliveryAction",
     buildJsonObject {
         put("requestId", requestId)
         put("action", action.rawValue)
+        if (inspected != null) put("expected", inspected.expectedJson())
     },
 )
 

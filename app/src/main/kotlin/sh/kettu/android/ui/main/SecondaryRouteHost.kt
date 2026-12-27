@@ -1,4 +1,5 @@
 package cn.sparkon.tutti.ui.main
+import cn.sparkon.tutti.ui.common.ProvideThreadRefs
 import cn.sparkon.tutti.ui.common.topSafeInsetPadding
 
 import androidx.appcompat.app.AppCompatActivity
@@ -33,6 +34,7 @@ import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
+import cn.sparkon.tutti.theme.KettuProtectedSurface
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.artifacts.ArtifactViewerScreen
 import cn.sparkon.tutti.ui.artifacts.ArtifactsTabScreen
@@ -87,12 +89,14 @@ import cn.sparkon.tutti.ui.marketplace.MarketSkillDetailScreen
 import cn.sparkon.tutti.ui.marketplace.MarketYouScreen
 import cn.sparkon.tutti.ui.marketplace.MarketplaceScreen
 import cn.sparkon.tutti.ui.marketplace.McpServerDetailScreen
+import cn.sparkon.tutti.ui.marketplace.ThemeHomeScreen
 import cn.sparkon.tutti.ui.marketplace.PluginHomeScreen
 import cn.sparkon.tutti.ui.marketplace.WorkflowDetailScreen
 import cn.sparkon.tutti.ui.plugins.PluginPanelScreen
 import cn.sparkon.tutti.ui.projects.ProjectPageScreen
 import cn.sparkon.tutti.ui.projects.ProjectWorktreeSettingsScreen
 import cn.sparkon.tutti.ui.projects.ProjectWorktreesScreen
+import cn.sparkon.tutti.ui.remotedesktop.RemoteDesktopScreen
 import cn.sparkon.tutti.ui.routines.NewRoutineScreen
 import cn.sparkon.tutti.ui.routines.RoutineDetailScreen
 import cn.sparkon.tutti.ui.routines.RoutinesTabScreen
@@ -184,6 +188,7 @@ fun SecondaryRouteHost(
                         sessionRef = route.ref,
                         onBack = onBack,
                         initialFocus = SurfaceInitialFocus.Terminal,
+                        initialTerminalId = route.terminalId,
                     )
                     SessionPanelKind.Browser -> BrowserLiveScreen(
                         app = app,
@@ -421,12 +426,12 @@ fun SecondaryRouteHost(
         }
 
         is AppRoute.HostSettings -> {
-            val host = resolveHost(route.hostId)
-            if (host != null) {
-                HostSettingsScreen(app = app, host = host, onBack = onBack, onNavigate = onNavigate)
-            } else {
-                HostMissingFallback(onBack = onBack)
-            }
+            HostSettingsScreen(
+                app = app,
+                initialHostId = route.hostId,
+                onBack = onBack,
+                onNavigate = onNavigate,
+            )
         }
 
         is AppRoute.ArchivedSessions -> {
@@ -744,6 +749,19 @@ fun SecondaryRouteHost(
             }
         }
 
+        is AppRoute.InstalledThemeDetail -> {
+            val host = route.hostId?.let(::resolveHost)
+                ?: app.state.value.hosts.firstOrNull { it.isOnline }
+                ?: app.state.value.hosts.firstOrNull()
+            ThemeHomeScreen(
+                app = app,
+                host = host,
+                themeId = route.themeId,
+                onBack = onBack,
+                onNavigate = onNavigate,
+            )
+        }
+
         is AppRoute.McpServerDetail -> {
             val host = resolveHost(route.hostId)
             if (host != null) {
@@ -820,6 +838,19 @@ fun SecondaryRouteHost(
             }
         }
 
+        is AppRoute.RemoteDesktop -> {
+            val host = resolveHost(route.hostId)
+            if (host != null) {
+                RemoteDesktopScreen(
+                    app = app,
+                    host = host,
+                    onBack = onBack,
+                )
+            } else {
+                HostMissingFallback(onBack = onBack)
+            }
+        }
+
         is AppRoute.You -> YouScreen(
             app = app,
             activity = activity,
@@ -839,9 +870,7 @@ fun SecondaryRouteHost(
             app = app,
             themeStore = app.themeStore,
             onBack = onBack,
-            onInstalled = { name ->
-                app.showToast(KettuStrings.tf("Installed \"%@\" and switched to it.", name))
-            },
+            onNavigate = onNavigate,
         )
 
         is AppRoute.Language -> LanguageScreen(
@@ -873,15 +902,17 @@ fun SecondaryRouteHost(
         is AppRoute.BotChat -> {
             val host = resolveHost(route.hostId)
             if (host != null) {
-                BotChatScreen(
-                    app = app,
-                    host = host,
-                    botId = route.botId,
-                    chatId = route.chatId,
-                    draftQuote = route.draftQuote,
-                    onBack = onBack,
-                    onNavigate = onNavigate,
-                )
+                ProvideThreadRefs(app = app, host = host, onNavigate = onNavigate) {
+                    BotChatScreen(
+                        app = app,
+                        host = host,
+                        botId = route.botId,
+                        chatId = route.chatId,
+                        draftQuote = route.draftQuote,
+                        onBack = onBack,
+                        onNavigate = onNavigate,
+                    )
+                }
             } else {
                 HostMissingFallback(onBack = onBack)
             }
@@ -1027,6 +1058,8 @@ internal fun SecondaryTopBar(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = Palette.colors
+    val tabletSidebarToggle = LocalTabletSidebarToggle.current
+    val tabletSidebarOpen = LocalTabletSidebarOpen.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1040,12 +1073,23 @@ internal fun SecondaryTopBar(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            KettuGlassIconButton(
-                icon = KettuIcon.Back,
-                contentDescription = KettuStrings.t("Back"),
-                onClick = onBack,
-                hazeState = null,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (tabletSidebarToggle != null) {
+                    TabletSidebarToggleButton(
+                        isOpen = tabletSidebarOpen,
+                        onClick = tabletSidebarToggle,
+                    )
+                }
+                KettuGlassIconButton(
+                    icon = KettuIcon.Back,
+                    contentDescription = KettuStrings.t("Back"),
+                    onClick = onBack,
+                    hazeState = null,
+                )
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)

@@ -9,9 +9,11 @@ import sh.kettu.kit.remote.LaneTarget
 import sh.kettu.kit.remote.RemoteChannel
 import sh.kettu.kit.remote.MuxStreamEvent
 import sh.kettu.kit.remote.DATA_LANE_FEATURE
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -36,6 +38,7 @@ import sh.kettu.kit.model.RawFileRead
 import sh.kettu.kit.model.UserForwardsStatus
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -60,9 +63,17 @@ suspend fun HostClient.readRawFile(
             put("length", length)
         },
     ) as? JsonObject ?: throw HostRpcException("internal", "Invalid file.read response")
+    when (val kind = result.str("kind")) {
+        null, "granted" -> Unit
+        "not_found" -> throw HostRpcException("not_found", "File not found")
+        "forbidden" -> throw HostRpcException("forbidden", "Access denied")
+        "is_directory" -> throw HostRpcException("invalid_params", "Path is a directory")
+        else -> throw HostRpcException("internal", "Unexpected file.read response ($kind)")
+    }
     val bytes = result.bytes("bytes") ?: ByteArray(0)
+    val fallbackName = path.substringAfterLast('/').substringAfterLast('\\').ifEmpty { "file" }
     return RawFileRead(
-        name = result.str("name") ?: path.substringAfterLast('/').ifEmpty { "file" },
+        name = result.str("name") ?: fallbackName,
         size = result.long("size") ?: bytes.size.toLong(),
         mimeType = result.str("mimeType") ?: "application/octet-stream",
         offset = result.long("offset") ?: offset,
@@ -72,26 +83,99 @@ suspend fun HostClient.readRawFile(
     )
 }
 
-/** Streams a remote file in chunks into a local directory and returns `(file, filename, mimeType)`. */
+/**
+ * Streams a remote file in chunks into a local directory and returns `(file, filename, mimeType)`.
+ *
+ * When [hostId] and remote version metadata ([expectedSize] paired with [expectedMtimeMs] or
+ * [expectedVersion]) are available, checks the bounded completed-download cache under [cacheRoot]
+ * before issuing `file.read` and reuses a verified local copy directly with zero RPC traffic.
+ */
 suspend fun HostClient.downloadFileToDir(
     cacheRoot: File,
     path: String,
     projectPath: String? = null,
     chunkSize: Int = DEFAULT_RAW_CHUNK_BYTES,
     onProgress: ((received: Long, total: Long) -> Unit)? = null,
+    hostId: String? = null,
+    expectedSize: Long? = null,
+    expectedMtimeMs: Double? = null,
+    expectedVersion: String? = null,
+    downloadCache: RemoteDownloadCache? = null,
 ): Triple<File, String, String> {
-    val first = readRawFile(path = path, projectPath = projectPath, offset = 0L, length = chunkSize)
-    val safeName = first.name.replace('/', '_').replace('\\', '_').takeUnless { it.isBlank() || it=="." || it==".." } ?: "file"
-    val outFile = withContext(Dispatchers.IO) {
-        val dir = File(cacheRoot, "kettu-dl-${UUID.randomUUID()}").apply { mkdirs() }
-        File(dir, safeName)
+    val normalizedHostId = hostId?.trim()?.takeIf { it.isNotEmpty() }
+    val cache = downloadCache ?: normalizedHostId?.let { RemoteDownloadCache(cacheRoot) }
+    val requestedVersion = if (cache != null && normalizedHostId != null && expectedSize != null) {
+        RemoteFileVersion(
+            hostId = normalizedHostId,
+            remotePath = path,
+            projectPath = projectPath,
+            expectedSize = expectedSize,
+            mtimeMs = expectedMtimeMs,
+            version = expectedVersion,
+        ).takeIf { it.isCacheable }
+    } else {
+        null
     }
+
+    if (cache != null && requestedVersion != null) {
+        val cached = withContext(Dispatchers.IO) { cache.lookup(requestedVersion) }
+        if (cached != null) {
+            onProgress?.invoke(cached.size, cached.size)
+            return Triple(cached.file, cached.fileName, cached.mimeType)
+        }
+    }
+
+    val first = readRawFile(path = path, projectPath = projectPath, offset = 0L, length = chunkSize)
+    val safeName = sanitizeDownloadedFileName(first.name)
+    val totalSize = first.size
+    if (totalSize < 0L) {
+        throw IOException("Invalid remote file size: $totalSize")
+    }
+
+    val actualVersionToken = expectedVersion?.trim()?.takeIf { it.isNotEmpty() && expectedSize == totalSize }
+    val actualMtimeMs = if (expectedMtimeMs == null && actualVersionToken != null) {
+        null
+    } else {
+        first.mtimeMs?.takeIf { it.isFinite() && it > 0.0 }
+            ?: expectedMtimeMs?.takeIf { it.isFinite() && it > 0.0 && expectedSize == totalSize }
+    }
+    val commitVersion = if (cache != null && normalizedHostId != null) {
+        RemoteFileVersion(
+            hostId = normalizedHostId,
+            remotePath = path,
+            projectPath = projectPath,
+            expectedSize = totalSize,
+            mtimeMs = actualMtimeMs,
+            version = actualVersionToken,
+        ).takeIf { it.isCacheable }
+    } else {
+        null
+    }
+
+    if (cache != null && commitVersion != null && first.bytes.size.toLong() < totalSize && commitVersion != requestedVersion) {
+        val cached = withContext(Dispatchers.IO) { cache.lookup(commitVersion) }
+        if (cached != null) {
+            onProgress?.invoke(cached.size, cached.size)
+            return Triple(cached.file, cached.fileName, cached.mimeType)
+        }
+    }
+
+    val useCacheCommit = cache != null && commitVersion != null
+    val stagingFile = withContext(Dispatchers.IO) {
+        if (useCacheCommit) {
+            cache!!.createStagingFile()
+        } else {
+            val dir = File(cacheRoot, "kettu-dl-${UUID.randomUUID()}").apply { mkdirs() }
+            File(dir, "$safeName.part")
+        }
+    }
+    var received = first.bytes.size.toLong()
+    var remoteMutated = false
     try {
         withContext(Dispatchers.IO) {
-            FileOutputStream(outFile).use { fos ->
-                fos.write(first.bytes)
-                var received = first.bytes.size.toLong()
-                onProgress?.invoke(received,first.size)
+            FileOutputStream(stagingFile).use { fos ->
+                if (first.bytes.isNotEmpty()) fos.write(first.bytes)
+                onProgress?.invoke(received, totalSize)
                 val remote=channel as? RemoteChannel
                 if(received<first.size && remote?.hasFeature(DATA_LANE_FEATURE)==true){
                     val start=received
@@ -128,6 +212,7 @@ suspend fun HostClient.downloadFileToDir(
                                 val n=chunk.size-pos
                                 require(n<=first.size-received)
                                 if(n>0){
+                                    remoteMutated = true
                                     fos.write(chunk,pos,n)
                                     received+=n
                                     onProgress?.invoke(received,first.size)
@@ -138,22 +223,63 @@ suspend fun HostClient.downloadFileToDir(
                     } catch(e:CancellationException){throw e}
                     catch(_:Exception){coroutineContext.ensureActive()}
                 }
-                while(received<first.size){
+                while (received < totalSize) {
                     coroutineContext.ensureActive()
-                    val next=readRawFile(path,projectPath,received,chunkSize)
-                    check(next.offset==received && next.size==first.size && next.bytes.isNotEmpty() && next.bytes.size<=first.size-received)
+                    val next = readRawFile(
+                        path = path,
+                        projectPath = projectPath,
+                        offset = received,
+                        length = chunkSize,
+                    )
+                    if (next.size != totalSize ||
+                        (first.mtimeMs != null && next.mtimeMs != null && next.mtimeMs != first.mtimeMs)
+                    ) {
+                        remoteMutated = true
+                    }
+                    if (next.offset != received || next.size != totalSize || next.bytes.size > totalSize - received) {
+                        throw IOException("Remote file changed while downloading")
+                    }
+                    if (next.bytes.isEmpty()) break
                     fos.write(next.bytes)
-                    received+=next.bytes.size
-                    onProgress?.invoke(received,first.size)
+                    received += next.bytes.size.toLong()
+                    onProgress?.invoke(received, totalSize)
                 }
-                check(received==first.size)
+                fos.flush()
             }
         }
-        return Triple(outFile,safeName,first.mimeType)
-    } catch(error:Throwable){
-        outFile.delete()
-        outFile.parentFile?.delete()
-        throw error
+        if (received != totalSize) {
+            throw IOException("Incomplete download for $safeName: expected $totalSize bytes, received $received")
+        }
+        if (useCacheCommit && !remoteMutated) {
+            val committed = withContext(Dispatchers.IO) {
+                cache!!.commit(
+                    version = commitVersion!!,
+                    stagingFile = stagingFile,
+                    fileName = safeName,
+                    mimeType = first.mimeType,
+                )
+            }
+            return Triple(committed.file, committed.fileName, committed.mimeType)
+        }
+        val outFile = withContext(Dispatchers.IO) {
+            val outDir = if (useCacheCommit) {
+                File(cacheRoot, "kettu-dl-${UUID.randomUUID()}").apply { mkdirs() }
+            } else {
+                stagingFile.parentFile ?: cacheRoot
+            }
+            val target = File(outDir, safeName)
+            atomicMoveFile(stagingFile, target)
+            target
+        }
+        return Triple(outFile, safeName, first.mimeType)
+    } catch (t: Throwable) {
+        withContext(NonCancellable + Dispatchers.IO) {
+            stagingFile.delete()
+            if (!useCacheCommit) {
+                stagingFile.parentFile?.takeIf { it.name.startsWith("kettu-dl-") }?.delete()
+            }
+        }
+        throw t
     }
 }
 
@@ -198,6 +324,12 @@ suspend fun HostClient.fsListDir(
 suspend fun HostClient.fsRead(path: String): FileContent =
     call("fs.read", buildJsonObject { put("path", path) })
 
+/**
+ * Writes UTF-8 [text] to a host filesystem file via `fs.write`.
+ *
+ * Pass the SHA-256 [expectedVersion] obtained from `fs.read` to detect concurrent edits on the
+ * host (the host rejects with `conflict` if the file changed), or `null` to overwrite anyway.
+ */
 suspend fun HostClient.fsWrite(
     path: String,
     text: String,
@@ -207,7 +339,7 @@ suspend fun HostClient.fsWrite(
     buildJsonObject {
         put("path", path)
         put("text", text)
-        if (expectedVersion != null) put("expectedVersion", expectedVersion)
+        put("version", expectedVersion?.let(::JsonPrimitive) ?: JsonNull)
     },
 )
 
@@ -222,11 +354,29 @@ suspend fun HostClient.fsRename(from: String, to: String) {
     })
 }
 
-suspend fun HostClient.fsDelete(path: String, trash: Boolean = true) {
+/**
+ * Deletes one or more host filesystem paths via `fs.delete`.
+ *
+ * Moves items to the host's Trash by default (`permanently = false`), or removes them
+ * permanently when [permanently] is `true`.
+ */
+suspend fun HostClient.fsDelete(
+    paths: List<String>,
+    permanently: Boolean = false,
+) {
+    require(paths.isNotEmpty()) { "fs.delete requires at least one path" }
     send("fs.delete", buildJsonObject {
-        put("path", path)
-        put("trash", trash)
+        put("paths", JsonArray(paths.map { JsonPrimitive(it) }))
+        put("permanently", permanently)
     })
+}
+
+/** Convenience single-path overload for [fsDelete]. */
+suspend fun HostClient.fsDelete(
+    path: String,
+    permanently: Boolean = false,
+) {
+    fsDelete(paths = listOf(path), permanently = permanently)
 }
 
 // ----------------------------------------------------------------------------
@@ -251,7 +401,26 @@ suspend fun HostClient.inboxStatus(): HostInboxStatus = call("inbox.status")
 
 // ----------------------------------------------------------------------------
 // Remote E2EE Cloud Sync management (`sync.*`)
+//
+// Only methods exposed in the host's remote `HOST_ADMIN_METHODS` allowlist are
+// defined here. Executable gate approvals (`sync.resolveGateItems`) and 6-digit
+// SAS key handoff decisions (`sync.approveKeyHandoff`, `sync.rejectKeyHandoff`)
+// are intentionally host-local security boundaries and are never invoked remotely.
 // ----------------------------------------------------------------------------
+
+/** Remote `sync.*` RPC methods exposed by the host's `HOST_ADMIN_METHODS` contract. */
+val REMOTE_SYNC_ADMIN_METHODS: Set<String> = setOf(
+    "sync.status",
+    "sync.now",
+    "sync.setEnabled",
+    "sync.setDomain",
+    "sync.setBotPersonasBackupOnly",
+    "sync.takeoverBot",
+    "sync.setAutoTrustHandoff",
+    "sync.setRequireExecutableGate",
+    "sync.setBackend",
+    "sync.handoff",
+)
 
 suspend fun HostClient.syncStatus(): HostConfigSyncState = call("sync.status")
 
@@ -285,20 +454,3 @@ suspend fun HostClient.requestSyncKeyHandoff(targetHostId: String? = null): Host
             if (targetHostId != null) put("targetHostId", targetHostId)
         },
     )
-
-suspend fun HostClient.resolveSyncGateItems(
-    approveIds: List<String>,
-    rejectIds: List<String>,
-): HostConfigSyncState = call(
-    "sync.resolveGateItems",
-    buildJsonObject {
-        put("approveIds", JsonArray(approveIds.map { JsonPrimitive(it) }))
-        put("rejectIds", JsonArray(rejectIds.map { JsonPrimitive(it) }))
-    },
-)
-
-suspend fun HostClient.approveSyncKeyHandoff(requestId: String): HostConfigSyncState =
-    call("sync.approveKeyHandoff", buildJsonObject { put("requestId", requestId) })
-
-suspend fun HostClient.rejectSyncKeyHandoff(requestId: String): HostConfigSyncState =
-    call("sync.rejectKeyHandoff", buildJsonObject { put("requestId", requestId) })

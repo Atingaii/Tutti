@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,6 +44,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,7 +67,9 @@ import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuDialogTextField
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
 import sh.kettu.kit.client.completePath
 import sh.kettu.kit.client.fsMkdir
 import sh.kettu.kit.client.listDrives
@@ -318,12 +325,17 @@ private fun ProjectFolderBrowserContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val closeLabel = KettuStrings.t("Close")
             Box(
                 modifier = Modifier
                     .size(32.dp)
+                    .semantics {
+                        contentDescription = closeLabel
+                        role = Role.Button
+                    }
                     .clip(CircleShape)
                     .background(colors.subtle)
-                    .clickable(enabled = !opening, onClick = onDismiss),
+                    .clickable(enabled = !opening, onClickLabel = closeLabel, role = Role.Button, onClick = onDismiss),
                 contentAlignment = Alignment.Center,
             ) {
                 KettuIconView(icon = KettuIcon.Close, size = 14.dp, tint = colors.ink2)
@@ -558,7 +570,8 @@ private fun ProjectFolderBrowserContent(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .sheetProtectedBody(),
         ) {
             when {
                 loading -> {
@@ -590,8 +603,8 @@ private fun ProjectFolderBrowserContent(
                     }
                 }
                 atDrives -> {
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        items(listedDrives.orEmpty(), key = { it }) { drive ->
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(LazyListKeyUtils.deduplicateByKey(listedDrives.orEmpty()) { it }, key = { "drive:$it" }) { drive ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -622,7 +635,7 @@ private fun ProjectFolderBrowserContent(
                 }
                 else -> {
                     val entries = completion?.entries.orEmpty()
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
                         if (!editingPath && parentPath != null) {
                             item(key = "__parent") {
                                 Row(
@@ -661,7 +674,7 @@ private fun ProjectFolderBrowserContent(
                                 )
                             }
                         } else {
-                            items(entries, key = { it.name }) { entry ->
+                            items(LazyListKeyUtils.deduplicateByKey(entries) { it.name }, key = { "entry:${it.name}" }) { entry ->
                                 val baseFolder = completion?.folder ?: resolvedFolder
                                 val entryPath = HostFolderPath.join(baseFolder, entry.name)
                                 val isRepo = entry.repo == true

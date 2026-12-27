@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import sh.kettu.kit.core.HostRpcException
 import sh.kettu.kit.core.KettuJson
 import sh.kettu.kit.core.bool
 import sh.kettu.kit.core.str
@@ -1135,14 +1136,23 @@ internal fun registerMarketplaceDemo(channel: FixtureChannel, nowMs: Double) {
         }
     }
 
-    channel.handle("market.publishFolder") { _ ->
+    channel.handle("market.publishFolder") { params ->
+        val rawVisibility = params["visibility"]
+        if (rawVisibility != null) {
+            val vis = (rawVisibility as? JsonPrimitive)?.takeIf { it.isString }?.content
+            if (vis != "public" && vis != "private") {
+                throw HostRpcException("invalid_params", "visibility must be public or private")
+            }
+        }
+        val visibility = params.str("visibility") ?: "public"
         buildJsonObject {
             put("id", "lst-worktree-cleanup")
+            put("handle", params.str("handle") ?: "demo")
             put("slug", "worktree-cleanup")
             put("kind", "workflow")
             put("name", "Worktree cleanup")
             put("description", "Find stale worktrees and branches, show what would go, remove them once you agree.")
-            put("visibility", "public")
+            put("visibility", visibility)
             put("standing", "listed")
             put("installs", buildJsonObject { put("total", 86); put("week", 31); put("daily", JsonArray(emptyList())) })
             put("versions", JsonArray(emptyList()))

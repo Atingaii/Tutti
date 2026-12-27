@@ -9,7 +9,6 @@ import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
-import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -67,6 +66,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -74,6 +76,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.system.FocusManagedVideoView
+import cn.sparkon.tutti.system.MediaAudioFocusController
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
@@ -82,30 +86,16 @@ import cn.sparkon.tutti.theme.tabular
 import cn.sparkon.tutti.ui.common.AllowLandscapeEffect
 import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.sanitizeExportFileName
+import cn.sparkon.tutti.ui.files.InlineMediaPlayer
+import cn.sparkon.tutti.ui.hosts.shareOrOpenExportedFile
 import sh.kettu.kit.client.blob
 import sh.kettu.kit.model.ContentRef
+import sh.kettu.kit.model.MediaKind
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/** Ensures only one inline audio player in the thread plays at a time. */
-private object ThreadAudioPlaybackCoordinator {
-    private var activeStopper: (() -> Unit)? = null
-
-    @Synchronized
-    fun claim(stopper: () -> Unit) {
-        if (activeStopper !== stopper) {
-            activeStopper?.invoke()
-            activeStopper = stopper
-        }
-    }
-
-    @Synchronized
-    fun release(stopper: () -> Unit) {
-        if (activeStopper === stopper) activeStopper = null
-    }
-}
 
 private val AUDIO_SPEED_STEPS = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
 
@@ -126,9 +116,11 @@ internal fun ThreadAudioPlayerCard(
     val hostState by host.state.collectAsState()
     val connected = hostState.linkVisual == HostLinkVisual.Online
 
-    val mediaKey = remember(host.id, sessionId, ref.blob, ref.data, ref.name) {
-        ref.blob?.takeIf { it.isNotBlank() }?.let { "audio:$host:$sessionId:$it" }
-            ?: "audio-inline:${ref.mimeType}:${ref.data?.hashCode() ?: 0}:${ref.name.orEmpty()}"
+    val mediaCache = remember(context) { ThreadMediaCache.forContext(context) }
+    val mediaKey = remember(mediaCache, host.id, sessionId, ref.blob, ref.data, ref.name, ref.mimeType) {
+        ref.blob?.takeIf { it.isNotBlank() }
+            ?.let { mediaCache.buildBlobKey("audio", host.id, sessionId, it) }
+            ?: mediaCache.buildInlineKey("audio", ref.mimeType, ref.data, ref.name)
     }
 
     var localFile by remember(mediaKey) { mutableStateOf<File?>(null) }
@@ -143,24 +135,83 @@ internal fun ThreadAudioPlayerCard(
     var speedIndex by remember(mediaKey) { mutableIntStateOf(0) }
     var unsupportedPlayback by remember(mediaKey) { mutableStateOf(false) }
 
-    val speed = AUDIO_SPEED_STEPS[speedIndex % AUDIO_SPEED_STEPS.size]
-    val displayTitle = ref.name?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Audio")
-
-    val stopSelf = remember(mediaKey) {
-        {
-            runCatching {
-                val mp = player
-                if (mp != null && mp.isPlaying) {
-                    mp.pause()
-                }
-            }
-            isPlaying = false
+    DisposableEffect(mediaCache, localFile) {
+        val held = localFile
+        if (held != null) mediaCache.acquirePlayback(held)
+        onDispose {
+            if (held != null) mediaCache.releasePlayback(held)
         }
     }
 
-    // Load bytes to a local cache file when inline data exists or host connects.
+    val speed = AUDIO_SPEED_STEPS[speedIndex % AUDIO_SPEED_STEPS.size]
+    val displayTitle = ref.name?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Audio")
+
+    val focusController = remember(mediaKey, context) {
+        lateinit var controller: MediaAudioFocusController
+        controller = MediaAudioFocusController(
+            context = context,
+            isVideo = false,
+            supportsDucking = true,
+            onPause = {
+                runCatching {
+                    val mp = player
+                    if (mp != null && mp.isPlaying) {
+                        mp.pause()
+                    }
+                }
+                isPlaying = false
+            },
+            onResume = {
+                val mp = player
+                if (mp != null && !unsupportedPlayback) {
+                    runCatching {
+                        val currentSpeed = AUDIO_SPEED_STEPS[speedIndex % AUDIO_SPEED_STEPS.size]
+                        applyPlaybackSpeed(mp, currentSpeed)
+                        mp.setVolume(MediaAudioFocusController.FULL_VOLUME, MediaAudioFocusController.FULL_VOLUME)
+                        mp.start()
+                        isPlaying = true
+                    }.onFailure {
+                        unsupportedPlayback = true
+                        isPlaying = false
+                        controller.onPlaybackError()
+                    }
+                } else {
+                    isPlaying = false
+                    controller.onPlaybackError()
+                }
+            },
+            onDuck = {
+                runCatching {
+                    player?.setVolume(MediaAudioFocusController.DUCK_VOLUME, MediaAudioFocusController.DUCK_VOLUME)
+                }
+            },
+            onRestoreVolume = {
+                runCatching {
+                    player?.setVolume(MediaAudioFocusController.FULL_VOLUME, MediaAudioFocusController.FULL_VOLUME)
+                }
+            },
+        )
+        controller
+    }
+
+    // Load bytes to a local cache file when cached on disk, inline data exists, or host connects.
     LaunchedEffect(mediaKey, connected, retryNonce) {
         if (localFile != null && localFile!!.exists()) return@LaunchedEffect
+        val existing = withContext(Dispatchers.IO) {
+            mediaCache.resolveExisting(
+                key = mediaKey,
+                preferredName = ref.name,
+                mimeType = ref.mimeType,
+                fallbackExt = "m4a",
+            )
+        }
+        if (existing != null) {
+            val dur = probeMediaDurationMs(existing)
+            localFile = existing
+            if (dur > 0L) durationMs = dur
+            loading = false
+            return@LaunchedEffect
+        }
         val inlineBytes = decodeBase64Payload(ref.data)
         if (inlineBytes == null && (ref.blob.isNullOrBlank() || !connected)) return@LaunchedEffect
         loading = true
@@ -208,9 +259,10 @@ internal fun ThreadAudioPlayerCard(
 
     DisposableEffect(mediaKey) {
         onDispose {
-            ThreadAudioPlaybackCoordinator.release(stopSelf)
+            focusController.release()
             runCatching { player?.release() }
             player = null
+            isPlaying = false
         }
     }
 
@@ -222,29 +274,48 @@ internal fun ThreadAudioPlayerCard(
             if (isPlaying) {
                 runCatching { existing.pause() }
                 isPlaying = false
+                focusController.onUserPause()
             } else {
-                ThreadAudioPlaybackCoordinator.claim(stopSelf)
+                if (!focusController.requestStart()) {
+                    isPlaying = false
+                    return
+                }
                 runCatching {
                     applyPlaybackSpeed(existing, speed)
+                    existing.setVolume(MediaAudioFocusController.FULL_VOLUME, MediaAudioFocusController.FULL_VOLUME)
                     existing.start()
                     isPlaying = true
                 }.onFailure {
                     unsupportedPlayback = true
+                    isPlaying = false
+                    focusController.onPlaybackError()
                 }
             }
             return
         }
-        ThreadAudioPlaybackCoordinator.claim(stopSelf)
+        if (!focusController.requestStart()) {
+            isPlaying = false
+            return
+        }
         runCatching {
             val mp = MediaPlayer().apply {
+                setAudioAttributes(focusController.audioAttributes)
                 setDataSource(file.absolutePath)
                 prepare()
                 if (duration > 0) durationMs = duration.toLong()
                 applyPlaybackSpeed(this, speed)
+                setVolume(MediaAudioFocusController.FULL_VOLUME, MediaAudioFocusController.FULL_VOLUME)
                 setOnCompletionListener {
                     isPlaying = false
                     positionMs = 0L
                     runCatching { seekTo(0) }
+                    focusController.onPlaybackCompleted()
+                }
+                setOnErrorListener { _, _, _ ->
+                    isPlaying = false
+                    unsupportedPlayback = true
+                    focusController.onPlaybackError()
+                    true
                 }
                 start()
             }
@@ -253,6 +324,7 @@ internal fun ThreadAudioPlayerCard(
         }.onFailure {
             unsupportedPlayback = true
             isPlaying = false
+            focusController.onPlaybackError()
         }
     }
 
@@ -466,9 +538,11 @@ internal fun ThreadVideoPlayerCard(
     val hostState by host.state.collectAsState()
     val connected = hostState.linkVisual == HostLinkVisual.Online
 
-    val mediaKey = remember(host.id, sessionId, ref.blob, ref.data, ref.name) {
-        ref.blob?.takeIf { it.isNotBlank() }?.let { "video:$host:$sessionId:$it" }
-            ?: "video-inline:${ref.mimeType}:${ref.data?.hashCode() ?: 0}:${ref.name.orEmpty()}"
+    val mediaCache = remember(context) { ThreadMediaCache.forContext(context) }
+    val mediaKey = remember(mediaCache, host.id, sessionId, ref.blob, ref.data, ref.name, ref.mimeType) {
+        ref.blob?.takeIf { it.isNotBlank() }
+            ?.let { mediaCache.buildBlobKey("video", host.id, sessionId, it) }
+            ?: mediaCache.buildInlineKey("video", ref.mimeType, ref.data, ref.name)
     }
 
     var localFile by remember(mediaKey) { mutableStateOf<File?>(null) }
@@ -479,10 +553,34 @@ internal fun ThreadVideoPlayerCard(
     var retryNonce by remember(mediaKey) { mutableIntStateOf(0) }
     var showFullscreen by remember(mediaKey) { mutableStateOf(false) }
 
+    DisposableEffect(mediaCache, localFile) {
+        val held = localFile
+        if (held != null) mediaCache.acquirePlayback(held)
+        onDispose {
+            if (held != null) mediaCache.releasePlayback(held)
+        }
+    }
+
     val displayTitle = ref.name?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Video")
 
     LaunchedEffect(mediaKey, connected, retryNonce) {
         if (localFile != null && localFile!!.exists()) return@LaunchedEffect
+        val existing = withContext(Dispatchers.IO) {
+            mediaCache.resolveExisting(
+                key = mediaKey,
+                preferredName = ref.name,
+                mimeType = ref.mimeType,
+                fallbackExt = "mp4",
+            )
+        }
+        if (existing != null) {
+            val (frame, dur) = probeVideoPosterAndDuration(existing)
+            localFile = existing
+            posterBitmap = frame
+            durationMs = dur
+            loading = false
+            return@LaunchedEffect
+        }
         val inlineBytes = decodeBase64Payload(ref.data)
         if (inlineBytes == null && (ref.blob.isNullOrBlank() || !connected)) return@LaunchedEffect
         loading = true
@@ -628,24 +726,51 @@ internal fun ThreadVideoPlayerCard(
 }
 
 @Composable
-private fun FullscreenVideoDialog(
+internal fun FullscreenVideoDialog(
     file: File,
     title: String,
     mimeType: String,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val mediaCache = remember(context) { ThreadMediaCache.forContext(context) }
     val scope = rememberCoroutineScope()
     val colors = Palette.colors
+
+    DisposableEffect(mediaCache, file) {
+        mediaCache.acquirePlayback(file)
+        onDispose { mediaCache.releasePlayback(file) }
+    }
 
     // Unlock landscape rotation while fullscreen video player is active.
     AllowLandscapeEffect(enabled = true)
 
-    var videoViewRef by remember { mutableStateOf<VideoView?>(null) }
-    var isPlaying by remember { mutableStateOf(true) }
+    var videoViewRef by remember { mutableStateOf<FocusManagedVideoView?>(null) }
+    var isPlaying by remember { mutableStateOf(false) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                videoViewRef?.onHostStopped()
+                isPlaying = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(file) {
+        onDispose {
+            runCatching { videoViewRef?.stopPlayback() }
+            videoViewRef?.releaseAudioFocus()
+            videoViewRef = null
+            isPlaying = false
+        }
+    }
 
     val saveLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument(mimeType.ifBlank { "video/mp4" }),
@@ -702,13 +827,16 @@ private fun FullscreenVideoDialog(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    VideoView(ctx).apply {
+                    FocusManagedVideoView(
+                        context = ctx,
+                        isVideo = true,
+                        onPlaybackStateChanged = { playing -> isPlaying = playing },
+                    ).apply {
                         setVideoPath(file.absolutePath)
                         setOnPreparedListener { mp ->
                             mp.isLooping = false
                             if (mp.duration > 0) durationMs = mp.duration.toLong()
                             start()
-                            isPlaying = true
                         }
                         setOnCompletionListener {
                             isPlaying = false
@@ -716,6 +844,7 @@ private fun FullscreenVideoDialog(
                         videoViewRef = this
                     }
                 },
+                onRelease = { it.stopPlayback() },
                 modifier = Modifier
                     .fillMaxSize()
                     .align(Alignment.Center),
@@ -755,7 +884,15 @@ private fun FullscreenVideoDialog(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.14f))
-                        .clickable { saveLauncher.launch(file.name) },
+                        .clickable {
+                            val suggestedName = sanitizeExportFileName(
+                                rawName = title,
+                                extension = file.extension.ifBlank { "mp4" },
+                                defaultStem = "video",
+                                lastSegmentOnly = true,
+                            )
+                            saveLauncher.launch(suggestedName)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     KettuIconView(icon = KettuIcon.Download, size = 16.dp, tint = Color.White)
@@ -813,11 +950,10 @@ private fun FullscreenVideoDialog(
                                 val vv = videoViewRef ?: return@clickable
                                 if (vv.isPlaying) {
                                     vv.pause()
-                                    isPlaying = false
                                 } else {
                                     vv.start()
-                                    isPlaying = true
                                 }
+                                isPlaying = vv.isPlaying
                             },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -903,23 +1039,13 @@ private suspend fun writeThreadMediaCacheFile(
     fallbackExt: String,
     bytes: ByteArray,
 ): File = withContext(Dispatchers.IO) {
-    val dir = File(context.cacheDir, "thread-media").apply { mkdirs() }
-    val ext = preferredName?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() && it.length <= 6 }
-        ?: mimeType.substringAfter('/', "").substringBefore(';').takeIf { it.isNotBlank() && it.length <= 6 }
-        ?: fallbackExt
-    val hash = abs(key.hashCode()).toString(16)
-    val safeName = preferredName
-        ?.replace(Regex("""[^\w\-. ]+"""), "_")
-        ?.trim()
-        ?.take(40)
-        ?.takeIf { it.isNotBlank() }
-        ?: "media_$hash.$ext"
-    val finalName = if (safeName.contains('.')) "${hash}_$safeName" else "${hash}_$safeName.$ext"
-    File(dir, finalName).apply {
-        if (!exists() || length() != bytes.size.toLong()) {
-            writeBytes(bytes)
-        }
-    }
+    ThreadMediaCache.forContext(context).write(
+        key = key,
+        preferredName = preferredName,
+        mimeType = mimeType,
+        fallbackExt = fallbackExt,
+        bytes = bytes,
+    )
 }
 
 private suspend fun probeMediaDurationMs(file: File): Long = withContext(Dispatchers.IO) {
@@ -990,5 +1116,80 @@ private fun deterministicWaveformBars(seed: String, count: Int): List<Float> {
         hash = (hash * 1664525L + 1013904223L + i * 31L) and 0xFFFFFFFFL
         val raw = (hash % 100L) / 100f
         0.24f + raw * 0.72f
+    }
+}
+
+/** Modal player dialog for remote audio or video files opened from session links. */
+@Composable
+internal fun RemoteMediaPlayerDialog(
+    file: File,
+    kind: MediaKind,
+    title: String,
+    mimeType: String,
+    onDismiss: () -> Unit,
+) {
+    if (kind == MediaKind.VIDEO) {
+        FullscreenVideoDialog(
+            file = file,
+            title = title,
+            mimeType = mimeType,
+            onDismiss = onDismiss,
+        )
+        return
+    }
+    val colors = Palette.colors
+    val context = LocalContext.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.app)
+                .topSafeInsetPadding()
+                .navigationBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = KettuType.navTitle,
+                    color = colors.ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(colors.subtle)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    KettuIconView(icon = KettuIcon.Close, size = 15.dp, tint = colors.ink2)
+                }
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                InlineMediaPlayer(
+                    file = file,
+                    isAudio = true,
+                    title = title,
+                    subtitle = mimeType.ifBlank { "audio" },
+                    onSaveOrShare = {
+                        shareOrOpenExportedFile(context, file, mimeType.ifBlank { "audio/*" }, preferOpen = false)
+                    },
+                )
+            }
+        }
     }
 }

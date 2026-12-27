@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.app.SessionPanelKind
 import cn.sparkon.tutti.app.SessionRef
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
@@ -55,11 +56,12 @@ import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.ContextPie
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.turnsText
 import cn.sparkon.tutti.ui.live.TurnDots
 import cn.sparkon.tutti.ui.plugins.AddPanelSheetContent
 import cn.sparkon.tutti.ui.plugins.OpenedPluginPanels
 import cn.sparkon.tutti.ui.plugins.PluginPanelMark
-import cn.sparkon.tutti.ui.swarm.rememberSwarmSessionState
+import cn.sparkon.tutti.ui.swarm.rememberSwarmContext
 import sh.kettu.kit.client.installedPanelPlugins
 import sh.kettu.kit.model.InstalledKettuPlugin
 import sh.kettu.kit.model.PluginPanelEntry
@@ -89,6 +91,25 @@ sealed class WorkbenchPanel {
     data class PluginPanel(val panelId: PluginPanelId) : WorkbenchPanel()
 }
 
+/**
+ * Maps a built-in [WorkbenchPanel] tile selection onto its canonical [SessionPanelKind],
+ * returning `null` for declarative [WorkbenchPanel.PluginPanel] destinations.
+ */
+fun WorkbenchPanel.toSessionPanelKind(): SessionPanelKind? = when (this) {
+    WorkbenchPanel.Swarm -> SessionPanelKind.Swarm
+    WorkbenchPanel.Files -> SessionPanelKind.Files
+    WorkbenchPanel.Changes -> SessionPanelKind.Changes
+    WorkbenchPanel.Terminal -> SessionPanelKind.Terminal
+    WorkbenchPanel.Browser -> SessionPanelKind.Browser
+    WorkbenchPanel.Devices -> SessionPanelKind.Devices
+    WorkbenchPanel.Computer -> SessionPanelKind.Computer
+    WorkbenchPanel.Board -> SessionPanelKind.Board
+    WorkbenchPanel.SubSessions -> SessionPanelKind.SubSessions
+    WorkbenchPanel.Requests -> SessionPanelKind.Requests
+    WorkbenchPanel.Artifacts -> SessionPanelKind.Artifacts
+    is WorkbenchPanel.PluginPanel -> null
+}
+
 /** Bottom-list session utility actions shown below the Workbench tile grid. */
 enum class WorkbenchSessionAction {
     SideChat,
@@ -99,9 +120,8 @@ enum class WorkbenchSessionAction {
 
 /** Optional live summary counts rendered beneath each Workbench tile (auto-computed when omitted). */
 data class WorkbenchLiveSummary(
-    val changedFilesCount: Int = 0,
-    val insertions: Int = 0,
-    val deletions: Int = 0,
+    /** Null while it is not known. */
+    val changedFilesCount: Int? = null,
     val terminalRunningLabel: String? = null,
     val browserTabCount: Int = 0,
     val browserAgentUsing: Boolean = false,
@@ -214,8 +234,7 @@ fun SessionWorkbenchContent(
 
     val sessionModel = remember(host.id, sessionRef?.sessionId) { sessionRef?.let { host.sessionModel(it.sessionId) } }
     val sessionUi = sessionModel?.state?.collectAsState()?.value
-    val swarmHolder = sessionRef?.let { rememberSwarmSessionState(host = host, sessionId = it.sessionId) }
-    val swarm = swarmHolder?.swarm
+    val swarmCtx = sessionRef?.let { rememberSwarmContext(app = app, host = host, sessionId = it.sessionId) }
 
     var plugins by remember(host.id) { mutableStateOf<List<InstalledKettuPlugin>>(emptyList()) }
     var openedPanelIds by remember(host.id) { mutableStateOf(OpenedPluginPanels.load(context, host.id)) }
@@ -231,8 +250,13 @@ fun SessionWorkbenchContent(
         openedPanelIds.mapNotNull { byId[it] }
     }
 
+    val folder = sessionRef?.let { host.sessionSummary(it.sessionId)?.folder }
+        ?: sessionUi?.sessionView?.projectPath
+    val changedFiles = folder?.takeIf { summary == null && it.isNotBlank() }
+        ?.let { rememberChangedFilesCount(host = host, projectPath = it) }
+
     // Derive live summary from host & session models when caller omits explicit WorkbenchLiveSummary
-    val effectiveSummary = remember(summary, hostUi, sessionUi, sessionRef) {
+    val effectiveSummary = remember(summary, hostUi, sessionUi, sessionRef, changedFiles) {
         if (summary != null) {
             summary
         } else {
@@ -251,6 +275,7 @@ fun SessionWorkbenchContent(
             }
             val turns = sessionUi?.thread?.entries?.count { it is sh.kettu.kit.model.ThreadEntry.User } ?: 0
             WorkbenchLiveSummary(
+                changedFilesCount = changedFiles,
                 browserTabCount = browserTabs.size,
                 browserAgentUsing = browserTabs.any { it.control?.rawValue == "agent" },
                 computerActiveApp = computer?.app,
@@ -267,25 +292,29 @@ fun SessionWorkbenchContent(
         !folder.isNullOrBlank() || hostUi.projects.isNotEmpty()
     }
 
-    val tiles = remember(swarm, effectiveSummary, openedPlugins, locale, hasProject, sessionRef) {
+    val tiles = remember(swarmCtx, effectiveSummary, openedPlugins, locale, hasProject, sessionRef) {
         buildList<WorkbenchGridTile> {
-            // 1. Conditional Swarm tile (at slot 0 when active/present, matching g6-live/swarm-wb.html)
-            if (swarm != null) {
-                val active = swarm.activeCount
-                val total = swarm.aliveCount.coerceAtLeast(swarm.members.size)
-                val isLive = active > 0 && swarm.status == SwarmStatus.ACTIVE
+            // 1. Conditional Swarm tile (at slot 0 when active/present)
+            if (swarmCtx != null && swarmCtx.hasSwarm) {
+                val activity = swarmCtx.activity
+                val working = activity.workingCount
+                val needsYou = activity.needsYouCount
+                val needsText = KettuStrings.tf("%d need you (swarm)", needsYou)
+                val subtitle = when {
+                    working > 0 && needsYou > 0 ->
+                        "${KettuStrings.tf("%d working", working)} · $needsText"
+                    working > 0 -> KettuStrings.tf("%d working", working)
+                    needsYou > 0 -> needsText
+                    else -> KettuStrings.t("Done")
+                }
                 add(
                     WorkbenchGridTile.BuiltIn(
                         panel = WorkbenchPanel.Swarm,
                         icon = KettuIcon.Share,
                         label = KettuStrings.t("Swarm"),
-                        subtitle = if (swarm.status == SwarmStatus.DONE) {
-                            KettuStrings.t("Done")
-                        } else {
-                            KettuStrings.tf("%lld/%lld active", active, total)
-                        },
+                        subtitle = subtitle,
                         accentTint = true,
-                        liveAgent = isLive,
+                        liveAgent = working > 0 || needsYou > 0,
                     ),
                 )
             }
@@ -296,11 +325,9 @@ fun SessionWorkbenchContent(
                     panel = WorkbenchPanel.Files,
                     icon = KettuIcon.Folder,
                     label = KettuStrings.t("Files"),
-                    subtitle = if (effectiveSummary.changedFilesCount > 0) {
-                        KettuStrings.tf("%lld changed", effectiveSummary.changedFilesCount)
-                    } else {
-                        KettuStrings.t("Browse")
-                    },
+                    subtitle = effectiveSummary.changedFilesCount?.takeIf { it > 0 }
+                        ?.let { KettuStrings.tf("%lld changed", it) }
+                        ?: KettuStrings.t("Browse"),
                     dimmed = !hasProject,
                 ),
             )
@@ -309,13 +336,7 @@ fun SessionWorkbenchContent(
                     panel = WorkbenchPanel.Changes,
                     icon = KettuIcon.GitCompare,
                     label = KettuStrings.t("Changes"),
-                    subtitle = if (effectiveSummary.insertions > 0 || effectiveSummary.deletions > 0) {
-                        "+${effectiveSummary.insertions} −${effectiveSummary.deletions}"
-                    } else if (effectiveSummary.changedFilesCount > 0) {
-                        KettuStrings.tf("%lld files", effectiveSummary.changedFilesCount)
-                    } else {
-                        KettuStrings.t("Clean (git)")
-                    },
+                    subtitle = changesTileText(effectiveSummary.changedFilesCount),
                     dimmed = !hasProject,
                 ),
             )
@@ -394,7 +415,7 @@ fun SessionWorkbenchContent(
                         subtitle = if (effectiveSummary.subSessionCount > 0) {
                             KettuStrings.tf("%lld active", effectiveSummary.subSessionCount)
                         } else {
-                            KettuStrings.t("None")
+                            KettuStrings.t("None (value)")
                         },
                         dimmed = effectiveSummary.subSessionCount == 0,
                     ),
@@ -419,7 +440,7 @@ fun SessionWorkbenchContent(
                         subtitle = if (effectiveSummary.artifactCount > 0) {
                             effectiveSummary.artifactCount.toString()
                         } else {
-                            KettuStrings.t("None")
+                            KettuStrings.t("None (value)")
                         },
                         dimmed = effectiveSummary.artifactCount == 0,
                     ),
@@ -531,7 +552,7 @@ fun SessionWorkbenchContent(
                     icon = KettuIcon.Outline,
                     label = KettuStrings.t("Outline"),
                     value = if (effectiveSummary.turnCount > 0) {
-                        KettuStrings.tf("%lld turns", effectiveSummary.turnCount)
+                        turnsText(effectiveSummary.turnCount)
                     } else {
                         null
                     },

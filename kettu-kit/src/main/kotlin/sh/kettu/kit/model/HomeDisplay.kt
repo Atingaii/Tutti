@@ -91,6 +91,9 @@ fun shouldShowHomeBotsSection(
 /** 展开树每个项目默认展示的根会话/任务条数上限（与桌面端侧边栏 `ROWS_SHOWN = 5` 一致）。 */
 const val HOME_TREE_ROWS_SHOWN: Int = 5
 
+/** Stable fold key in `homeFolds` for Home's collapsible Pinned section. */
+const val HOME_PINNED_FOLD_KEY: String = "section:pinned"
+
 /** Stable fold key in `homeFolds` for Home's collapsible Bots strip section. */
 const val HOME_BOTS_FOLD_KEY: String = "section:bots"
 

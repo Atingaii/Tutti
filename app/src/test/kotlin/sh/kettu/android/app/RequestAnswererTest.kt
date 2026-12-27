@@ -60,6 +60,7 @@ class RequestAnswererTest {
         mayAllow: suspend () -> Boolean = { true },
         answered: MutableList<String> = mutableListOf(),
         changed: MutableList<SessionAnswers> = mutableListOf(),
+        gone: MutableList<String> = mutableListOf(),
     ) = RequestAnswerer(
         client = HostClient(channel),
         scope = scope,
@@ -67,6 +68,7 @@ class RequestAnswererTest {
         computerName = { "Studio" },
         answered = { answered += it },
         changed = { _, answers -> changed += answers },
+        gone = { gone += it },
     )
 
     @Test
@@ -149,14 +151,16 @@ class RequestAnswererTest {
     }
 
     @Test
-    fun `an answer another device gave first stays hidden without a word`() = runBlocking {
+    fun `a request another device answered first stays hidden, and is said to be gone`() = runBlocking {
         val channel = FixtureChannel().fail("permissions.respond", "not_found", "This request was answered already.")
         val failed = mutableListOf<String>()
         val answered = mutableListOf<String>()
-        val answers = answerer(channel, answered = answered)
+        val gone = mutableListOf<String>()
+        val answers = answerer(channel, answered = answered, gone = gone)
 
         answers.answer("s1", request, "allow_once", onFailed = { failed += it })
 
+        assertEquals(listOf("s1"), gone)
         assertTrue(answers.of("s1").hides(request))
         assertNull(answers.of("s1").failure(request))
         assertEquals(emptyList<String>(), failed)
@@ -480,5 +484,187 @@ class RequestAnswererTest {
         assertEquals(0, perItemMayAllowCalls)
         assertEquals("reject-once", channelC.lastRequest!!.params["optionId"]!!.jsonPrimitive.content)
         assertTrue(answererC.of("s-c").hides(permC))
+    }
+
+    @Test
+    fun `notification quick answers only dismiss after acceptance and notify on in-flight conflicts`() = runBlocking<Unit> {
+        val inFlight = CompletableDeferred<Unit>()
+        val channel = FixtureChannel().handle("permissions.respond") {
+            inFlight.await()
+            JsonNull
+        }
+        val host = HostModel(
+            knownHost = KnownHost(name = "Studio", publicKey = ByteArray(32) { 1 }),
+            channel = channel,
+            deviceCache = null,
+            dispatcher = Dispatchers.Unconfined,
+        )
+        try {
+            // Start an in-flight answer for (s1, p1-7).
+            assertTrue(host.answers.answer("s1", request, "allow_once"))
+
+            // Concurrent Allow from notification must not trigger onAccepted and must surface onNotSent.
+            var allowAccepted = 0
+            val allowNotSent = mutableListOf<String>()
+            host.answerFromNotification(
+                sessionId = "s1",
+                requestId = "p1-7",
+                allowOptionId = "allow-once",
+                allow = true,
+                onAccepted = { allowAccepted += 1 },
+                onNotSent = { allowNotSent += it },
+            )
+            assertEquals(0, allowAccepted)
+            assertEquals(1, allowNotSent.size)
+
+            // Concurrent Deny from notification must not trigger onAccepted or fetch sessions.requests.
+            var denyAccepted = 0
+            val denyNotSent = mutableListOf<String>()
+            host.answerFromNotification(
+                sessionId = "s1",
+                requestId = "p1-7",
+                allowOptionId = null,
+                allow = false,
+                onAccepted = { denyAccepted += 1 },
+                onNotSent = { denyNotSent += it },
+            )
+            assertEquals(0, denyAccepted)
+            assertEquals(1, denyNotSent.size)
+            assertTrue(channel.recorded.none { it.method == "sessions.requests" })
+
+            // Concurrent question reply from notification returns false, does not trigger onAccepted, and calls onNotSent.
+            var questionAccepted = 0
+            val questionNotSent = mutableListOf<String>()
+            val acceptedQuestion = host.answerQuestionFromNotification(
+                sessionId = "s1",
+                requestId = "p1-7",
+                answer = QuestionAnswer(question = 0, choices = listOf(0), text = null),
+                onAccepted = { questionAccepted += 1 },
+                onNotSent = { questionNotSent += it },
+            )
+            assertFalse(acceptedQuestion)
+            assertEquals(0, questionAccepted)
+            assertEquals(1, questionNotSent.size)
+            assertEquals(1, channel.recorded.count { it.method == "permissions.respond" })
+
+            inFlight.complete(Unit)
+        } finally {
+            host.stop()
+        }
+    }
+
+    @Test
+    fun `notification acceptance runs before synchronous failure notice and handles Deny race after fetch`() = runBlocking<Unit> {
+        // 1. Synchronous offline failure must run onAccepted BEFORE onNotSent so dismissal cannot clobber the error notice.
+        val offlineChannel = FixtureChannel().fail("permissions.respond", "offline", "Computer offline")
+        val offlineHost = HostModel(
+            knownHost = KnownHost(name = "Studio", publicKey = ByteArray(32) { 2 }),
+            channel = offlineChannel,
+            deviceCache = null,
+            dispatcher = Dispatchers.Unconfined,
+        )
+        try {
+            val events = mutableListOf<String>()
+            offlineHost.answerFromNotification(
+                sessionId = "s1",
+                requestId = "p1-7",
+                allowOptionId = "allow-once",
+                allow = true,
+                onAccepted = { events += "accepted" },
+                onNotSent = { events += "not_sent" },
+            )
+            assertEquals(listOf("accepted", "not_sent"), events)
+        } finally {
+            offlineHost.stop()
+        }
+
+        // 2. Deny racing with another answer that starts while sessions.requests is in flight must not dismiss.
+        val fetchGate = CompletableDeferred<Unit>()
+        val respondGate = CompletableDeferred<Unit>()
+        val racingChannel = FixtureChannel()
+            .handle("sessions.requests") {
+                fetchGate.await()
+                sh.kettu.kit.core.KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "entries": [
+                        {
+                          "kind": "tool",
+                          "id": "tool-1",
+                          "title": "Run tests",
+                          "permission": {
+                            "requestId": "p1-7",
+                            "options": [
+                              { "id": "allow-once", "name": "Allow", "kind": "allow_once" },
+                              { "id": "reject-once", "name": "Deny", "kind": "reject_once" }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+            }
+            .handle("permissions.respond") {
+                respondGate.await()
+                JsonNull
+            }
+        val racingHost = HostModel(
+            knownHost = KnownHost(name = "Studio", publicKey = ByteArray(32) { 3 }),
+            channel = racingChannel,
+            deviceCache = null,
+            dispatcher = Dispatchers.Unconfined,
+        )
+        try {
+            var denyAccepted = 0
+            val denyNotSent = mutableListOf<String>()
+            racingHost.answerFromNotification(
+                sessionId = "s1",
+                requestId = "p1-7",
+                allowOptionId = null,
+                allow = false,
+                onAccepted = { denyAccepted += 1 },
+                onNotSent = { denyNotSent += it },
+            )
+            // Another answer starts while Deny is awaiting sessions.requests.
+            assertTrue(racingHost.answers.answer("s1", request, "allow_once"))
+
+            // Now sessions.requests resolves and Deny attempts answers.answer -> conflict.
+            fetchGate.complete(Unit)
+            assertEquals(0, denyAccepted)
+            assertEquals(1, denyNotSent.size)
+            assertEquals(1, racingChannel.recorded.count { it.method == "permissions.respond" })
+
+            respondGate.complete(Unit)
+        } finally {
+            racingHost.stop()
+        }
+    }
+
+    @Test
+    fun `only an answer that went from here counts as given here`() = runBlocking {
+        var time = 0L
+        val answerer = RequestAnswerer(
+            client = HostClient(FixtureChannel().handle("permissions.respond") { JsonNull }),
+            scope = scope,
+            mayAllow = { true },
+            computerName = { "Studio" },
+            now = { time },
+        )
+        assertFalse(answerer.answeredHere("s", request))
+        answerer.answer("s", request, "allow_once", mapOf("optionId" to "allow-once"))
+        assertTrue(answerer.answeredHere("s", request))
+        assertFalse(answerer.answeredHere("other", request))
+
+        assertFalse(answerer.wasGivenHere("delivery"))
+        answerer.givenHere("delivery") {
+            assertTrue(answerer.wasGivenHere("delivery"))
+            Result.failure<Unit>(IllegalStateException("refused"))
+        }
+        assertFalse(answerer.wasGivenHere("delivery"))
+        answerer.givenHere("delivery") { Result.success(Unit) }
+        assertTrue(answerer.wasGivenHere("delivery"))
+        time += 60_000
+        assertFalse(answerer.wasGivenHere("delivery"))
     }
 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -674,12 +675,27 @@ private fun NewSessionAgentCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
-    val needsSignIn = status.signIn == "required"
-    val title = remember(status) {
-        NewSessionAgentFormat.title(status, fallbackHarnessName = hostState.agents.firstOrNull { it.id == status.harnessId }?.name)
+    val officialDisabled = hostState.isOfficialDisabled(status.id)
+    val boundProviderNames = remember(hostState.providers, hostState.agentProviders, status.id) {
+        hostState.boundProviders(status.id).map { it.provider.name }
     }
-    val subtitle = remember(status) { NewSessionAgentFormat.cardSubtitle(status) }
+    val needsSignIn = status.signIn == "required" && boundProviderNames.isEmpty() && !officialDisabled
+    val fallbackHarnessName = remember(hostState.agents, status.harnessId) {
+        hostState.agents.firstOrNull { it.id == status.harnessId }?.name
+    }
+    val title = remember(status, fallbackHarnessName) {
+        NewSessionAgentFormat.title(status, fallbackHarnessName = fallbackHarnessName)
+    }
+    val subtitle = remember(status, officialDisabled, boundProviderNames, fallbackHarnessName) {
+        NewSessionAgentFormat.cardSubtitle(
+            status = status,
+            officialDisabled = officialDisabled,
+            boundProviderNames = boundProviderNames,
+            fallbackHarnessName = fallbackHarnessName,
+        )
+    }
     val shape = RoundedCornerShape(15.dp)
+    val dotRingColor = if (selected) colors.controlTint.compositeOver(colors.card) else colors.card
 
     Row(
         modifier = modifier
@@ -697,7 +713,12 @@ private fun NewSessionAgentCard(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        AgentMark(agentId = status.id, size = 22.dp)
+        AgentMark(
+            agentId = status.id,
+            size = 22.dp,
+            color = status.color,
+            dotRingColor = dotRingColor,
+        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),

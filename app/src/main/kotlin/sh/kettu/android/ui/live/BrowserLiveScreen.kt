@@ -37,13 +37,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.AppModel
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
@@ -79,24 +79,20 @@ import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.SiteIconBadge
 import cn.sparkon.tutti.ui.common.kettuGlass
+import cn.sparkon.tutti.ui.main.RegisterTabletWorkbenchHeader
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
-import sh.kettu.kit.core.HostRpcException
+import cn.sparkon.tutti.ui.main.TabletWorkbenchHeaderAction
 import sh.kettu.kit.model.BrowserPageSizePreset
 import sh.kettu.kit.model.BrowserViewportFit
 import sh.kettu.kit.model.SessionBrowserTab
 import sh.kettu.kit.model.answerSurfaceAsk
 import sh.kettu.kit.model.browserBack
-import sh.kettu.kit.model.browserCloseTab
 import sh.kettu.kit.model.browserForward
-import sh.kettu.kit.model.browserHandBack
 import sh.kettu.kit.model.browserNavigate
 import sh.kettu.kit.model.browserNewTab
 import sh.kettu.kit.model.browserReload
-import sh.kettu.kit.model.browserRevokeAccess
 import sh.kettu.kit.model.browserSelectTab
 import sh.kettu.kit.model.browserSetPageSize
-import sh.kettu.kit.model.browserTabs
-import sh.kettu.kit.model.browserTakeOver
 
 // ============================================================================
 // Dedicated Live Browser Page (D4 / `g6-live` & iOS PR #222 BrowserLiveView)
@@ -138,7 +134,7 @@ fun BrowserLiveScreen(
         summary?.folder?.let { hostUi.projectName(it) }?.takeIf { it.isNotBlank() } ?: hostUi.name
     }
 
-    var localTabs by remember(host.id, sessionRef.sessionId) {
+    var localTabs by remember(host, sessionRef.sessionId) {
         mutableStateOf(hostUi.browserTabsBySession[sessionRef.sessionId].orEmpty())
     }
     val liveTabs = hostUi.browserTabsBySession[sessionRef.sessionId]
@@ -146,15 +142,27 @@ fun BrowserLiveScreen(
         if (!liveTabs.isNullOrEmpty()) liveTabs else localTabs
     }
 
-    var selectedTabId by remember(host.id, sessionRef.sessionId) { mutableStateOf<String?>(null) }
+    var selectedTabId by remember(host, sessionRef.sessionId) { mutableStateOf<String?>(null) }
     val activeTab = remember(tabs, selectedTabId) {
         tabs.firstOrNull { it.id == selectedTabId }
             ?: tabs.firstOrNull { it.active }
             ?: tabs.firstOrNull()
     }
 
-    var localTakeOverTabId by remember(host.id, sessionRef.sessionId) { mutableStateOf<String?>(null) }
-    var takeOverStartedAt by remember(host.id, sessionRef.sessionId) { mutableLongStateOf(0L) }
+    val controlController = remember(host, sessionRef.sessionId) {
+        BrowserLiveControlController(
+            scope = scope,
+            api = HostClientBrowserLiveControlApi(host.client, sessionRef.sessionId),
+            onTabsRefreshed = { localTabs = it },
+            onError = { app.showToast(it) },
+        )
+    }
+    DisposableEffect(controlController) {
+        onDispose { controlController.dispose() }
+    }
+    val controlState by controlController.state.collectAsState()
+    val busy = controlState.busy
+
     var addressDraft by remember(activeTab?.id, activeTab?.url) {
         mutableStateOf(activeTab?.shortAddress ?: activeTab?.url.orEmpty())
     }
@@ -164,15 +172,13 @@ fun BrowserLiveScreen(
     var showTapGuard by remember { mutableStateOf(false) }
     var showAllTabsSheet by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
 
-    suspend fun refreshTabs() {
-        runCatching { host.client.browserTabs(sessionRef.sessionId) }
-            .onSuccess { localTabs = it }
+    LaunchedEffect(controlController) {
+        controlController.refreshTabs()
     }
 
-    LaunchedEffect(host.id, sessionRef.sessionId) {
-        refreshTabs()
+    LaunchedEffect(controlController, tabs) {
+        controlController.reconcileTabs(tabs)
     }
 
     LaunchedEffect(showTapGuard) {
@@ -182,38 +188,11 @@ fun BrowserLiveScreen(
         }
     }
 
-    fun resolveControl(tab: SessionBrowserTab): SurfaceControlState {
-        if (tab.id == localTakeOverTabId) return SurfaceControlState.YOU
-        return when (tab.control) {
-            SessionBrowserTab.Control.AGENT -> SurfaceControlState.AGENT
-            SessionBrowserTab.Control.ASKS -> SurfaceControlState.ASKS
-            SessionBrowserTab.Control.YOU -> SurfaceControlState.YOU
-            else -> if (tab.asks != null) SurfaceControlState.ASKS else SurfaceControlState.IDLE
-        }
-    }
-
-    val activeControl = activeTab?.let(::resolveControl) ?: SurfaceControlState.IDLE
+    val activeControl = activeTab?.let(controlState::resolveControl) ?: SurfaceControlState.IDLE
     val agentOperating = activeControl == SurfaceControlState.AGENT
 
     fun runBrowserRpc(block: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        scope.launch {
-            try {
-                block()
-                refreshTabs()
-            } catch (e: HostRpcException) {
-                if (e.code == "unknown_method") {
-                    app.showToast(KettuStrings.t("Update Kettu on your computer to control the browser from here."))
-                } else {
-                    app.showToast(e.message ?: KettuStrings.t("Action failed"))
-                }
-            } catch (e: Throwable) {
-                app.showToast(e.message ?: KettuStrings.t("Action failed"))
-            } finally {
-                busy = false
-            }
-        }
+        controlController.runRpc(block)
     }
 
     fun normalizeUrl(raw: String): String {
@@ -225,6 +204,85 @@ fun BrowserLiveScreen(
             "https://$trimmed"
         }
     }
+
+    val activeTabMenu: @Composable () -> Unit = {
+        activeTab?.let { tab ->
+            BrowserTabMenu(
+                expanded = moreMenuOpen,
+                tab = tab,
+                agentName = agentName,
+                currentPreset = pageSizePreset,
+                onDismiss = { moreMenuOpen = false },
+                onSelectPreset = { preset ->
+                    pageSizePreset = preset
+                    runBrowserRpc { host.client.browserSetPageSize(sessionRef.sessionId, tab.id, preset) }
+                },
+                onReload = { runBrowserRpc { host.client.browserReload(sessionRef.sessionId, tab.id) } },
+                onReference = {
+                    session.referenceBrowserTab(tab)
+                    app.showToast(KettuStrings.t("Referenced in conversation"))
+                },
+                onOpenExternal = {
+                    tab.webUrl?.let { url ->
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    }
+                },
+                onCopyLink = {
+                    val link = tab.webUrl ?: tab.url
+                    if (link.isNotEmpty()) {
+                        clipboard.setText(AnnotatedString(link))
+                        app.showToast(KettuStrings.t("Link copied"))
+                    }
+                },
+                onRevoke = {
+                    controlController.revokeAccess(tab.id)
+                },
+                onCloseTab = {
+                    controlController.closeTab(tab.id)
+                },
+            )
+        }
+    }
+
+    val newTabActionState = rememberUpdatedState<() -> Unit>({
+        runBrowserRpc { host.client.browserNewTab(sessionRef.sessionId) }
+    })
+    val activeTabMenuState = rememberUpdatedState(activeTabMenu)
+    val stableActiveTabMenu: @Composable () -> Unit = remember {
+        { if (moreMenuOpen) activeTabMenuState.value() }
+    }
+    val hasActiveTab = activeTab != null
+    val newTabLabel = KettuStrings.t("New tab")
+    val moreLabel = KettuStrings.t("More")
+    val embeddedHeaderActions = remember(hasActiveTab, newTabLabel, moreLabel) {
+        buildList {
+            add(
+                TabletWorkbenchHeaderAction(
+                    id = "browser_new_tab",
+                    icon = KettuIcon.Plus,
+                    contentDescription = newTabLabel,
+                    onClick = { newTabActionState.value() },
+                ),
+            )
+            if (hasActiveTab) {
+                add(
+                    TabletWorkbenchHeaderAction(
+                        id = "browser_more",
+                        icon = KettuIcon.More,
+                        contentDescription = moreLabel,
+                        onClick = { moreMenuOpen = true },
+                        menuContent = stableActiveTabMenu,
+                    ),
+                )
+            }
+        }
+    }
+
+    RegisterTabletWorkbenchHeader(
+        enabled = embedded,
+        subtitle = subtitle,
+        actions = embeddedHeaderActions,
+    )
 
     Column(
         modifier = Modifier
@@ -282,40 +340,7 @@ fun BrowserLiveScreen(
                                 ) {
                                     KettuIconView(icon = KettuIcon.More, size = 17.dp, tint = colors.ink)
                                 }
-                                BrowserTabMenu(
-                                    expanded = moreMenuOpen,
-                                    tab = activeTab,
-                                    agentName = agentName,
-                                    currentPreset = pageSizePreset,
-                                    onDismiss = { moreMenuOpen = false },
-                                    onSelectPreset = { preset ->
-                                        pageSizePreset = preset
-                                        runBrowserRpc { host.client.browserSetPageSize(sessionRef.sessionId, activeTab.id, preset) }
-                                    },
-                                    onReload = { runBrowserRpc { host.client.browserReload(sessionRef.sessionId, activeTab.id) } },
-                                    onReference = {
-                                        session.referenceBrowserTab(activeTab)
-                                        app.showToast(KettuStrings.t("Referenced in conversation"))
-                                    },
-                                    onOpenExternal = {
-                                        activeTab.webUrl?.let { url ->
-                                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                        }
-                                    },
-                                    onCopyLink = {
-                                        val link = activeTab.webUrl ?: activeTab.url
-                                        if (link.isNotEmpty()) {
-                                            clipboard.setText(AnnotatedString(link))
-                                            app.showToast(KettuStrings.t("Link copied"))
-                                        }
-                                    },
-                                    onRevoke = {
-                                        runBrowserRpc { host.client.browserRevokeAccess(sessionRef.sessionId, activeTab.id) }
-                                    },
-                                    onCloseTab = {
-                                        runBrowserRpc { host.client.browserCloseTab(sessionRef.sessionId, activeTab.id) }
-                                    },
-                                )
+                                activeTabMenu()
                             }
                         }
                     }
@@ -377,12 +402,30 @@ fun BrowserLiveScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (embedded) {
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(colors.card)
+                            .border(0.5.dp, colors.line, RoundedCornerShape(9.dp))
+                            .clickable { showAllTabsSheet = true }
+                            .padding(horizontal = 9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tabs.size.toString(),
+                            style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.ink,
+                        )
+                    }
+                }
                 tabs.forEach { tab ->
                     val isSel = tab.id == activeTab?.id
                     SurfaceTabPill(
                         label = tab.displayName,
                         selected = isSel,
-                        control = resolveControl(tab),
+                        control = controlState.resolveControl(tab),
                         kindIcon = KettuIcon.Globe,
                         faviconUrl = tab.webUrl,
                         onClick = {
@@ -390,7 +433,7 @@ fun BrowserLiveScreen(
                             runBrowserRpc { host.client.browserSelectTab(sessionRef.sessionId, tab.id) }
                         },
                         onClose = if (tabs.size > 1) {
-                            { runBrowserRpc { host.client.browserCloseTab(sessionRef.sessionId, tab.id) } }
+                            { controlController.closeTab(tab.id) }
                         } else {
                             null
                         },
@@ -661,17 +704,13 @@ fun BrowserLiveScreen(
                 busy = busy,
                 onStop = {
                     session.stopTurn()
-                    runBrowserRpc { host.client.browserRevokeAccess(sessionRef.sessionId, tab.id) }
+                    controlController.revokeAccess(tab.id)
                 },
                 onTakeOver = {
-                    localTakeOverTabId = tab.id
-                    takeOverStartedAt = System.currentTimeMillis()
-                    runBrowserRpc { host.client.browserTakeOver(sessionRef.sessionId, tab.id) }
+                    controlController.takeOver(tab.id)
                 },
                 onHandBack = {
-                    val elapsed = (System.currentTimeMillis() - takeOverStartedAt).toInt().coerceAtLeast(0)
-                    localTakeOverTabId = null
-                    runBrowserRpc { host.client.browserHandBack(sessionRef.sessionId, durationMs = elapsed) }
+                    controlController.handBack(tab.id)
                 },
                 onSkip = tab.asks?.entryId?.let { entryId ->
                     { runBrowserRpc { host.client.answerSurfaceAsk(sessionRef.sessionId, entryId, done = false) } }
@@ -692,14 +731,14 @@ fun BrowserLiveScreen(
             BrowserAllTabsSheet(
                 tabs = tabs,
                 selectedTabId = activeTab?.id,
-                resolveControl = ::resolveControl,
+                resolveControl = controlState::resolveControl,
                 onSelect = { tab ->
                     selectedTabId = tab.id
                     showAllTabsSheet = false
                     runBrowserRpc { host.client.browserSelectTab(sessionRef.sessionId, tab.id) }
                 },
                 onCloseTab = { tab ->
-                    runBrowserRpc { host.client.browserCloseTab(sessionRef.sessionId, tab.id) }
+                    controlController.closeTab(tab.id)
                 },
                 onNewTab = {
                     showAllTabsSheet = false

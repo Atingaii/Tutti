@@ -60,12 +60,13 @@ enum class CodeLanguage(val id: String) {
         /** 根据文件路径或文件名推断语言；无法识别返回 null。 */
         fun fromPath(path: String): CodeLanguage? {
             val fileName = path.substringAfterLast('/').substringAfterLast('\\').lowercase(Locale.ROOT)
-            val ext = fileName.substringAfterLast('.', "")
+            val dot = fileName.lastIndexOf('.')
+            val ext = if (dot > 0 && dot < fileName.length - 1) fileName.substring(dot + 1) else ""
             return when (ext) {
                 "kt", "kts" -> KOTLIN
                 "java" -> JAVA
                 "swift" -> SWIFT
-                "ts", "mts", "cts" -> TYPESCRIPT
+                "ts", "mts", "cts", "ets" -> TYPESCRIPT
                 "tsx" -> TSX
                 "js", "mjs", "cjs", "jsx" -> JAVASCRIPT
                 "py", "pyi" -> PYTHON
@@ -94,7 +95,7 @@ enum class CodeLanguage(val id: String) {
                 "kt", "kts", "kotlin" -> KOTLIN
                 "java" -> JAVA
                 "swift" -> SWIFT
-                "ts", "typescript" -> TYPESCRIPT
+                "ts", "mts", "cts", "ets", ".ets", "arkts", "typescript" -> TYPESCRIPT
                 "tsx" -> TSX
                 "js", "jsx", "javascript", "mjs", "cjs" -> JAVASCRIPT
                 "py", "python", "python3" -> PYTHON
@@ -102,7 +103,7 @@ enum class CodeLanguage(val id: String) {
                 "rs", "rust" -> RUST
                 "json", "jsonc", "json5" -> JSON
                 "yml", "yaml" -> YAML
-                "sh", "bash", "zsh", "shell", "console", "terminal" -> BASH
+                "sh", "bash", "zsh", "shell", "console", "shellsession", "shell-session", "terminal" -> BASH
                 "css", "scss", "less" -> CSS
                 "html", "htm", "xml", "svg" -> HTML
                 "md", "markdown", "mdx" -> MARKDOWN

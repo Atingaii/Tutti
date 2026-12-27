@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -37,6 +39,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -64,7 +67,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.sparkon.tutti.app.AppModel
+import cn.sparkon.tutti.app.AskTarget
 import cn.sparkon.tutti.app.AppRoute
+import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.HostUiState
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.NeedBot
@@ -84,25 +89,37 @@ import cn.sparkon.tutti.ui.bots.findBotWorkRequest
 import cn.sparkon.tutti.ui.bots.isBotWorkHostRestricted
 import cn.sparkon.tutti.ui.bots.resolveBotWorkApprovalRoute
 import cn.sparkon.tutti.ui.bots.resolveBotWorkMainAnswerSession
+import cn.sparkon.tutti.ui.common.AnnounceItemByItself
+import cn.sparkon.tutti.ui.common.AnswerPause
+import cn.sparkon.tutti.ui.common.AnswerPauseScope
+import cn.sparkon.tutti.ui.common.AnswerRow
+import cn.sparkon.tutti.ui.common.AnswerableItem
 import cn.sparkon.tutti.ui.common.AttentionDot
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
+import cn.sparkon.tutti.ui.common.KettuMarkdown
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.common.SegmentStepState
 import cn.sparkon.tutti.ui.common.WorkflowSegmentedRing
+import cn.sparkon.tutti.ui.common.dropsPausedTaps
+import cn.sparkon.tutti.ui.common.entersByItself
 import cn.sparkon.tutti.ui.common.kettuGlass
 import cn.sparkon.tutti.ui.common.kettuPressScale
+import cn.sparkon.tutti.ui.common.view
 import cn.sparkon.tutti.ui.hosts.HostBanner
+import cn.sparkon.tutti.ui.tasks.taskNeedKey
 import sh.kettu.kit.client.retryStep
 import sh.kettu.kit.client.reviewRound
+import sh.kettu.kit.model.SessionOrigin
 import sh.kettu.kit.model.StepState
 import sh.kettu.kit.model.TaskNeed
 import sh.kettu.kit.model.TaskSummary
 import sh.kettu.kit.model.TaskView
 import sh.kettu.kit.model.ThreadRequest
+import sh.kettu.kit.model.formatWorkflowQuestionPreview
 import kotlin.math.max
 
 /**
@@ -114,6 +131,7 @@ internal fun RequestStoreObserver(
     app: AppModel,
     isMainPhase: Boolean,
     readingRequests: Boolean,
+    overviewShown: Boolean = false,
 ) {
     val appState by app.state.collectAsState()
     val requestSnapshot by app.requests.state.collectAsState()
@@ -126,26 +144,59 @@ internal fun RequestStoreObserver(
         app.requests.syncRoutineHosts(hosts)
     }
 
-    val askTargets = remember(effectiveReadingRequests, hosts, hostStates, requestSnapshot.routinesByHost) {
-        if (effectiveReadingRequests) app.requests.collectAskTargets(hosts, hostStates, requestSnapshot) else emptyList()
-    }
-    val taskTargets = remember(effectiveReadingRequests, hosts, hostStates) {
-        if (effectiveReadingRequests) app.requests.collectTaskTargets(hosts, hostStates) else emptyList()
-    }
-    val askKey = askTargets.joinToString("|") { "${it.first.id}/${it.second}@${it.third}" }
-    val taskKey = taskTargets.joinToString("|") { "${it.first.id}/${it.second}@${it.third}" }
+    WaitingRequestReads(
+        requests = app.requests,
+        hosts = hosts,
+        hostStates = hostStates,
+        reading = effectiveReadingRequests,
+        overviewShown = isMainPhase && overviewShown,
+        sheetShown = isMainPhase && requestSnapshot.sheetOpen,
+    )
+}
 
-    LaunchedEffect(effectiveReadingRequests, askKey) {
-        if (effectiveReadingRequests && askTargets.isNotEmpty()) {
-            app.requests.refreshSessionAsks(askTargets)
-        }
+/**
+ * Reads what each waiting session and task asks for while [reading], when it changes and when its
+ * computer comes online. After a cold start the items come from the cache before any connection.
+ * Overview and "Needs you" have it all read again as they come up.
+ */
+@Composable
+internal fun WaitingRequestReads(
+    requests: RequestStore,
+    hosts: List<HostModel>,
+    hostStates: Map<String, HostUiState>,
+    reading: Boolean,
+    overviewShown: Boolean = false,
+    sheetShown: Boolean = false,
+) {
+    val requestSnapshot by requests.state.collectAsState()
+    val askTargets = remember(reading, hosts, hostStates, requestSnapshot.routinesByHost) {
+        if (reading) requests.collectAskTargets(hosts, hostStates, requestSnapshot) else emptyList()
     }
-    LaunchedEffect(effectiveReadingRequests, taskKey) {
-        if (effectiveReadingRequests && taskTargets.isNotEmpty()) {
-            app.requests.refreshTaskViews(taskTargets)
-        }
+    val taskTargets = remember(reading, hosts, hostStates) {
+        if (reading) requests.collectTaskTargets(hosts, hostStates) else emptyList()
+    }
+
+    LaunchedEffect(overviewShown) {
+        if (overviewShown) requests.rereadSessionAsks(askTargets)
+    }
+    LaunchedEffect(sheetShown) {
+        if (sheetShown) requests.rereadSessionAsks(askTargets)
+    }
+    LaunchedEffect(reading, waitingReadKey(askTargets, hostStates)) {
+        requests.refreshSessionAsks(askTargets)
+    }
+    LaunchedEffect(reading, waitingReadKey(taskTargets.map { (host, id, stamp) -> AskTarget(host, id, stamp) }, hostStates)) {
+        requests.refreshTaskViews(taskTargets)
     }
 }
+
+/** Changes when a target on an online computer changes, and when a computer with targets comes online. */
+private fun waitingReadKey(
+    targets: List<AskTarget>,
+    hostStates: Map<String, HostUiState>,
+): String = targets.mapNotNull { (host, id, stamp, waiting) ->
+    hostStates[host.id]?.onlineEpoch?.let { epoch -> "${host.id}#$epoch/$id@$stamp*$waiting" }
+}.joinToString("|")
 
 /** Collects the global live [NeedItem] list across every paired host (ignoring hostFilter). */
 @Composable
@@ -183,6 +234,27 @@ internal fun rememberGlobalWaitingEntries(app: AppModel): Pair<List<WaitingReque
         )
     }
     return entries to hostStates
+}
+
+/** The entry as a page that can answer it sees it, naming a task's current step after a tab. */
+internal fun WaitingRequestEntry.answerable(
+    id: String = this.id,
+    snapshot: RequestStore.Snapshot? = null,
+): AnswerableItem {
+    val taskKind = needItem.kind as? NeedItem.Kind.Task
+    val needKey = if (taskKind != null && snapshot != null) {
+        needItem.taskNeed(snapshot.taskViewFor(host.id, taskKind.task.id))?.let(::taskNeedKey)
+    } else {
+        null
+    }
+    val itemId = if (taskKind != null && snapshot != null) "$id\t${needKey.orEmpty()}" else id
+    val waitingOnTaskView = taskKind != null && snapshot != null && needKey == null
+    return AnswerableItem(
+        id = itemId,
+        group = needItem.id,
+        loading = isPlaceholder || waitingOnTaskView,
+        answeredHere = ::answeredHere,
+    )
 }
 
 /** Orders sheet entries according to an optional Inbox order, dropping any entries no longer waiting. */
@@ -452,6 +524,19 @@ internal fun RequestSheetHost(
             }
         }
 
+        // When the list changes the pager finds the shown entry again only once it is laid out.
+        val pause = remember { AnswerPause() }
+        var pagedIds by remember { mutableStateOf(entryIds) }
+        val shownEntry = entries.firstOrNull { it.id == shownId }.takeIf { pagedIds != entryIds }
+            ?: entries[pagerState.currentPage.coerceIn(0, entries.lastIndex)]
+        SideEffect { pagedIds = entryIds }
+        pause.show(
+            item = shownEntry.answerable(snapshot = requestSnapshot),
+            waiting = entries.map { it.answerable(snapshot = requestSnapshot).id },
+        )
+        val pauseView = pause.view()
+        AnnounceItemByItself(pauseView, waitingEntrySummaryLine(shownEntry, requestSnapshot))
+
         ModalBottomSheet(
             onDismissRequest = { app.requests.closeSheet() },
             sheetState = sheetState,
@@ -502,25 +587,30 @@ internal fun RequestSheetHost(
                     modifier = Modifier.fillMaxWidth(),
                 ) { page ->
                     val entry = entries.getOrNull(page) ?: return@HorizontalPager
-                    RequestSheetPage(
-                        app = app,
-                        entry = entry,
-                        hostStates = hostStates,
-                        activeHostFilter = appState.hostFilter,
-                        snapshot = requestSnapshot,
-                        onOpen = {
-                            app.requests.closeSheet()
-                            onNavigate(entry.needItem.openRoute(hostStates))
-                        },
-                        onOpenRoutine = { routineId ->
-                            app.requests.closeSheet()
-                            onNavigate(AppRoute.RoutineDetail(entry.host.id, routineId))
-                        },
-                        onAnswered = {
-                            entry.sessionId?.let { app.requests.invalidateSession(entry.host.id, it) }
-                            entry.host.scheduleRefresh()
-                        },
-                    )
+                    AnswerPauseScope(pauseView) {
+                        RequestSheetPage(
+                            app = app,
+                            entry = entry,
+                            hostStates = hostStates,
+                            activeHostFilter = appState.hostFilter,
+                            snapshot = requestSnapshot,
+                            onOpen = {
+                                app.requests.closeSheet()
+                                val taskView = (entry.needItem.kind as? NeedItem.Kind.Task)?.let {
+                                    requestSnapshot.taskViewFor(entry.host.id, it.task.id)
+                                }
+                                onNavigate(entry.needItem.openRoute(hostStates, taskView))
+                            },
+                            onOpenRoutine = { routineId ->
+                                app.requests.closeSheet()
+                                onNavigate(AppRoute.RoutineDetail(entry.host.id, routineId))
+                            },
+                            onAnswered = {
+                                entry.sessionId?.let { app.requests.invalidateSession(entry.host.id, it) }
+                                entry.host.scheduleRefresh()
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -550,7 +640,7 @@ private fun RequestSheetPage(
     // Load last agent message on demand when showing a permission request.
     val isPermissionRequest = entry.request is ThreadRequest.Permission
     val permissionSessionId = entry.sessionId
-    LaunchedEffect(isPermissionRequest, item.host.id, permissionSessionId, entry.askedAt) {
+    LaunchedEffect(isPermissionRequest, item.host.id, permissionSessionId, entry.askedAt, connected) {
         if (isPermissionRequest && permissionSessionId != null) {
             app.requests.ensureLastAgentText(item.host, permissionSessionId, entry.askedAt)
         }
@@ -571,7 +661,16 @@ private fun RequestSheetPage(
         }
     }
 
-    val maxPageHeight = resolveRequestSheetMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val imeBottomDp = with(density) {
+        androidx.compose.foundation.layout.WindowInsets.ime.getBottom(density).toDp().value
+    }
+    val visibleBudgetDp = (screenHeightDp - imeBottomDp - 120f).coerceAtLeast(240f)
+    val maxPageHeight = minOf(
+        resolveRequestSheetMaxHeightDp(screenHeightDp),
+        visibleBudgetDp,
+    ).dp
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -584,6 +683,7 @@ private fun RequestSheetPage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .entersByItself()
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -653,7 +753,11 @@ private fun RequestSheetPage(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier.weight(1f, fill = false),
                                 ) {
-                                    KettuIconView(icon = KettuIcon.Subsession, size = 12.dp, tint = colors.ink3)
+                                    if (kind.summary.origin == SessionOrigin.SUBAGENT) {
+                                        AgentMark(agentId = kind.summary.agentId, size = 12.dp)
+                                    } else {
+                                        KettuIconView(icon = KettuIcon.Subsession, size = 12.dp, tint = colors.ink3)
+                                    }
                                     Text(
                                         text = item.parentTitle,
                                         style = KettuType.facts,
@@ -694,6 +798,22 @@ private fun RequestSheetPage(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                        }
+                        is NeedItem.Kind.BotMain -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f, fill = false),
+                            ) {
+                                KettuIconView(icon = KettuIcon.Bot, size = 12.dp, tint = colors.ink3)
+                                Text(
+                                    text = kind.bot.name,
+                                    style = KettuType.facts,
+                                    color = colors.ink3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                         is NeedItem.Kind.Task -> {
@@ -789,6 +909,7 @@ private fun RequestSheetPage(
             border = BorderStroke(0.5.dp, colors.line),
             modifier = Modifier
                 .fillMaxWidth()
+                .dropsPausedTaps()
                 .alpha(if (connected) 1f else 0.6f),
         ) {
             Column(
@@ -921,105 +1042,145 @@ private fun RequestSheetPage(
                         val need = item.taskNeed(view)
                         var busy by remember(kind.task.id) { mutableStateOf(false) }
                         var taskError by remember(kind.task.id) { mutableStateOf<String?>(null) }
-
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            KettuIconView(icon = KettuIcon.Review, size = 16.dp, tint = colors.attDot)
-                            Text(
-                                text = taskNeedSummaryLine(need, view, kind.task, connected),
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                color = colors.ink,
-                            )
+                        val askingQuestion = (need as? TaskNeed.Asking)?.question?.takeIf { it.isNotBlank() }
+                            ?: if (need == null) kind.task.askingQuestionStep?.question?.takeIf { it.isNotBlank() } else null
+                        val askingStepName = when {
+                            need is TaskNeed.Asking -> {
+                                val localeKey = if (KettuStrings.isChinese()) "zh-CN" else "en"
+                                view?.workflow?.stepName(need.stepId, localeKey)
+                                    ?: kind.task.steps.firstOrNull { it.id == need.stepId }?.name
+                                    ?: need.stepId
+                            }
+                            askingQuestion != null -> kind.task.askingQuestionStep?.name.orEmpty()
+                            else -> ""
                         }
 
-                        when (need) {
-                            is TaskNeed.Review -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    KettuButton(
-                                        text = KettuStrings.t("Approve"),
-                                        style = KettuButtonStyle.Primary,
-                                        enabled = connected && !busy,
-                                        onClick = {
-                                            busy = true
-                                            taskError = null
-                                            scope.launch {
-                                                runCatching {
-                                                    item.host.client.reviewRound(
-                                                        taskId = kind.task.id,
-                                                        roundId = need.roundId,
-                                                        approve = true,
-                                                        note = null,
-                                                    )
-                                                }.onSuccess {
-                                                    item.host.scheduleRefresh()
-                                                    onAnswered()
-                                                }.onFailure {
-                                                    taskError = it.message ?: KettuStrings.t("Could not approve step")
-                                                }
-                                                busy = false
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    KettuButton(
-                                        text = KettuStrings.t("Open task"),
-                                        style = KettuButtonStyle.Subtle,
-                                        onClick = onOpen,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            is TaskNeed.Stuck -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    KettuButton(
-                                        text = KettuStrings.t("Retry step"),
-                                        style = KettuButtonStyle.Primary,
-                                        enabled = connected && !busy,
-                                        onClick = {
-                                            busy = true
-                                            taskError = null
-                                            scope.launch {
-                                                runCatching {
-                                                    item.host.client.retryStep(
-                                                        taskId = kind.task.id,
-                                                        stepId = need.stepId,
-                                                        note = null,
-                                                    )
-                                                }.onSuccess {
-                                                    item.host.scheduleRefresh()
-                                                    onAnswered()
-                                                }.onFailure {
-                                                    taskError = it.message ?: KettuStrings.t("Could not retry step")
-                                                }
-                                                busy = false
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    KettuButton(
-                                        text = KettuStrings.t("Open task"),
-                                        style = KettuButtonStyle.Subtle,
-                                        onClick = onOpen,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                            else -> {
-                                KettuButton(
-                                    text = KettuStrings.t("Open task"),
-                                    icon = KettuIcon.External,
-                                    style = KettuButtonStyle.Primary,
-                                    onClick = onOpen,
-                                    modifier = Modifier.fillMaxWidth(),
+                        if (askingQuestion != null) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KettuIconView(icon = KettuIcon.ChatQuestion, size = 16.dp, tint = colors.attDot)
+                                Text(
+                                    text = if (askingStepName.isNotBlank()) {
+                                        KettuStrings.tf("Waiting for you · %@ (step)", askingStepName)
+                                    } else {
+                                        KettuStrings.t("Waiting for you (step)")
+                                    },
+                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
+                                    color = colors.ink,
                                 )
+                            }
+                            KettuMarkdown(
+                                markdown = askingQuestion,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            KettuButton(
+                                text = KettuStrings.t("Open session to reply"),
+                                icon = KettuIcon.Chat,
+                                style = KettuButtonStyle.Primary,
+                                maxLines = Int.MAX_VALUE,
+                                onClick = onOpen,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                KettuIconView(icon = KettuIcon.Review, size = 16.dp, tint = colors.attDot)
+                                Text(
+                                    text = taskNeedSummaryLine(need, view, kind.task, connected),
+                                    style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
+                                    color = colors.ink,
+                                )
+                            }
+
+                            when (need) {
+                                is TaskNeed.Review -> {
+                                    AnswerRow {
+                                        KettuButton(
+                                            text = KettuStrings.t("Approve"),
+                                            style = KettuButtonStyle.Primary,
+                                            enabled = connected && !busy,
+                                            onClick = {
+                                                busy = true
+                                                taskError = null
+                                                scope.launch {
+                                                    item.host.answers.givenHere(entry.id) {
+                                                        runCatching {
+                                                            item.host.client.reviewRound(
+                                                                taskId = kind.task.id,
+                                                                roundId = need.roundId,
+                                                                approve = true,
+                                                                note = null,
+                                                            )
+                                                        }
+                                                    }.onSuccess {
+                                                        item.host.scheduleRefresh()
+                                                        onAnswered()
+                                                    }.onFailure {
+                                                        taskError = it.message ?: KettuStrings.t("Could not approve step")
+                                                    }
+                                                    busy = false
+                                                }
+                                            },
+                                            modifier = Modifier.mainAnswer().weight(1f),
+                                        )
+                                        KettuButton(
+                                            text = KettuStrings.t("Open task"),
+                                            style = KettuButtonStyle.Subtle,
+                                            onClick = onOpen,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                                is TaskNeed.Stuck -> {
+                                    AnswerRow {
+                                        KettuButton(
+                                            text = KettuStrings.t("Retry step"),
+                                            style = KettuButtonStyle.Primary,
+                                            enabled = connected && !busy,
+                                            onClick = {
+                                                busy = true
+                                                taskError = null
+                                                scope.launch {
+                                                    item.host.answers.givenHere(entry.id) {
+                                                        runCatching {
+                                                            item.host.client.retryStep(
+                                                                taskId = kind.task.id,
+                                                                stepId = need.stepId,
+                                                                note = null,
+                                                            )
+                                                        }
+                                                    }.onSuccess {
+                                                        item.host.scheduleRefresh()
+                                                        onAnswered()
+                                                    }.onFailure {
+                                                        taskError = it.message ?: KettuStrings.t("Could not retry step")
+                                                    }
+                                                    busy = false
+                                                }
+                                            },
+                                            modifier = Modifier.mainAnswer().weight(1f),
+                                        )
+                                        KettuButton(
+                                            text = KettuStrings.t("Open task"),
+                                            style = KettuButtonStyle.Subtle,
+                                            onClick = onOpen,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    KettuButton(
+                                        text = KettuStrings.t("Open task"),
+                                        icon = KettuIcon.External,
+                                        style = KettuButtonStyle.Primary,
+                                        onClick = onOpen,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
 
@@ -1051,6 +1212,7 @@ private fun RequestSheetPage(
             } else {
                 KettuStrings.t("Open session")
             }
+            is NeedItem.Kind.BotMain -> KettuStrings.tf("Open %@", item.kind.bot.name)
             is NeedItem.Kind.Run -> KettuStrings.t("Open run")
             is NeedItem.Kind.Task -> null
         }
@@ -1233,8 +1395,23 @@ internal fun NeedItemMark(
                         .background(colors.subtle),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AgentMark(agentId = kind.summary.agentId, size = size * 0.56f)
+                    AgentMark(
+                        agentId = kind.summary.agentId,
+                        size = size * 0.56f,
+                        color = item.hostState.agentColor(kind.summary.agentId),
+                        dotRingColor = colors.subtle,
+                    )
                 }
+            }
+            is NeedItem.Kind.BotMain -> {
+                BotAvatarView(
+                    avatar = kind.bot.avatar,
+                    name = kind.bot.name,
+                    size = size,
+                    host = item.host,
+                    botId = kind.bot.id,
+                    isPrivate = kind.bot.isPrivate,
+                )
             }
             is NeedItem.Kind.Task -> {
                 WorkflowSegmentedRing(
@@ -1286,6 +1463,21 @@ internal fun waitingEntryIcon(entry: WaitingRequestEntry, snapshot: RequestStore
 internal fun needItemSummaryLine(item: NeedItem, snapshot: RequestStore.Snapshot): String {
     val connected = item.hostState.linkVisual == HostLinkVisual.Online
     when (val kind = item.kind) {
+        is NeedItem.Kind.BotMain -> {
+            val sid = kind.sessionId
+            if (sid != null) {
+                snapshot.suggestionFor(item.host.id, sid)?.let { s ->
+                    return KettuStrings.tf("Suggests a workflow: %@", s.title ?: s.task)
+                }
+                val ask = snapshot.waitingRequestsFor(item.host.id, sid).firstOrNull()
+                if (ask != null) return requestHeadline(ask, item.hostState.name)
+            }
+            return if (kind.bot.needsYouCount > 1) {
+                KettuStrings.tf("%lld waiting", kind.bot.needsYouCount)
+            } else {
+                KettuStrings.t("Needs your answer")
+            }
+        }
         is NeedItem.Kind.Task -> {
             val view = snapshot.taskViewFor(item.host.id, kind.task.id)
             return taskNeedSummaryLine(item.taskNeed(view), view, kind.task, connected)
@@ -1307,7 +1499,13 @@ internal fun needItemSummaryLine(item: NeedItem, snapshot: RequestStore.Snapshot
 }
 
 internal fun needItemIcon(item: NeedItem, snapshot: RequestStore.Snapshot): KettuIcon {
-    if (item.kind is NeedItem.Kind.Task) return KettuIcon.Review
+    if (item.kind is NeedItem.Kind.Task) {
+        val view = snapshot.taskViewFor(item.host.id, item.kind.task.id)
+        val need = item.taskNeed(view)
+        val hasQuestion = (need as? TaskNeed.Asking)?.question?.isNotBlank() == true ||
+            (need == null && item.kind.task.askingQuestionStep != null)
+        return if (hasQuestion) KettuIcon.ChatQuestion else KettuIcon.Review
+    }
     val sid = item.sessionId ?: return KettuIcon.Clock
     if (snapshot.suggestionFor(item.host.id, sid) != null) return KettuIcon.Workflow
     return snapshot.waitingRequestsFor(item.host.id, sid).firstOrNull()?.let { requestIcon(it) }
@@ -1328,10 +1526,14 @@ internal fun taskNeedSummaryLine(
     return when (need) {
         is TaskNeed.Review -> KettuStrings.tf("%@ is waiting for your review", stepName(need.stepId))
         is TaskNeed.Person -> KettuStrings.tf("Your turn: %@", stepName(need.stepId))
+        is TaskNeed.Asking -> need.question?.takeIf { it.isNotBlank() }?.let(::formatWorkflowQuestionPreview)
+            ?: if (connected) KettuStrings.t("Reading what it waits for…") else KettuStrings.t("Waiting for you (board)")
         is TaskNeed.Stuck -> KettuStrings.tf("%@ is stuck", stepName(need.stepId))
         is TaskNeed.Blocked -> KettuStrings.tf("%@ can’t start", stepName(need.stepId))
         is TaskNeed.EndMerge -> KettuStrings.t("The task’s branch didn’t merge at the end")
-        else -> if (connected) KettuStrings.t("Reading what it waits for…") else KettuStrings.t("Waiting for you (board)")
+        is TaskNeed.CircuitBreaker -> KettuStrings.t("Task paused by circuit breaker")
+        else -> task.askingQuestionStep?.question?.let(::formatWorkflowQuestionPreview)
+            ?: if (connected) KettuStrings.t("Reading what it waits for…") else KettuStrings.t("Waiting for you (board)")
     }
 }
 

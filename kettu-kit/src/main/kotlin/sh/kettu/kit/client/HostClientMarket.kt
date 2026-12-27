@@ -27,7 +27,7 @@ import sh.kettu.kit.model.InstalledKettuPlugin
 import sh.kettu.kit.model.KettuCommand
 import sh.kettu.kit.model.KettuRole
 import sh.kettu.kit.model.ListingChange
-import sh.kettu.kit.model.ListingVisibility
+import sh.kettu.kit.model.PublishVisibility
 import sh.kettu.kit.model.LocalSkillPreview
 import sh.kettu.kit.model.MarketAccount
 import sh.kettu.kit.model.MarketAgents
@@ -359,7 +359,7 @@ suspend fun HostClient.checkFolder(path: String, draftId: String? = null): Publi
 suspend fun HostClient.publishFolder(
     path: String,
     draftId: String? = null,
-    visibility: ListingVisibility? = null,
+    visibility: PublishVisibility? = null,
     notes: String? = null,
     handle: String? = null,
 ): PublishResult = call("market.publishFolder", buildJsonObject {

@@ -1,5 +1,6 @@
 package cn.sparkon.tutti.app
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,6 +48,8 @@ data class WaitingDiscoveryRequest(
     val hostId: String,
     val requestId: Int,
     val confirm: DiscoveryConfirm,
+    /** When it ends on this phone's clock, in milliseconds. */
+    val endsAt: Double,
 ) {
     val key: String get() = "$hostId:$requestId"
 }
@@ -63,7 +66,8 @@ data class PairingRequestCard(
     val id: String get() = group?.id ?: requests.first().key
     val device: PairingRequest get() = requests.first().confirm.device
     val startedAt: Double get() = requests.minOf { it.confirm.startedAt }
-    val expiresAt: Double get() = requests.minOf { it.confirm.expiresAt }
+    /** When the first of them ends on this phone's clock. */
+    val endsAt: Double get() = requests.minOf { it.endsAt }
     val confirmed: Boolean get() = requests.all { it.confirm.deviceConfirmed }
     /** Six-digit verification code grouped as `XXX XXX` for banners and sheets. */
     val formattedCode: String get() = if (code.length == 6) "${code.take(3)} ${code.takeLast(3)}" else code
@@ -88,7 +92,7 @@ sealed class PairingAnswerResult {
  * Coordinates incoming same-account discovery pairing requests across all connected hosts,
  * matching iOS `PairingRequests` and desktop host-admin discovery semantics:
  * - Fetches `remote.pendingDiscovery` whenever a host connects and listens to `remote.discovery` events;
- * - Drops pending requests on disconnect and expires requests past `expiresAt`;
+ * - Drops pending requests on disconnect and expires requests once they end on this phone's clock;
  * - Groups multi-host `PairGroup` batches when every host in the group is connected and waiting;
  * - Prioritizes a host's card when brought forward from a push notification;
  * - Submits `remote.answerDiscovery`, suppresses duplicate joined toasts for local approvals, and surfaces errors.
@@ -108,6 +112,9 @@ class PairingRequestsController(
     private val waitingList = ArrayList<WaitingDiscoveryRequest>()
     private val dismissed = HashSet<String>()
     private val answered = HashMap<String, Boolean>()
+    private val finished = HashMap<String, Long>()
+    private val hostGenerations = HashMap<String, Long>()
+    private val pendingFetchJobs = HashMap<String, Job>()
     private val notifiedAddedKeys = HashSet<String>()
     private val added = ArrayList<AddedRecord>()
     private val joins = ArrayList<JoinRecord>()
@@ -129,15 +136,35 @@ class PairingRequestsController(
 
     /** Fetches any currently pending discovery request as soon as a host comes online. */
     fun onHostConnected(host: PairingHostHandle) {
-        scope.launch {
-            val pending = runCatching { host.pendingDiscovery() }.getOrNull() ?: return@launch
-            if (!host.isOnline) return@launch
-            receiveDiscovery(pending, host)
+        val generation = nextHostGeneration(host.id)
+        pendingFetchJobs.remove(host.id)?.cancel()
+        val job = scope.launch {
+            try {
+                val pending = try {
+                    host.pendingDiscovery()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                } ?: return@launch
+                if (hostGenerations[host.id] != generation || !host.isOnline) return@launch
+                receiveDiscovery(pending, host)
+            } finally {
+                val self = coroutineContext[Job]
+                if (self != null && pendingFetchJobs[host.id] === self) {
+                    pendingFetchJobs.remove(host.id)
+                }
+            }
+        }
+        if (job.isActive) {
+            pendingFetchJobs[host.id] = job
         }
     }
 
     /** Clears pending discovery requests belonging to a disconnected or removed host. */
     fun onHostDropped(hostId: String) {
+        nextHostGeneration(hostId)
+        pendingFetchJobs.remove(hostId)?.cancel()
         val prefix = "$hostId:"
         val removedDismissed = dismissed.removeAll { it.startsWith(prefix) }
         val removed = waitingList.filter { it.hostId == hostId }
@@ -159,18 +186,20 @@ class PairingRequestsController(
         publishState()
     }
 
-    /** Expires waiting requests whose `expiresAt` deadline has passed. */
+    /** Expires waiting requests whose end on this phone's clock has passed. */
     fun expire(now: Long = nowMs()) {
-        val expired = waitingList.filter { it.confirm.expiresAt <= now.toDouble() }
+        pruneFinished(now)
+        val expired = waitingList.filter { it.endsAt <= now.toDouble() }
         if (expired.isEmpty()) {
             scheduleExpiration()
             return
         }
-        waitingList.removeAll { it.confirm.expiresAt <= now.toDouble() }
+        waitingList.removeAll { it.endsAt <= now.toDouble() }
         for (req in expired) {
             answered.remove(req.key)
             notifiedAddedKeys.remove(req.key)
             dismissed.remove(req.key)
+            markFinished(req.key, endsAtMs = req.endsAt.toLong(), now = now)
             onCancelDiscoveryNotice?.invoke(req.hostId, req.requestId)
         }
         if (forwardHostId != null && waitingList.none { it.hostId == forwardHostId }) {
@@ -235,7 +264,7 @@ class PairingRequestsController(
     private fun scheduleExpiration() {
         expirationJob?.cancel()
         expirationJob = null
-        val soonest = waitingList.minOfOrNull { it.confirm.expiresAt } ?: return
+        val soonest = waitingList.minOfOrNull { it.endsAt } ?: return
         val startNow = nowMs()
         val delayMs = (soonest.toLong() - startNow).coerceAtLeast(0L) + 200L
         expirationJob = scope.launch {
@@ -297,6 +326,7 @@ class PairingRequestsController(
                     answered.remove(req.key)
                     if (addedEntry != null) added.remove(addedEntry)
                 }
+                markFinished(req.key, endsAtMs = req.endsAt.toLong())
                 if (notifiedAddedKeys.remove(req.key)) {
                     alreadyNotifiedAdded = true
                 }
@@ -345,12 +375,18 @@ class PairingRequestsController(
         val key = "${host.id}:${event.requestId}"
         when (val state = event.state) {
             is DiscoveryRequestEvent.State.Confirm -> {
+                val now = nowMs()
+                pruneFinished(now)
                 val confirm = state.confirm
-                if (confirm.expiresAt <= nowMs().toDouble()) return
+                val endsAt = confirm.endsAt(arrivedMs = now)
+                if (endsAt <= now.toDouble()) return
+                val finishedUntil = finished[key]
+                if (finishedUntil != null && finishedUntil > now) return
                 val next = WaitingDiscoveryRequest(
                     hostId = host.id,
                     requestId = event.requestId,
                     confirm = confirm,
+                    endsAt = endsAt,
                 )
                 val idx = waitingList.indexOfFirst { it.key == key }
                 val isNew = idx < 0
@@ -373,8 +409,9 @@ class PairingRequestsController(
             is DiscoveryRequestEvent.State.Closed -> {
                 dismissed.remove(key)
                 val idx = waitingList.indexOfFirst { it.key == key }
-                if (idx < 0) return
-                val closed = waitingList.removeAt(idx)
+                val closed = if (idx >= 0) waitingList.removeAt(idx) else null
+                markFinished(key, endsAtMs = closed?.endsAt?.toLong())
+                if (closed == null) return
                 onCancelDiscoveryNotice?.invoke(closed.hostId, closed.requestId)
                 val mine = answered.remove(key)
                 if (forwardHostId == closed.hostId && waitingList.none { it.hostId == closed.hostId }) {
@@ -452,6 +489,25 @@ class PairingRequestsController(
         onToast(message)
     }
 
+    private fun nextHostGeneration(hostId: String): Long {
+        val next = (hostGenerations[hostId] ?: 0L) + 1L
+        hostGenerations[hostId] = next
+        return next
+    }
+
+    private fun pruneFinished(now: Long = nowMs()) {
+        finished.entries.removeAll { it.value <= now }
+    }
+
+    private fun markFinished(key: String, endsAtMs: Long? = null, now: Long = nowMs()) {
+        pruneFinished(now)
+        val deadline = maxOf(endsAtMs ?: 0L, now + FINISHED_TOMBSTONE_TTL_MS)
+        val existing = finished[key] ?: 0L
+        if (deadline > existing) {
+            finished[key] = deadline
+        }
+    }
+
     private fun removeWaitingKey(key: String, hostId: String, requestId: Int) {
         waitingList.removeAll { it.key == key }
         dismissed.remove(key)
@@ -515,6 +571,7 @@ class PairingRequestsController(
 
     companion object {
         private const val JOIN_DEDUP_WINDOW_MS: Long = 30_000L
+        private const val FINISHED_TOMBSTONE_TTL_MS: Long = 180_000L
 
         /** User-facing message when a request was closed elsewhere or ended unanswered. */
         fun closedNote(reason: String, name: String, place: String): String? = when (reason) {

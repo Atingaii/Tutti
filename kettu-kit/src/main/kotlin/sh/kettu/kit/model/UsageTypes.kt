@@ -177,8 +177,8 @@ private object DayUsageSerializer : KSerializer<DayUsage> {
         val jsonDecoder = decoder as? JsonDecoder ?: throw SerializationException("DayUsage 仅支持 JSON 解码")
         val obj = jsonDecoder.decodeJsonElement() as? JsonObject ?: throw SerializationException("DayUsage 必须是 JSON 对象")
         return DayUsage(
-            day = obj.int("day") ?: throw SerializationException("DayUsage 缺少 day"),
-            agentId = obj.str("agentId") ?: throw SerializationException("DayUsage 缺少 agentId"),
+            day = obj.flexInt("day") ?: throw SerializationException("DayUsage missing day"),
+            agentId = obj.str("agentId") ?: throw SerializationException("DayUsage missing agentId"),
             parts = TokenParts.decodeFromObject(obj),
         )
     }
@@ -207,8 +207,8 @@ private object ModelUsageSerializer : KSerializer<ModelUsage> {
         val jsonDecoder = decoder as? JsonDecoder ?: throw SerializationException("ModelUsage 仅支持 JSON 解码")
         val obj = jsonDecoder.decodeJsonElement() as? JsonObject ?: throw SerializationException("ModelUsage 必须是 JSON 对象")
         return ModelUsage(
-            agentId = obj.str("agentId") ?: throw SerializationException("ModelUsage 缺少 agentId"),
-            model = obj.str("model") ?: throw SerializationException("ModelUsage 缺少 model"),
+            agentId = obj.str("agentId") ?: throw SerializationException("ModelUsage missing agentId"),
+            model = obj.str("model") ?: "",
             parts = TokenParts.decodeFromObject(obj),
         )
     }
@@ -287,8 +287,8 @@ private object HourUsageSerializer : KSerializer<HourUsage> {
         val jsonDecoder = decoder as? JsonDecoder ?: throw SerializationException("HourUsage 仅支持 JSON 解码")
         val obj = jsonDecoder.decodeJsonElement() as? JsonObject ?: throw SerializationException("HourUsage 必须是 JSON 对象")
         return HourUsage(
-            hour = obj.int("hour") ?: throw SerializationException("HourUsage 缺少 hour"),
-            agentId = obj.str("agentId") ?: throw SerializationException("HourUsage 缺少 agentId"),
+            hour = obj.flexInt("hour") ?: throw SerializationException("HourUsage missing hour"),
+            agentId = obj.str("agentId") ?: throw SerializationException("HourUsage missing agentId"),
             parts = TokenParts.decodeFromObject(obj),
         )
     }
@@ -328,9 +328,11 @@ data class UsageTotal(
 /** Log scanning progress counters. */
 @Serializable
 data class ScanProgress(
+    @Serializable(with = FlexibleIntSerializer::class)
     val files: Int,
     @Serializable(with = FlexibleLongSerializer::class)
     val bytes: Long,
+    @Serializable(with = FlexibleIntSerializer::class)
     val doneFiles: Int,
     @Serializable(with = FlexibleLongSerializer::class)
     val doneBytes: Long,
@@ -1187,10 +1189,85 @@ data class PlanLimitSource(
     val hostAgentRefs: List<Pair<String, String>>,
 )
 
-/** 从全部可用套餐限额来源中挑出的最紧张（最满）限额窗口。 */
+/** One limit pool of a plan, by the window of it that is used the most. */
+data class PlanPool(
+    /** The models or the provider the pool is for, such as `"Claude/GPT"`; null for the plan's own limit. */
+    val name: String?,
+    val window: CardWindow,
+)
+
+/** What a plan's limits come to in one line: a ring for each pool, and whether nothing is left. */
+data class PlanLimitSummary(
+    /** The pools to show, the fullest first: one, or [MAX_POOLS] when the plan has independent ones. */
+    val pools: List<PlanPool>,
+    /** Whether the whole plan is known to be used up, and not only one of its pools. */
+    val usedUp: Boolean,
+) {
+    val lead: PlanPool get() = pools.first()
+
+    companion object {
+        const val MAX_POOLS: Int = 2
+    }
+}
+
+private val TRAILING_MODELS_REGEX = Regex("""\s+models?$""", RegexOption.IGNORE_CASE)
+private val AND_REGEX = Regex("""\s+and\s+""", RegexOption.IGNORE_CASE)
+private val FULLEST_WINDOW = compareBy<CardWindow>({ it.reached }, { it.percent })
+
+/** The pool a window counts for: null for the plan's own windows. */
+private data class PoolId(val key: String, val name: String)
+
+private val PlanLimit.isPlansOwn: Boolean
+    get() = scope == null && (isWholePlanLength(window) || lengthMs != null)
+
+private fun PlanLimit.poolId(): PoolId? {
+    if (isPlansOwn) return null
+    val named = scope ?: matchingScope?.replace(TRAILING_MODELS_REGEX, "")
+    // An agent with several providers sends each one's windows as `<provider>:<window>`.
+    val provider = window.substringBefore(':', "").takeIf { it.isNotEmpty() }
+    // Without a scope or a provider a window, such as extra usage, is counted on its own.
+    val name = named ?: if (provider != null) label.substringBefore(" · ") else label
+    val key = "${provider.orEmpty()}:${named ?: if (provider != null) "" else window}"
+    return PoolId(key.lowercase(Locale.ROOT), name.replace(AND_REGEX, "/"))
+}
+
+/**
+ * Sums a plan up by its pools. When the plan has a limit of its own, that one decides whether it is
+ * used up, and a model's narrower limit is only named. When it has none, its pools are independent:
+ * it is used up once every one of them is known to be, so a pool without a reading keeps it open.
+ * Null without any reading.
+ */
+fun List<PlanLimit>.planSummary(now: Double): PlanLimitSummary? {
+    val all = map { it.poolId() }.distinctBy { it?.key }
+    val windows = cardWindows(now).groupBy { it.limit.poolId()?.key }
+    // Kept in upstream order, which decides between pools that are as full.
+    val pools = all
+        .mapNotNull { id -> windows[id?.key]?.let { PlanPool(name = id?.name, window = it.maxWith(FULLEST_WINDOW)) } }
+        .sortedWith(compareByDescending(FULLEST_WINDOW) { it.window })
+    if (pools.isEmpty()) return null
+    if (null in all) {
+        val usedUp = pools.firstOrNull { it.name == null && it.window.reached }
+        return PlanLimitSummary(pools = listOf(usedUp ?: pools.first()), usedUp = usedUp != null)
+    }
+    if (all.size == 1) {
+        // A model's pool may be one of several, the others not reported; a lone window is the plan.
+        val sole = pools.single()
+        val isPlan = none { it.scope != null || it.matchingScope != null }
+        return PlanLimitSummary(
+            pools = listOf(if (isPlan) sole.copy(name = null) else sole),
+            usedUp = isPlan && sole.window.reached,
+        )
+    }
+    return PlanLimitSummary(
+        pools = pools.take(PlanLimitSummary.MAX_POOLS),
+        usedUp = pools.size == all.size && pools.all { it.window.reached },
+    )
+}
+
+/** The plan among all sources that is the most used up, by [planSummary]. */
 data class FullestPlanLimit(
     val label: String,
-    val window: CardWindow,
+    val summary: PlanLimitSummary,
 )
 
 /**
@@ -1288,30 +1365,17 @@ fun summarizePlanLimitSources(
     return byKey.values.toList()
 }
 
-/**
- * 复用 [summarizePlanLimitSources] 与 [List.tightest]（基于 [List.cardWindows] 过滤 `usedPercent != null`
- * 并将 `isStale(nowMs)` 的过期窗口归零为 0% / `reached = false`），选出最紧张的单个限额窗口。
- */
+/** Picks the plan closest to its limit from [summarizePlanLimitSources]: one that is used up, then the fullest pool. */
 fun pickFullestPlanLimit(
     hosts: List<HostPlanSnapshot>,
     nowMs: Double,
     hostFilter: String? = null,
-): FullestPlanLimit? {
-    val sources = summarizePlanLimitSources(hosts = hosts, hostFilter = hostFilter)
-    var best: FullestPlanLimit? = null
-    for (source in sources) {
-        val candidate = source.limits.tightest(nowMs) ?: continue
-        val current = best?.window
-        val isTighter = current == null || when {
-            candidate.reached != current.reached -> candidate.reached
-            else -> candidate.percent > current.percent
-        }
-        if (isTighter) {
-            best = FullestPlanLimit(label = source.previewLabel, window = candidate)
-        }
-    }
-    return best
-}
+): FullestPlanLimit? =
+    summarizePlanLimitSources(hosts = hosts, hostFilter = hostFilter)
+        .mapNotNull { source -> source.limits.planSummary(nowMs)?.let { FullestPlanLimit(source.previewLabel, it) } }
+        .maxWithOrNull(
+            compareBy<FullestPlanLimit> { it.summary.usedUp }.thenBy(FULLEST_WINDOW) { it.summary.lead.window },
+        )
 
 // ============================================================================
 // 日期范围、指标、趋势柱状图、热力图与连续活跃天数（UsageCalendar）
@@ -2002,20 +2066,47 @@ data class UsagePageSnapshot(
 }
 
 /**
- * Re-slices a cached [UsagePageSnapshot]'s 53-week daily array when every selected computer is
- * offline, defaulting [UsageRange.Days] (1 day / Today) to 7 days so yesterday's figures are
- * never presented as "Today".
+ * Re-slices a cached [UsagePageSnapshot]'s 53-week daily array for offline fallback.
+ *
+ * When [fallbackTodayToSevenDays] is true (every selected computer is offline),
+ * [UsageRange.Days] (1 day / Today) falls back to 7 days so yesterday's figures are never
+ * presented as "Today". When false (combining an offline host with live online hosts),
+ * [requestedRange] is preserved so the offline cache never widens the online hosts' range.
+ *
+ * Whenever the re-sliced [DayRange] differs from [saved.range], range-scoped breakdowns
+ * (`models`, `projects`) are cleared rather than presenting stale totals from another range,
+ * and `clock` is cleared when [clockRange] changes.
  */
 fun offlineCachedUsagePage(
     saved: UsagePageSnapshot,
     requestedRange: UsageRange,
+    fallbackTodayToSevenDays: Boolean = true,
+    todayMs: Double = saved.todayMs,
 ): UsagePageSnapshot {
-    val effective = if (requestedRange == UsageRange.Days(1)) UsageRange.Days(7) else requestedRange
-    val sliced = saved.calendar.range(effective, saved.todayMs, saved.summary.first)
+    val effective = if (fallbackTodayToSevenDays && requestedRange == UsageRange.Days(1)) {
+        UsageRange.Days(7)
+    } else {
+        requestedRange
+    }
+    val sliced = saved.calendar.range(effective, todayMs, saved.summary.first)
+    val nextClockRange = saved.calendar.clockRange(sliced)
+    val rangeChanged = sliced != saved.range
+    val clockChanged = nextClockRange != saved.clockRange
+    val slicedSummary = if (rangeChanged || clockChanged) {
+        saved.summary.copy(
+            clock = if (clockChanged) emptyList() else saved.summary.clock,
+            models = if (rangeChanged) emptyList() else saved.summary.models,
+            projects = if (rangeChanged) emptyList() else saved.summary.projects,
+        )
+    } else {
+        saved.summary
+    }
     return saved.copy(
+        todayMs = todayMs,
         range = sliced,
+        summary = slicedSummary,
         hourly = null,
-        clockRange = saved.calendar.clockRange(sliced),
+        clockRange = nextClockRange,
     )
 }
 
@@ -2023,13 +2114,32 @@ fun offlineCachedUsagePage(
  * Merges multiple per-host [UsagePageSnapshot] instances into one combined snapshot, aligning
  * daily rows by their actual local start-of-day timestamp rather than raw array index so hosts
  * covering different history spans (such as `All`) merge accurately.
+ *
+ * When [targetRange] is provided for a fixed range (`Today`, `7d`, `30d`, `90d`, `1y`, `Custom`),
+ * the merged snapshot preserves [targetRange] instead of widening to the union of input ranges.
  */
 fun mergeUsagePageSnapshots(
     pages: List<UsagePageSnapshot>,
     calendar: UsageCalendar = UsageCalendar(),
+    targetRange: DayRange? = null,
 ): UsagePageSnapshot? {
     if (pages.isEmpty()) return null
-    if (pages.size == 1) return pages.first()
+    if (pages.size == 1) {
+        val single = pages.first()
+        if (targetRange == null || single.range == targetRange) return single
+        val nextClockRange = calendar.clockRange(targetRange)
+        val clockChanged = nextClockRange != single.clockRange
+        return single.copy(
+            range = targetRange,
+            summary = single.summary.copy(
+                clock = if (clockChanged) emptyList() else single.summary.clock,
+                models = emptyList(),
+                projects = emptyList(),
+            ),
+            hourly = single.hourly.takeIf { calendar.isOneDay(targetRange) },
+            clockRange = nextClockRange,
+        )
+    }
 
     val validStarts = pages.filter { it.starts.size >= 2 }
     val minStart = validStarts.minOfOrNull { it.starts.first() } ?: pages.minOf { it.range.from }
@@ -2091,7 +2201,7 @@ fun mergeUsagePageSnapshots(
         pricesAsOf = pricesAsOf,
     )
 
-    val mergedRange = DayRange(
+    val mergedRange = targetRange ?: DayRange(
         from = pages.minOf { it.range.from },
         to = pages.maxOf { it.range.to },
     )

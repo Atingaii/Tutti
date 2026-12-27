@@ -69,6 +69,7 @@ import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.ThemeBackgroundLayer
 import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.DropdownMenu
 import cn.sparkon.tutti.ui.common.DustKey
@@ -77,11 +78,15 @@ import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuTag
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.LocalDustCoordinator
 import cn.sparkon.tutti.ui.common.DashedFolderMark
 import cn.sparkon.tutti.ui.common.ProjectIconMark
+import cn.sparkon.tutti.ui.common.SessionIdCopyActions
 import cn.sparkon.tutti.ui.common.SwipeRevealRow
 import cn.sparkon.tutti.ui.common.SwipeRowAction
+import cn.sparkon.tutti.ui.common.swipeRevealSemantics
+import cn.sparkon.tutti.ui.common.copySessionIdToClipboard
 import cn.sparkon.tutti.ui.common.dustAnchor
 import cn.sparkon.tutti.ui.home.SessionAgentBubble
 import cn.sparkon.tutti.ui.home.displayTitle
@@ -92,6 +97,7 @@ import sh.kettu.kit.model.ArchivedDateBucket
 import sh.kettu.kit.model.ArchivedDateGroup
 import sh.kettu.kit.model.ArchivedProjectFilter
 import sh.kettu.kit.model.ArchivedSessionsModel
+import sh.kettu.kit.model.KettuThemeBackgroundRegion
 import sh.kettu.kit.model.SessionSummary
 
 /**
@@ -238,12 +244,12 @@ fun ArchivedSessionsRedesignScreen(
             .fillMaxSize()
             .background(colors.app),
     ) {
+        ThemeBackgroundLayer(region = KettuThemeBackgroundRegion.WINDOW)
         Column(modifier = Modifier.fillMaxSize()) {
             // Top bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(colors.app)
                     .topSafeInsetPadding(),
             ) {
                 Row(
@@ -585,8 +591,12 @@ fun ArchivedSessionsRedesignScreen(
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = if (selecting) 104.dp else 28.dp),
                 ) {
-                    groups.forEach { group: ArchivedDateGroup ->
-                        item(key = "grp_${group.bucket}") {
+                    val uniqueGroups = LazyListKeyUtils.deduplicateAcrossSections(
+                        sections = groups.map { it.bucket to it.sessions },
+                        keyOf = { it.id },
+                    )
+                    uniqueGroups.forEach { (bucket, groupSessions) ->
+                        item(key = "grp_$bucket") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -594,19 +604,19 @@ fun ArchivedSessionsRedesignScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = archivedBucketTitle(group.bucket),
+                                    text = archivedBucketTitle(bucket),
                                     style = KettuType.section.copy(fontSize = 14.sp),
                                     color = colors.ink2,
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = group.sessions.size.toString(),
+                                    text = groupSessions.size.toString(),
                                     style = KettuType.facts,
                                     color = colors.ink3,
                                 )
                                 Spacer(modifier = Modifier.weight(1f))
                                 if (selecting) {
-                                    val groupIds = group.sessions.map { it.id }.toSet()
+                                    val groupIds = groupSessions.map { it.id }.toSet()
                                     val allInGroup = groupIds.all { it in selectedIds }
                                     Text(
                                         text = if (allInGroup) KettuStrings.t("Deselect") else KettuStrings.t("Select"),
@@ -628,8 +638,8 @@ fun ArchivedSessionsRedesignScreen(
                         }
 
                         itemsIndexed(
-                            items = group.sessions,
-                            key = { _, s -> s.id },
+                            items = groupSessions,
+                            key = { _, s -> "arch_${bucket}_${s.id}" },
                         ) { idx, summary ->
                             val isSelected = summary.id in selectedIds
                             ArchivedSessionRowItem(
@@ -654,6 +664,9 @@ fun ArchivedSessionsRedesignScreen(
                                 },
                                 onRestore = { restoreSessions(listOf(summary.id)) },
                                 onDelete = { deletingOne = summary },
+                                onCopySessionId = SessionIdCopyActions.sessionIdToCopy(summary)?.let { sid ->
+                                    { copySessionIdToClipboard(context = context, app = app, sessionId = sid) }
+                                },
                                 onStartSelect = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selecting = true
@@ -858,6 +871,7 @@ private fun ArchivedSessionRowItem(
     onTap: () -> Unit,
     onRestore: () -> Unit,
     onDelete: () -> Unit,
+    onCopySessionId: (() -> Unit)?,
     onStartSelect: () -> Unit,
 ) {
     val colors = Palette.colors
@@ -895,13 +909,14 @@ private fun ArchivedSessionRowItem(
             onOpenedKeyChange = onOpenedSwipeKeyChange,
             trailingActions = trailingSwipe,
             contentBackground = colors.app,
-            idleBackground = colors.app,
+            idleBackground = Color.Transparent,
             modifier = Modifier.dustAnchor(key = dustKey, part = DustPart.Primary, background = colors.app),
         ) { isRevealed, close ->
             Box {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .swipeRevealSemantics()
                         .combinedClickable(
                             onClick = {
                                 if (isRevealed || openedSwipeKey != null) {
@@ -1049,6 +1064,16 @@ private fun ArchivedSessionRowItem(
                             onStartSelect()
                         },
                     )
+                    if (onCopySessionId != null) {
+                        DropdownMenuItem(
+                            text = { Text(KettuStrings.t("Copy session ID"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.ink) },
+                            leadingIcon = { KettuIconView(icon = KettuIcon.Copy, size = 16.dp, tint = colors.ink) },
+                            onClick = {
+                                menuOpen = false
+                                onCopySessionId()
+                            },
+                        )
+                    }
                     HorizontalDivider(thickness = 0.5.dp, color = colors.line)
                     DropdownMenuItem(
                         text = { Text(KettuStrings.t("Delete…"), style = KettuType.rowTitle.copy(fontSize = 14.5.sp), color = colors.danger) },

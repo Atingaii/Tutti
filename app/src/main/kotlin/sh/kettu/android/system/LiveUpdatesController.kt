@@ -23,7 +23,10 @@ import cn.sparkon.tutti.app.MainActivity
 import cn.sparkon.tutti.theme.DarkKettuColors
 import cn.sparkon.tutti.theme.KettuColors
 import cn.sparkon.tutti.theme.LightKettuColors
+import cn.sparkon.tutti.ui.requests.saysRequestWhole
+import cn.sparkon.tutti.ui.requests.visibleRequestLine
 import sh.kettu.kit.model.PlanItem
+import sh.kettu.kit.model.PlanProgress
 
 /**
  * Renders Android 16+ (API 36) standard Promoted Ongoing Live Updates (`POST_PROMOTED_NOTIFICATIONS`
@@ -99,9 +102,12 @@ class LiveUpdatesController(
         val isHeterogeneous: Boolean,
         val title: String,
         val body: String,
+        val expandedBody: String,
         val subText: String?,
         val chipText: String?,
         val planSignature: String?,
+        val progressBarSpec: LiveProgressBarSpec?,
+        val terminalBarSpec: LiveTerminalBarSpec?,
         val activeSignature: String,
         val allowOnceSignature: String?,
         val requireBiometricForAllow: Boolean,
@@ -109,6 +115,7 @@ class LiveUpdatesController(
         val tapTarget: LiveTapTarget?,
         val localeTag: String,
         val isDark: Boolean,
+        val appIcon: KettuAppIcon,
     )
 
     private val iconRasterizer = LiveUpdateIconRasterizer(context)
@@ -138,6 +145,7 @@ class LiveUpdatesController(
         state: LiveUpdateState,
         enabled: Boolean,
         hasPermission: Boolean,
+        appIcon: KettuAppIcon,
         nowMs: Long = System.currentTimeMillis(),
     ) {
         if (!supportsPromotedLiveUpdates()) return
@@ -152,6 +160,12 @@ class LiveUpdatesController(
         val palette = if (isDark) DarkKettuColors else LightKettuColors
         val content = buildContent(state, nowMs)
         val planSig = LiveUpdateReducer.planSignature(state.leadPlan, state.leadPlanItems)
+        val activeProgressSpec = if (state.isActive && resolveLiveActiveNotificationStyle(state) == LiveActiveNotificationStyle.PROGRESS) {
+            resolveLiveProgressBarSpec(state)
+        } else {
+            null
+        }
+        val terminalBarSpec = if (!state.isActive) resolveTerminalProgressBarSpec(state) else null
         val activeSig = "${state.waitingSessionCount}:${state.waitingRequestCount}:${state.runningSessionCount}:${state.totalActiveCount}"
         val allowOnceSig = buildString {
             append(state.leadAllowOnce?.let { "${it.requestId}:${it.optionId}" }.orEmpty())
@@ -167,9 +181,12 @@ class LiveUpdatesController(
             isHeterogeneous = state.isHeterogeneous,
             title = content.title,
             body = content.body,
+            expandedBody = content.expandedBody,
             subText = content.subText,
             chipText = content.chipText,
             planSignature = planSig,
+            progressBarSpec = activeProgressSpec,
+            terminalBarSpec = terminalBarSpec,
             activeSignature = activeSig,
             allowOnceSignature = allowOnceSig,
             requireBiometricForAllow = state.requireBiometricForAllow,
@@ -177,6 +194,7 @@ class LiveUpdatesController(
             tapTarget = state.tapTarget,
             localeTag = if (KettuStrings.isChinese()) "zh" else "en",
             isDark = isDark,
+            appIcon = appIcon,
         )
 
         val (shouldPost, maintenancePlan) = synchronized(lock) {
@@ -213,7 +231,7 @@ class LiveUpdatesController(
             } else {
                 state.expiresAtMs?.let { (it - nowMs).coerceAtLeast(1_000L) }
             }
-            val notification = buildPromotedNotification(state, content, palette, isDark, nowMs, timeoutMs)
+            val notification = buildPromotedNotification(state, content, palette, isDark, appIcon, nowMs, timeoutMs)
             // 从活跃态切换到 DONE / ERROR 瞬态前先解除前台服务挂靠，避免系统强制保留 FLAG_FOREGROUND_SERVICE 阻塞划走与自动超时退场
             if (!state.isActive) {
                 KettuKeepAliveService.detachIfUsing(LIVE_PROMOTED_NOTIFICATION_ID)
@@ -285,27 +303,36 @@ class LiveUpdatesController(
         content: LiveUpdateRenderedContent,
         palette: KettuColors,
         isDark: Boolean,
+        appIcon: KettuAppIcon,
         nowMs: Long,
         timeoutAfterMs: Long?,
     ): Notification {
-        // Lead-session-first card: always display the lead session's harness mark unless redacted,
-        // so the icon matches the card's title and progress bar without duplicate icons on the track.
-        val useBrandFallback = state.redacted
+        // Fall back to Kettu's brand mark when redacted or when multiple heterogeneous harnesses
+        // are active concurrently.
+        val useBrandFallback = shouldUseBrandIconFallback(state)
         val contentPi = buildTapPendingIntent(state.tapTarget)
         val accentColor = accentColorFor(state.phase, palette)
 
+        val activeProgressSpec = if (state.isActive && resolveLiveActiveNotificationStyle(state) == LiveActiveNotificationStyle.PROGRESS) {
+            resolveLiveProgressBarSpec(state)
+        } else {
+            null
+        }
+        val terminalBarSpec = if (!state.isActive) resolveTerminalProgressBarSpec(state) else null
+        val hasProgressBar = activeProgressSpec != null || terminalBarSpec != null
+
         val builder = Notification.Builder(context, CHANNEL_LIVE_PROMOTED)
             .setSmallIcon(iconRasterizer.smallIcon(state.leadAgentId, useBrandFallback))
-            .setLargeIcon(iconRasterizer.largeIcon(state.leadAgentId, useBrandFallback, isDark))
+            .setLargeIcon(iconRasterizer.largeIcon(state.leadAgentId, useBrandFallback, isDark, appIcon))
             .setContentTitle(content.title.ifBlank { KettuStrings.t("Kettu") })
             .setContentText(content.body)
-            // D5：活跃态（WAITING/RUNNING）锁定常驻以维持流体云胶囊；瞬态（DONE/ERROR）解除常驻支持随时左滑关闭
+            // Keep active cards ongoing so the promoted status chip stays up; allow dismissing terminal cards.
             .setOngoing(state.isActive)
             .setAutoCancel(!state.isActive)
             .setColorized(false)
             .setOnlyAlertOnce(true)
             .setColor(accentColor)
-            .setCategory(if (state.isActive) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
+            .setCategory(if (hasProgressBar) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
             .setContentIntent(contentPi)
 
         // 仅活跃持续任务请求提升为系统 Promoted Ongoing 流体云胶囊，避免非 ongoing 瞬态卡被降级锁定
@@ -323,24 +350,32 @@ class LiveUpdatesController(
             builder.setSubText(content.subText)
         }
 
-        val timestamp = if (state.isActive) {
-            state.startedAtMs.takeIf { it > 0L } ?: nowMs
+        val timestamp = if (showsLiveClock(state)) {
+            state.startedAtMs.takeIf { it > 0L }?.coerceAtMost(nowMs) ?: nowMs
         } else {
             state.endedAtMs?.takeIf { it > 0L } ?: nowMs
         }
         builder
             .setWhen(timestamp)
             .setShowWhen(true)
-            .setUsesChronometer(state.isActive)
+            .setUsesChronometer(showsLiveClock(state))
 
-        // D5：活跃态使用分段/不确定 ProgressStyle 并附加系统级超时租约兜底；完成与限额瞬态使用满格绿/红 ProgressStyle，普通错误用 BigTextStyle
+        // Only attach ProgressStyle when there is displayable step progress; otherwise use
+        // promotable BigTextStyle so Android never renders an empty progress track.
         if (state.isActive) {
-            builder.setStyle(buildActiveProgressStyle(state, palette))
+            if (activeProgressSpec != null) {
+                builder.setStyle(buildActiveProgressStyle(activeProgressSpec, state.phase, palette))
+            } else {
+                builder.setStyle(Notification.BigTextStyle().bigText(content.expandedBody))
+            }
             if (timeoutAfterMs != null) {
                 builder.setTimeoutAfter(timeoutAfterMs)
             }
+            if (state.phase == LiveUpdatePhase.BACKGROUND) {
+                builder.setDeleteIntent(buildDismissPendingIntent(state.leadKey))
+            }
         } else {
-            when (resolveTerminalProgressBarSpec(state)) {
+            when (terminalBarSpec) {
                 LiveTerminalBarSpec.FullSuccess -> {
                     builder.setStyle(
                         Notification.ProgressStyle()
@@ -348,17 +383,6 @@ class LiveUpdatesController(
                             .addProgressSegment(
                                 Notification.ProgressStyle.Segment(SEGMENT_UNIT)
                                     .setColor(palette.ok.toArgb()),
-                            )
-                            .setProgress(SEGMENT_UNIT),
-                    )
-                }
-                LiveTerminalBarSpec.FullLimitDanger -> {
-                    builder.setStyle(
-                        Notification.ProgressStyle()
-                            .setStyledByProgress(false)
-                            .addProgressSegment(
-                                Notification.ProgressStyle.Segment(SEGMENT_UNIT)
-                                    .setColor(palette.dangerStrong.toArgb()),
                             )
                             .setProgress(SEGMENT_UNIT),
                     )
@@ -373,8 +397,8 @@ class LiveUpdatesController(
             builder.setDeleteIntent(buildDismissPendingIntent(state.leadKey))
         }
 
-        // D3 & D5：按状态与安全开关挂载流体云展开卡原生操作按钮
-        applyNotificationActions(builder, resolveLiveNotificationActions(state))
+        // Attach expanded Live Update / Fluid Cloud notification actions based on phase and safety guards.
+        applyNotificationActions(builder, state, resolveLiveNotificationActions(state))
 
         // 锁屏隐私控制：开启隐藏敏感内容时使用 VISIBILITY_PRIVATE + 脱敏 publicVersion（绝不挂审批按钮）
         if (state.redacted) {
@@ -387,7 +411,7 @@ class LiveUpdatesController(
                 .setContentIntent(contentPi)
                 .setWhen(timestamp)
                 .setShowWhen(true)
-                .setUsesChronometer(state.isActive)
+                .setUsesChronometer(showsLiveClock(state))
                 .build()
             builder
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -399,10 +423,11 @@ class LiveUpdatesController(
         return builder.build()
     }
 
-    /** 将纯逻辑解析出的通知动作规格转换为 Android 原生 [Notification.Action] 并挂到展开卡片。 */
+    /** Converts pure notification action specs into native Android [Notification.Action] buttons. */
     @RequiresApi(Build.VERSION_CODES.BAKLAVA)
     private fun applyNotificationActions(
         builder: Notification.Builder,
+        state: LiveUpdateState,
         spec: LiveNotificationActionsSpec,
     ) {
         when (spec) {
@@ -462,7 +487,7 @@ class LiveUpdatesController(
             LiveNotificationActionsSpec.OpenOverview -> {
                 val overviewPi = buildTapPendingIntent(LiveTapTarget.Overview, OVERVIEW_ACTION_REQUEST_CODE)
                 builder.addAction(
-                    Notification.Action.Builder(null, KettuStrings.t("View all requests"), overviewPi).build(),
+                    Notification.Action.Builder(null, resolveOverviewActionLabel(state), overviewPi).build(),
                 )
             }
             is LiveNotificationActionsSpec.DismissTransient -> {
@@ -476,17 +501,17 @@ class LiveUpdatesController(
 
     @RequiresApi(Build.VERSION_CODES.BAKLAVA)
     private fun buildActiveProgressStyle(
-        state: LiveUpdateState,
+        spec: LiveProgressBarSpec,
+        phase: LiveUpdatePhase,
         palette: KettuColors,
     ): Notification.ProgressStyle {
-        // D4：WAITING 语义强调色统一采用 Kettu 狐狸橙（attDot），与桌面端与 iOS 灵动岛完全一致
         val waitingColor = palette.attDot.toArgb()
         val runningColor = palette.control.toArgb()
         val completedColor = palette.ok.toArgb()
         val pendingColor = palette.track.toArgb()
-        val activeColor = if (state.phase == LiveUpdatePhase.WAITING) waitingColor else runningColor
+        val activeColor = if (phase == LiveUpdatePhase.WAITING) waitingColor else runningColor
 
-        return when (val spec = resolveLiveProgressBarSpec(state)) {
+        return when (spec) {
             is LiveProgressBarSpec.Segmented -> {
                 val style = Notification.ProgressStyle()
                     .setStyledByProgress(false)
@@ -513,10 +538,6 @@ class LiveUpdatesController(
                     .addProgressSegment(Notification.ProgressStyle.Segment(spec.total).setColor(activeColor))
                     .setProgress(spec.done)
             }
-            LiveProgressBarSpec.Indeterminate -> {
-                Notification.ProgressStyle()
-                    .setProgressIndeterminate(true)
-            }
         }
     }
 
@@ -537,12 +558,7 @@ class LiveUpdatesController(
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
         }
-        return PendingIntent.getActivity(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        return openAppPendingIntent(context, requestCode, intent)
     }
 
     private fun buildDismissPendingIntent(leadKey: String?): PendingIntent {
@@ -671,10 +687,9 @@ internal sealed interface LiveNotificationActionsSpec {
     data class DismissTransient(val leadKey: String?) : LiveNotificationActionsSpec
 }
 
-/** 瞬态 DONE / LIMIT 卡片的满格进度条样式规格（纯 JVM 可单测）。 */
+/** Terminal progress bar style shown only when a completed turn had displayable step progress. */
 internal enum class LiveTerminalBarSpec {
     FullSuccess,
-    FullLimitDanger,
 }
 
 /** D4：统一解析流体云各生命周期语义强调色（WAITING 为狐狸橙 attDot）。 */
@@ -683,7 +698,54 @@ internal fun resolveLiveAccentColorArgb(phase: LiveUpdatePhase, palette: KettuCo
     LiveUpdatePhase.RUNNING -> palette.control.toArgb()
     LiveUpdatePhase.DONE -> palette.ok.toArgb()
     LiveUpdatePhase.ERROR -> palette.dangerStrong.toArgb()
+    LiveUpdatePhase.BACKGROUND -> palette.ink3.toArgb()
     LiveUpdatePhase.IDLE -> palette.fox.toArgb()
+}
+
+/** Promotable Android 16 notification template selected for active Live Update states. */
+internal enum class LiveActiveNotificationStyle {
+    PROGRESS,
+    BIG_TEXT,
+}
+
+/** Whether the card counts the time up: only while an agent is at work or asks for something. */
+internal fun showsLiveClock(state: LiveUpdateState): Boolean =
+    state.isActive && state.phase != LiveUpdatePhase.BACKGROUND
+
+/**
+ * Selects ProgressStyle only for a single active session that has displayable step progress and
+ * does not need BigTextStyle for multi-session lists, background-only waits, or full Allow once
+ * approval text. Falls back to promotable BigTextStyle whenever there is no progress to display.
+ */
+internal fun resolveLiveActiveNotificationStyle(state: LiveUpdateState): LiveActiveNotificationStyle =
+    if (
+        state.isMultiAgent ||
+        state.phase == LiveUpdatePhase.BACKGROUND ||
+        offersLiveAllowOnce(state) ||
+        resolveLiveProgressBarSpec(state) == null
+    ) {
+        LiveActiveNotificationStyle.BIG_TEXT
+    } else {
+        LiveActiveNotificationStyle.PROGRESS
+    }
+
+private fun offersLiveAllowOnce(state: LiveUpdateState): Boolean =
+    (resolveLiveNotificationActions(state) as? LiveNotificationActionsSpec.Approval)?.allowOnceEnabled == true
+
+/** Whether the opened card has the whole text of the request its Allow once would answer. */
+private fun showsLeadRequestWhole(state: LiveUpdateState): Boolean {
+    val summary = state.leadApprovalSummary?.trim() ?: return false
+    return saysRequestWhole(summary) && summary in buildLiveUpdateContent(state, nowMs = 0L).expandedBody
+}
+
+/** Returns true when the notification icon should fall back to Kettu's brand mark. */
+internal fun shouldUseBrandIconFallback(state: LiveUpdateState): Boolean =
+    state.redacted || state.isHeterogeneous
+
+/** Resolves the localized label for the Open Overview notification action button. */
+internal fun resolveOverviewActionLabel(state: LiveUpdateState): String = when {
+    state.phase == LiveUpdatePhase.WAITING && state.waitingRequestCount > 1 -> KettuStrings.t("View all requests")
+    else -> KettuStrings.t("Open overview")
 }
 
 /** Resolves expanded Live Update / Fluid Cloud notification actions (Deny first, then Allow once / Open). */
@@ -708,28 +770,44 @@ internal fun resolveLiveNotificationActions(state: LiveUpdateState): LiveNotific
                 sessionId = state.leadSessionId,
                 requestId = state.leadAllowOnce.requestId,
                 optionId = state.leadAllowOnce.optionId,
-                allowOnceEnabled = !state.requireBiometricForAllow,
-                openActionEnabled = state.requireBiometricForAllow,
+                allowOnceEnabled = !state.requireBiometricForAllow && showsLeadRequestWhole(state),
+                openActionEnabled = state.requireBiometricForAllow || !showsLeadRequestWhole(state),
                 openOverviewEnabled = state.waitingRequestCount > 1,
             )
-        state.waitingRequestCount > 1 -> LiveNotificationActionsSpec.OpenOverview
+        // Allow once was withheld, or this is a question: the session has the rest.
+        state.leadDenyRequestId != null &&
+            !state.leadHostId.isNullOrBlank() &&
+            !state.leadSessionId.isNullOrBlank() -> LiveNotificationActionsSpec.Approval(
+                hostId = state.leadHostId,
+                sessionId = state.leadSessionId,
+                requestId = "",
+                allowOnceEnabled = false,
+                openActionEnabled = true,
+                openOverviewEnabled = state.waitingRequestCount > 1,
+            )
+        state.waitingRequestCount > 1 || state.isMultiAgent -> LiveNotificationActionsSpec.OpenOverview
         else -> LiveNotificationActionsSpec.None
     }
     LiveUpdatePhase.DONE,
     LiveUpdatePhase.ERROR,
+    LiveUpdatePhase.BACKGROUND,
     -> LiveNotificationActionsSpec.DismissTransient(leadKey = state.leadKey)
-    LiveUpdatePhase.RUNNING,
-    LiveUpdatePhase.IDLE,
-    -> LiveNotificationActionsSpec.None
+    LiveUpdatePhase.RUNNING -> if (!state.redacted && state.isMultiAgent) {
+        LiveNotificationActionsSpec.OpenOverview
+    } else {
+        LiveNotificationActionsSpec.None
+    }
+    LiveUpdatePhase.IDLE -> LiveNotificationActionsSpec.None
 }
 
-/** D5：决定瞬态完成/限额卡片是否展示满格进度条（普通错误返回 null 使用 BigTextStyle）。 */
+/** Shows a completed progress bar only on unredacted DONE cards that carry multi-step progress. */
 internal fun resolveTerminalProgressBarSpec(state: LiveUpdateState): LiveTerminalBarSpec? = when (state.phase) {
-    LiveUpdatePhase.DONE -> LiveTerminalBarSpec.FullSuccess
-    LiveUpdatePhase.ERROR -> if (state.limitResetsAtMs != null || !state.limitLabel.isNullOrBlank()) {
-        LiveTerminalBarSpec.FullLimitDanger
-    } else {
-        null
+    LiveUpdatePhase.DONE -> {
+        val hasStepProgress = !state.redacted && (
+            state.leadPlanItems.size >= 2 ||
+                (state.leadPlan != null && state.leadPlan.total >= 2)
+            )
+        if (hasStepProgress) LiveTerminalBarSpec.FullSuccess else null
     }
     else -> null
 }
@@ -752,18 +830,91 @@ internal sealed interface LiveProgressBarSpec {
         val total: Int,
         val done: Int,
     ) : LiveProgressBarSpec
-
-    data object Indeterminate : LiveProgressBarSpec
 }
 
 /**
- * Resolves the lead-session-first notification copy matching iOS Live Activity structure:
- * - Always leads with the highest-priority session's title and current step/request detail rather
- *   than concatenating truncated multi-session titles into one noisy line.
- * - Surfaces extra concurrent activity quietly in `subText` (e.g. `friendMac · +1 running`).
+ * Single source of truth for an active (in-progress) multi-step plan's 1-based current step.
+ * Shared across the collapsed capsule chip, expanded single-session body, multi-session bullet
+ * lines, and Settings preview card so every surface reports the exact same `N/M` step number
+ * (matching iOS Live Activity and the in-app PlanStrip).
+ */
+internal data class LiveActivePlanStep(
+    /** 1-based current step number (`1..total`). */
+    val stepNumber: Int,
+    /** Total number of steps (`>= 1`). */
+    val total: Int,
+    /** Sanitized single-line description of the active step, or null when unavailable. */
+    val stepText: String?,
+) {
+    /** Compact `N/M` ratio (e.g. `5/6`) used by the collapsed capsule chip and multi-session lines. */
+    val ratioLabel: String get() = "$stepNumber/$total"
+}
+
+/**
+ * Resolves the 1-based current step for an in-progress plan, or returns null when there is no
+ * active incomplete plan (`plan == null`, `total <= 0`, or `done >= total`).
+ */
+internal fun resolveLiveActivePlanStep(
+    plan: PlanProgress?,
+    planItems: List<PlanItem> = emptyList(),
+): LiveActivePlanStep? {
+    if (plan == null || plan.total <= 0) return null
+    val safeDone = plan.done.coerceAtLeast(0)
+    if (safeDone >= plan.total) return null
+
+    val inProgressItemIndex = planItems
+        .takeIf { it.size == plan.total }
+        ?.indexOfFirst { it.status == PlanItem.Status.IN_PROGRESS }
+        ?.takeIf { it >= 0 }
+
+    val currentIndex = plan.current?.index?.takeIf { it in 0 until plan.total }
+        ?: inProgressItemIndex
+    val stepNumber = if (currentIndex != null) {
+        (currentIndex + 1).coerceIn(1, plan.total)
+    } else {
+        (safeDone + 1).coerceIn(1, plan.total)
+    }
+
+    val rawStepText = plan.current?.text?.takeIf { it.isNotBlank() }
+        ?: inProgressItemIndex?.let { planItems[it].content.takeIf { text -> text.isNotBlank() } }
+        ?: planItems.firstOrNull { it.status == PlanItem.Status.IN_PROGRESS }?.content?.takeIf { it.isNotBlank() }
+
+    return LiveActivePlanStep(
+        stepNumber = stepNumber,
+        total = plan.total,
+        stepText = rawStepText?.let { LiveUpdateMarkdown.cleanSingleLine(it, 96) }?.takeIf { it.isNotBlank() },
+    )
+}
+
+/** Formats an active plan step for single-session expanded notification body copy. */
+internal fun formatLiveActivePlanStepBody(activeStep: LiveActivePlanStep): String =
+    if (!activeStep.stepText.isNullOrBlank()) {
+        KettuStrings.tf(
+            "Step %lld/%lld · %@",
+            activeStep.stepNumber,
+            activeStep.total,
+            activeStep.stepText,
+        )
+    } else {
+        KettuStrings.tf(
+            "Step %lld/%lld",
+            activeStep.stepNumber,
+            activeStep.total,
+        )
+    }
+
+/**
+ * Resolves notification copy for Android 16 / Fluid Cloud Live Updates:
+ * - Single active session: leads with the session title, step/request detail, and ProgressStyle bar.
+ * - 2+ concurrent active sessions: shows explicit aggregate counts in the title and capsule chip,
+ *   surfaces active sessions in the collapsed summary, and lists up to
+ *   [LiveUpdateReducer.MAX_ACTIVE_SUMMARY_ITEMS] active sessions plus an overflow count line in
+ *   `expandedBody` for BigTextStyle rendering.
+ * - Lock screen redacted mode: displays only aggregate counts and guidance copy without leaking
+ *   session titles, plans, or approval details.
  */
 internal fun buildLiveUpdateContent(state: LiveUpdateState, nowMs: Long): LiveUpdateRenderedContent {
-    val hostName = state.leadHostName.orEmpty().ifBlank { KettuStrings.t("Kettu") }
+    val hostName = LiveUpdateMarkdown.cleanSingleLine(state.leadHostName, 48).ifBlank { KettuStrings.t("Kettu") }
     val chip = buildLiveShortCriticalChip(state, nowMs)
     val redactedTitle = buildLiveRedactedTitle(state, hostName)
     val redactedBody = buildLiveRedactedBody(state, nowMs)
@@ -773,86 +924,122 @@ internal fun buildLiveUpdateContent(state: LiveUpdateState, nowMs: Long): LiveUp
             title = redactedTitle,
             body = redactedBody,
             expandedBody = redactedBody,
-            subText = if (state.totalActiveCount >= 2) {
-                KettuStrings.tf("+%lld running", (state.totalActiveCount - 1).coerceAtLeast(1))
-            } else {
-                null
-            },
+            subText = null,
             chipText = chip,
             redactedTitle = redactedTitle,
             redactedBody = redactedBody,
         )
     }
 
-    val sessionTitle = state.leadTitle.orEmpty().ifBlank { KettuStrings.t("Untitled session") }
-    val agentLabel = state.leadAgentName?.takeIf { it.isNotBlank() }
-    val extraActive = (state.totalActiveCount - 1).coerceAtLeast(0)
-    val subText = if (state.isActive && extraActive > 0) {
-        listOfNotNull(
-            state.leadHostName?.takeIf { it.isNotBlank() },
-            KettuStrings.tf("+%lld running", extraActive),
-        ).joinToString(" · ").ifBlank { null }
-    } else {
-        listOfNotNull(
-            agentLabel,
-            state.leadHostName?.takeIf { it.isNotBlank() },
-        ).joinToString(" · ").ifBlank { null }
+    val sessionTitle = LiveUpdateMarkdown.cleanSingleLine(state.leadTitle, 120)
+        .ifBlank { KettuStrings.t("Untitled session") }
+    val agentLabel = LiveUpdateMarkdown.cleanSingleLine(state.leadAgentName, 32).takeIf { it.isNotBlank() }
+    val distinctHosts = state.activeItems
+        .mapNotNull { LiveUpdateMarkdown.cleanSingleLine(it.hostName, 48).takeIf { name -> name.isNotBlank() } }
+        .distinct()
+    val hostSummary = when {
+        state.isMultiAgent && distinctHosts.size > 1 -> KettuStrings.tf("%lld computers", distinctHosts.size)
+        state.isMultiAgent && distinctHosts.size == 1 -> distinctHosts[0]
+        else -> LiveUpdateMarkdown.cleanSingleLine(state.leadHostName, 48).takeIf { it.isNotBlank() }
     }
+    val subText = listOfNotNull(
+        agentLabel.takeIf { !state.isHeterogeneous },
+        hostSummary,
+    ).joinToString(" · ").ifBlank { null }
 
     return when (state.phase) {
         LiveUpdatePhase.WAITING -> {
-            val detail = state.leadApprovalSummary?.takeIf { it.isNotBlank() }
-                ?: state.leadDescription?.takeIf { it.isNotBlank() }
+            val request = state.leadApprovalSummary?.takeIf { it.isNotBlank() }?.let(::visibleRequestLine)
+            val detail = state.leadDescription?.takeIf { it.isNotBlank() }
                 ?: state.leadPlan?.current?.text?.takeIf { it.isNotBlank() }
                 ?: state.leadUserPrompt?.takeIf { it.isNotBlank() }
                 ?: KettuStrings.t("Waiting for approval")
-            val cleanDetail = LiveUpdateMarkdown.cleanSingleLine(detail, 140)
-            val title = if (state.waitingRequestCount > 1) {
-                KettuStrings.tf("%lld need you", state.waitingRequestCount)
+            val cleanDetail = request ?: LiveUpdateMarkdown.cleanSingleLine(detail, 140)
+            // The title gives way so that the request is not the part that gets cut.
+            val shortTitle = LiveUpdateMarkdown.cleanSingleLine(sessionTitle, 56)
+            if (state.isMultiAgent) {
+                val title = buildMultiSessionTitle(state)
+                val fallbackBody = "$shortTitle · $cleanDetail"
+                val body = if (request != null) fallbackBody else buildMultiSessionCollapsedBody(state, fallbackBody)
+                val expandedBody = buildMultiSessionExpandedBody(state, fallbackBody)
+                LiveUpdateRenderedContent(
+                    title = title,
+                    body = body,
+                    expandedBody = expandedBody,
+                    subText = subText,
+                    chipText = chip,
+                    redactedTitle = redactedTitle,
+                    redactedBody = redactedBody,
+                )
             } else {
-                sessionTitle
+                val title = if (state.waitingRequestCount > 1) {
+                    KettuStrings.tf("%lld need you", state.waitingRequestCount)
+                } else {
+                    sessionTitle
+                }
+                val body = if (state.waitingRequestCount > 1) {
+                    "$shortTitle · $cleanDetail"
+                } else {
+                    cleanDetail
+                }
+                LiveUpdateRenderedContent(
+                    title = title,
+                    body = body,
+                    expandedBody = body,
+                    subText = subText,
+                    chipText = chip,
+                    redactedTitle = redactedTitle,
+                    redactedBody = redactedBody,
+                )
             }
-            val body = if (state.waitingRequestCount > 1) {
-                LiveUpdateMarkdown.cleanSingleLine("$sessionTitle · $cleanDetail", 140)
-            } else {
-                cleanDetail
-            }
-            LiveUpdateRenderedContent(
-                title = title,
-                body = body,
-                expandedBody = body,
-                subText = subText,
-                chipText = chip,
-                redactedTitle = redactedTitle,
-                redactedBody = redactedBody,
-            )
         }
 
         LiveUpdatePhase.RUNNING -> {
-            val plan = state.leadPlan
-            val hasActivePlan = plan != null && plan.total > 0 && plan.done < plan.total
-            val currentStepText = plan?.current?.text?.takeIf { it.isNotBlank() }
-                ?: state.leadPlanItems.firstOrNull { it.status == PlanItem.Status.IN_PROGRESS }?.content
-            val body = when {
-                hasActivePlan && !currentStepText.isNullOrBlank() ->
-                    KettuStrings.tf(
-                        "Step %lld/%lld · %@",
-                        (plan.done + 1).coerceAtMost(plan.total),
-                        plan.total,
-                        LiveUpdateMarkdown.cleanSingleLine(currentStepText, 96),
-                    )
-                hasActivePlan ->
-                    KettuStrings.tf("%lld/%lld steps", plan.done, plan.total)
+            val activeStep = resolveLiveActivePlanStep(state.leadPlan, state.leadPlanItems)
+            val singleBody = when {
+                activeStep != null ->
+                    formatLiveActivePlanStepBody(activeStep)
                 !state.leadUserPrompt.isNullOrBlank() ->
                     LiveUpdateMarkdown.cleanSingleLine(state.leadUserPrompt, 140)
                 !state.leadDescription.isNullOrBlank() ->
                     LiveUpdateMarkdown.cleanSingleLine(state.leadDescription, 140)
                 else -> KettuStrings.t("Working…")
             }
+            if (state.isMultiAgent) {
+                val title = buildMultiSessionTitle(state)
+                val fallbackBody = LiveUpdateMarkdown.cleanSingleLine("$sessionTitle · $singleBody", 140)
+                val body = buildMultiSessionCollapsedBody(state, fallbackBody)
+                val expandedBody = buildMultiSessionExpandedBody(state, fallbackBody)
+                LiveUpdateRenderedContent(
+                    title = title,
+                    body = body,
+                    expandedBody = expandedBody,
+                    subText = subText,
+                    chipText = chip,
+                    redactedTitle = redactedTitle,
+                    redactedBody = redactedBody,
+                )
+            } else {
+                LiveUpdateRenderedContent(
+                    title = sessionTitle,
+                    body = singleBody,
+                    expandedBody = singleBody,
+                    subText = subText,
+                    chipText = chip,
+                    redactedTitle = redactedTitle,
+                    redactedBody = redactedBody,
+                )
+            }
+        }
+
+        LiveUpdatePhase.BACKGROUND -> {
+            val words = BackgroundWords.card(state)
+            val reply = state.leadReplySummary?.let { LiveUpdateMarkdown.cleanSingleLine(it, 200) }
+                ?.takeIf { it.isNotBlank() }
             LiveUpdateRenderedContent(
                 title = sessionTitle,
-                body = body,
-                expandedBody = body,
+                body = words,
+                expandedBody = listOfNotNull(words, reply).joinToString("\n"),
                 subText = subText,
                 chipText = chip,
                 redactedTitle = redactedTitle,
@@ -862,8 +1049,10 @@ internal fun buildLiveUpdateContent(state: LiveUpdateState, nowMs: Long): LiveUp
 
         LiveUpdatePhase.DONE -> {
             val summary = state.leadReplySummary?.takeIf { it.isNotBlank() }
+                ?.let { LiveUpdateMarkdown.cleanSingleLine(it, 200) }
+                ?.takeIf { it.isNotBlank() }
                 ?: state.leadPlan?.takeIf { it.total > 0 }?.let {
-                    KettuStrings.tf("Completed %lld/%lld steps", it.done, it.total)
+                    KettuStrings.tf("Completed %lld/%lld steps", it.done.coerceIn(0, it.total), it.total)
                 }
                 ?: KettuStrings.t("Turn finished")
             val expandedParts = buildList {
@@ -923,11 +1112,11 @@ internal fun buildLiveUpdateContent(state: LiveUpdateState, nowMs: Long): LiveUp
 
 /**
  * Resolves the active progress bar presentation from the lead session's real plan state.
- * Never fabricates full-color multi-session bars pinned at progress 0; falls back to native
- * indeterminate progress whenever no in-progress multi-step plan exists.
+ * Returns null whenever there is no displayable in-progress multi-step plan (including redacted
+ * lock-screen states) so the notification uses BigTextStyle without an empty progress bar.
  */
-internal fun resolveLiveProgressBarSpec(state: LiveUpdateState): LiveProgressBarSpec {
-    if (state.redacted) return LiveProgressBarSpec.Indeterminate
+internal fun resolveLiveProgressBarSpec(state: LiveUpdateState): LiveProgressBarSpec? {
+    if (state.redacted) return null
 
     val items = state.leadPlanItems
     if (items.size in 2..LiveUpdatesController.MAX_PLAN_SEGMENTS &&
@@ -975,7 +1164,7 @@ internal fun resolveLiveProgressBarSpec(state: LiveUpdateState): LiveProgressBar
         }
     }
 
-    return LiveProgressBarSpec.Indeterminate
+    return null
 }
 
 /**
@@ -989,16 +1178,21 @@ internal fun buildLiveShortCriticalChip(state: LiveUpdateState, nowMs: Long): St
         else -> KettuStrings.t("Needs OK")
     }
     LiveUpdatePhase.RUNNING -> {
-        val plan = state.leadPlan
+        val activeStep = if (!state.redacted) {
+            resolveLiveActivePlanStep(state.leadPlan, state.leadPlanItems)
+        } else {
+            null
+        }
         when {
-            !state.redacted && plan != null && plan.total > 0 && plan.done < plan.total ->
-                "${plan.done}/${plan.total}"
             state.totalActiveCount >= 2 ->
                 KettuStrings.tf("%lld run", state.totalActiveCount)
+            activeStep != null ->
+                activeStep.ratioLabel
             else ->
                 null
         }
     }
+    LiveUpdatePhase.BACKGROUND -> KettuStrings.t("Replied (live chip)")
     LiveUpdatePhase.DONE -> KettuStrings.t("Done")
     LiveUpdatePhase.ERROR -> {
         val shortCountdown = LiveUpdateReducer.formatShortLimitCountdown(state.limitResetsAtMs, nowMs)
@@ -1011,22 +1205,134 @@ internal fun buildLiveShortCriticalChip(state: LiveUpdateState, nowMs: Long): St
     LiveUpdatePhase.IDLE -> null
 }
 
+private fun buildMultiSessionTitle(state: LiveUpdateState): String = when (state.phase) {
+    LiveUpdatePhase.WAITING -> {
+        val waitingCount = state.waitingRequestCount.coerceAtLeast(state.waitingSessionCount).coerceAtLeast(1)
+        val runningCount = state.runningSessionCount.coerceAtLeast(0)
+        when {
+            runningCount > 0 && waitingCount <= 1 -> KettuStrings.tf("1 needs you · %lld running", runningCount)
+            runningCount > 0 -> KettuStrings.tf("%lld need you · %lld running", waitingCount, runningCount)
+            waitingCount <= 1 -> KettuStrings.t("1 needs you")
+            else -> KettuStrings.tf("%lld need you", waitingCount)
+        }
+    }
+    LiveUpdatePhase.RUNNING -> KettuStrings.tf("%lld sessions running", state.totalActiveCount.coerceAtLeast(2))
+    else -> LiveUpdateMarkdown.cleanSingleLine(state.leadHostName, 48).ifBlank { KettuStrings.t("Kettu") }
+}
+
+private fun formatCollapsedActiveItemLabel(item: LiveActiveSessionItem): String = if (item.redacted) {
+    LiveUpdateMarkdown.cleanSingleLine(item.hostName.ifBlank { KettuStrings.t("Kettu") }, 32)
+} else {
+    LiveUpdateMarkdown.cleanSingleLine(
+        item.title?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Untitled session"),
+        32,
+    )
+}
+
+private fun buildMultiSessionCollapsedBody(state: LiveUpdateState, fallbackBody: String): String {
+    if (state.activeItems.isEmpty()) return fallbackBody
+    val preview = state.activeItems.take(2)
+    val totalCount = maxOf(state.totalActiveCount, state.activeItems.size)
+    val overflow = (totalCount - preview.size).coerceAtLeast(0)
+    val parts = buildList {
+        preview.forEach { add(formatCollapsedActiveItemLabel(it)) }
+        if (overflow > 0) {
+            add(KettuStrings.tf("+%lld more", overflow))
+        }
+    }
+    return LiveUpdateMarkdown.cleanSingleLine(parts.joinToString(" · "), 140)
+}
+
+private fun formatExpandedActiveItemLine(
+    item: LiveActiveSessionItem,
+    state: LiveUpdateState,
+): String {
+    if (item.redacted) {
+        val itemHost = LiveUpdateMarkdown.cleanSingleLine(item.hostName.ifBlank { KettuStrings.t("Kettu") }, 40)
+        val status = when {
+            item.isWaiting && item.permissionCount > 1 -> KettuStrings.tf("%lld need you", item.permissionCount)
+            item.isWaiting -> KettuStrings.t("Waiting for approval")
+            else -> KettuStrings.t("Session running")
+        }
+        return "• $itemHost · $status"
+    }
+
+    val itemTitle = LiveUpdateMarkdown.cleanSingleLine(
+        item.title?.takeIf { it.isNotBlank() } ?: KettuStrings.t("Untitled session"),
+        56,
+    )
+    if (item.isWaiting) {
+        val leadSummary = if (item.key == state.leadKey) {
+            state.leadApprovalSummary?.takeIf { it.isNotBlank() }?.let(::visibleRequestLine)
+        } else {
+            null
+        }
+        val status = when {
+            item.permissionCount > 1 -> KettuStrings.tf("%lld need you", item.permissionCount)
+            leadSummary != null -> KettuStrings.t("Needs OK")
+            else -> KettuStrings.t("Waiting for approval")
+        }
+        return if (leadSummary != null) {
+            "• $itemTitle · $status · $leadSummary"
+        } else {
+            "• $itemTitle · $status"
+        }
+    }
+
+    val itemPlanItems = if (item.key == state.leadKey) state.leadPlanItems else emptyList()
+    val activeStep = resolveLiveActivePlanStep(item.plan, itemPlanItems)
+    return when {
+        activeStep != null && !activeStep.stepText.isNullOrBlank() ->
+            "• $itemTitle · ${activeStep.ratioLabel} · ${LiveUpdateMarkdown.cleanSingleLine(activeStep.stepText, 44)}"
+        activeStep != null ->
+            "• $itemTitle · ${activeStep.ratioLabel}"
+        else ->
+            "• $itemTitle · ${KettuStrings.t("Working…")}"
+    }
+}
+
+private fun buildMultiSessionExpandedBody(state: LiveUpdateState, fallbackBody: String): String {
+    if (state.activeItems.isEmpty()) return fallbackBody
+    val visible = state.activeItems.take(LiveUpdateReducer.MAX_ACTIVE_SUMMARY_ITEMS)
+    val totalCount = maxOf(state.totalActiveCount, state.activeItems.size)
+    val overflow = (totalCount - visible.size).coerceAtLeast(0)
+    val lines = buildList {
+        visible.forEach { add(formatExpandedActiveItemLine(it, state)) }
+        if (overflow > 0) {
+            add(KettuStrings.tf("+%lld more", overflow))
+        }
+    }
+    return lines.joinToString("\n")
+}
+
 private fun buildLiveRedactedTitle(state: LiveUpdateState, hostName: String): String = when (state.phase) {
-    LiveUpdatePhase.WAITING -> if (state.waitingRequestCount <= 1) {
+    LiveUpdatePhase.WAITING -> if (state.isMultiAgent) {
+        buildMultiSessionTitle(state)
+    } else if (state.waitingRequestCount <= 1) {
         KettuStrings.t("1 needs you")
     } else {
         KettuStrings.tf("%lld need you", state.waitingRequestCount)
     }
-    LiveUpdatePhase.RUNNING,
+    LiveUpdatePhase.RUNNING -> if (state.isMultiAgent) {
+        buildMultiSessionTitle(state)
+    } else {
+        hostName
+    }
     LiveUpdatePhase.DONE,
     LiveUpdatePhase.ERROR,
+    LiveUpdatePhase.BACKGROUND,
     LiveUpdatePhase.IDLE,
     -> hostName
 }
 
 private fun buildLiveRedactedBody(state: LiveUpdateState, nowMs: Long): String = when (state.phase) {
     LiveUpdatePhase.WAITING -> KettuStrings.t("Tap to answer in Kettu")
-    LiveUpdatePhase.RUNNING -> KettuStrings.t("Session running")
+    LiveUpdatePhase.RUNNING -> if (state.isMultiAgent) {
+        KettuStrings.t("Tap to view in Kettu")
+    } else {
+        KettuStrings.t("Session running")
+    }
+    LiveUpdatePhase.BACKGROUND -> BackgroundWords.card(state)
     LiveUpdatePhase.DONE -> KettuStrings.t("Turn finished")
     LiveUpdatePhase.ERROR -> {
         val countdown = LiveUpdateReducer.formatLimitCountdown(state.limitResetsAtMs, nowMs)

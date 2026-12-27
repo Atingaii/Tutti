@@ -1,9 +1,11 @@
 package cn.sparkon.tutti.ui.marketplace
 
 import cn.sparkon.tutti.app.KettuStrings
+import cn.sparkon.tutti.theme.BrokenThemeNotice
 import sh.kettu.kit.model.CommunityIds
 import sh.kettu.kit.model.CommunityInstalled
 import sh.kettu.kit.model.InstalledKettuPlugin
+import sh.kettu.kit.model.InstalledTheme
 import sh.kettu.kit.model.MarketAgents
 import sh.kettu.kit.model.MarketConnection
 import sh.kettu.kit.model.MarketServer
@@ -27,7 +29,7 @@ import sh.kettu.kit.model.WorkflowOrigin
 // ============================================================================
 
 /** Category filter chips shown in the Installed space. */
-internal enum class InstalledKindFilter { All, Plugins, Skills, Mcp, Workflows }
+internal enum class InstalledKindFilter { All, Plugins, Skills, Mcp, Workflows, Themes }
 
 /** Actionable problem displayed in the Needs attention card. */
 internal sealed interface InstalledAttentionAction {
@@ -36,6 +38,7 @@ internal sealed interface InstalledAttentionAction {
     data class OpenPlugin(val plugin: InstalledKettuPlugin) : InstalledAttentionAction
     data class OpenWorkflow(val workflow: WorkflowEntry) : InstalledAttentionAction
     data class ResolveTerminalDrift(val row: McpTerminalRow) : InstalledAttentionAction
+    data object OpenInstalledThemes : InstalledAttentionAction
 }
 
 /** Single row in the Needs attention card (one problem per item, no left stripe). */
@@ -82,6 +85,15 @@ internal sealed interface InstalledUpdateCandidate {
         override val id: String = "workflow:${workflow.id}"
         override val name: String = workflow.name
     }
+
+    data class ThemeUpdate(
+        val theme: InstalledTheme,
+        val listingId: String,
+        override val targetVersion: String,
+    ) : InstalledUpdateCandidate {
+        override val id: String = "theme:${theme.id}"
+        override val name: String = theme.theme.name
+    }
 }
 
 /** Unified external item discovered in user's agents (MCP servers + unmanaged agent skills). */
@@ -119,14 +131,16 @@ internal data class InstalledCounts(
     val skills: Int,
     val mcp: Int,
     val workflows: Int,
+    val themes: Int = 0,
 ) {
-    val total: Int get() = plugins + skills + mcp + workflows
+    val total: Int get() = plugins + skills + mcp + workflows + themes
     fun countFor(filter: InstalledKindFilter): Int = when (filter) {
         InstalledKindFilter.All -> total
         InstalledKindFilter.Plugins -> plugins
         InstalledKindFilter.Skills -> skills
         InstalledKindFilter.Mcp -> mcp
         InstalledKindFilter.Workflows -> workflows
+        InstalledKindFilter.Themes -> 1 + themes
     }
 }
 
@@ -140,6 +154,7 @@ internal fun buildInstalledAttentionRows(
     terminalRows: List<McpTerminalRow>,
     workflows: List<WorkflowEntry>,
     agentNames: Map<String, String>,
+    brokenTheme: BrokenThemeNotice? = null,
 ): List<InstalledAttentionRow> {
     val rows = mutableListOf<InstalledAttentionRow>()
 
@@ -168,11 +183,7 @@ internal fun buildInstalledAttentionRows(
                 )
             }
             changes != null && changes.count > 0 -> {
-                val warn = if (changes.count == 1) {
-                    KettuStrings.t("1 tool changed")
-                } else {
-                    KettuStrings.tf("%lld tools changed", changes.count)
-                }
+                val warn = KettuStrings.tf("%lld tools changed", changes.count)
                 rows += InstalledAttentionRow(
                     key = "mcp-tools:${srv.id}",
                     title = displayTitle,
@@ -264,16 +275,30 @@ internal fun buildInstalledAttentionRows(
         )
     }
 
+    // 5. Broken active theme recovery
+    if (brokenTheme != null) {
+        rows += InstalledAttentionRow(
+            key = "theme-broken:${brokenTheme.id}",
+            title = brokenTheme.name,
+            warning = KettuStrings.t("Theme couldn't load"),
+            explanation = brokenTheme.reason,
+            actionLabel = KettuStrings.t("Review"),
+            filterKind = InstalledKindFilter.Themes,
+            action = InstalledAttentionAction.OpenInstalledThemes,
+        )
+    }
+
     return rows
 }
 
-/** Collects real available updates across plugins, skills, and community workflows. */
+/** Collects real available updates across plugins, skills, community workflows, and themes. */
 internal fun buildInstalledUpdates(
     plugins: List<InstalledKettuPlugin>,
     skills: List<MarketSkill>,
     skillUpdates: List<SkillUpdateInfo>,
     communityInstalled: CommunityInstalled?,
     workflows: List<WorkflowEntry>,
+    installedThemes: List<InstalledTheme> = emptyList(),
 ): List<InstalledUpdateCandidate> {
     val result = mutableListOf<InstalledUpdateCandidate>()
     val skillUpdateMap = skillUpdates.associateBy { it.id }
@@ -308,6 +333,18 @@ internal fun buildInstalledUpdates(
             result += InstalledUpdateCandidate.CommunityWorkflowUpdate(
                 workflow = wf,
                 listingId = origin.listingId,
+                targetVersion = communityVer,
+            )
+        }
+    }
+
+    installedThemes.forEach { theme ->
+        val source = theme.marketplace ?: return@forEach
+        val communityVer = communityInstalled?.standings?.get(source.listingId)?.updateFrom(source.version)
+        if (communityVer != null) {
+            result += InstalledUpdateCandidate.ThemeUpdate(
+                theme = theme,
+                listingId = source.listingId,
                 targetVersion = communityVer,
             )
         }
@@ -405,9 +442,11 @@ internal fun computeInstalledCounts(
     plugins: List<InstalledKettuPlugin>,
     settings: MarketSettings,
     workflows: List<WorkflowEntry>,
+    installedThemes: List<InstalledTheme> = emptyList(),
 ): InstalledCounts = InstalledCounts(
     plugins = plugins.size,
     skills = settings.skills.size,
     mcp = settings.mcp.size,
     workflows = workflows.size,
+    themes = installedThemes.size,
 )

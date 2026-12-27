@@ -89,6 +89,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -119,6 +120,8 @@ import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.SessionModel
 import cn.sparkon.tutti.app.SessionProviderNotice
+import cn.sparkon.tutti.app.SessionUiState
+import cn.sparkon.tutti.app.modelOrigin
 import cn.sparkon.tutti.app.resolvePendingSwitchOptions
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.HostSystemIcon
@@ -127,6 +130,7 @@ import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.theme.ThemeBackgroundLayer
 import cn.sparkon.tutti.theme.tabular
 import cn.sparkon.tutti.ui.bots.BotAvatarView
 import cn.sparkon.tutti.ui.common.AlertDialog
@@ -136,9 +140,12 @@ import cn.sparkon.tutti.ui.common.DropdownMenu
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuGlassStyle
 import cn.sparkon.tutti.ui.common.KettuRaise
+import cn.sparkon.tutti.ui.common.ModelWithOrigin
 import cn.sparkon.tutti.ui.common.rememberKettuHaptics
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import cn.sparkon.tutti.ui.common.sheetProtectedBody
 import cn.sparkon.tutti.ui.common.ProjectIconMark
 import cn.sparkon.tutti.ui.common.SiteIconBadge
 import cn.sparkon.tutti.ui.common.kettuGlass
@@ -147,6 +154,7 @@ import cn.sparkon.tutti.ui.common.kettuRaised
 import cn.sparkon.tutti.ui.common.rememberBottomRowHorizontalPadding
 import cn.sparkon.tutti.ui.common.rememberImeVisibleState
 import cn.sparkon.tutti.ui.marketplace.MarketIconTile
+import cn.sparkon.tutti.ui.requests.usesBlockingBottomDock
 import cn.sparkon.tutti.ui.session.formatRewoundTurnsLabel
 import sh.kettu.kit.client.files
 import sh.kettu.kit.client.searchMentions
@@ -160,11 +168,13 @@ import sh.kettu.kit.model.ComposerGitHubChip
 import sh.kettu.kit.model.ComposerTrayFoldPolicy
 import sh.kettu.kit.model.ConfigOption
 import sh.kettu.kit.model.ConfigValue
+import sh.kettu.kit.model.ModelOrigin
 import sh.kettu.kit.model.ProjectIcon
 import sh.kettu.kit.model.ContentRef
 import sh.kettu.kit.model.GitHubIssue
 import sh.kettu.kit.model.GitHubReference
 import sh.kettu.kit.model.IssueLookup
+import sh.kettu.kit.model.KettuThemeBackgroundRegion
 import sh.kettu.kit.model.PastedText
 import sh.kettu.kit.model.PathFilter
 import sh.kettu.kit.model.PlanLimit
@@ -198,6 +208,8 @@ import sh.kettu.kit.model.lengthMs
 import sh.kettu.kit.model.matchLeadingBotHandoff
 import sh.kettu.kit.model.mergedWithKettu
 import sh.kettu.kit.model.model
+import sh.kettu.kit.model.modelName
+import sh.kettu.kit.model.modelWords
 import sh.kettu.kit.model.plainText
 import sh.kettu.kit.model.resolvePromptCacheSnapshot
 import sh.kettu.kit.model.scope
@@ -338,7 +350,7 @@ fun KettuGlassComposerTray(
             )
             .padding(bottom = outerBottomPad),
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 5.dp, end = 5.dp, top = 5.dp)
@@ -348,8 +360,16 @@ fun KettuGlassComposerTray(
                     fill = colors.composerCard,
                     borderColor = colors.line,
                 ),
-            content = fieldContent,
-        )
+        ) {
+            ThemeBackgroundLayer(
+                region = KettuThemeBackgroundRegion.COMPOSER,
+                modifier = Modifier.matchParentSize(),
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = fieldContent,
+            )
+        }
         // 底行状态栏随软键盘开合平滑展开与收起，避免硬切导致落底时突然弹跳
         if (footer != null) {
             AnimatedVisibility(
@@ -386,6 +406,7 @@ fun ComposerTray(
     modifier: Modifier = Modifier,
     onOpenLink: (String) -> Unit = {},
     applyBottomInsets: Boolean = true,
+    topStrip: (@Composable () -> Unit)? = null,
 ) {
     val colors = Palette.colors
     val context = LocalContext.current
@@ -418,12 +439,11 @@ fun ComposerTray(
     val rawSwitchTargetId = sessionState.pendingSwitchAgentId?.takeIf { it.isNotBlank() }
     val switchTargetId = rawSwitchTargetId?.takeIf { it != agentId }
     val effectiveAgentId = switchTargetId ?: agentId
+    // A handoff to another account of the same agent starts afresh too, so its options are staged alike.
+    val stagedAgentId = switchTargetId ?: agentId.takeIf { it == rawSwitchTargetId }
     val activeProvider = sessionState.effectiveProvider
     val activeProviderRecord = remember(activeProvider, hostState.providers) {
         activeProvider?.let { ap -> hostState.providers.firstOrNull { it.id == ap.providerId } }
-    }
-    val activeProviderName = remember(activeProvider, activeProviderRecord) {
-        activeProvider?.let { activeProviderRecord?.name ?: it.providerId }
     }
     val activeProviderModelName = remember(activeProvider, activeProviderRecord) {
         activeProvider?.let { ap ->
@@ -433,21 +453,28 @@ fun ComposerTray(
     }
     var loadingSwitchOptions by remember(switchTargetId) { mutableStateOf(false) }
     val pendingSwitchConfig = remember(
-        switchTargetId,
+        stagedAgentId,
         sessionState.pendingSwitchOptions,
+        activeProvider,
+        hostState.providers,
         hostState.agentOptions,
     ) {
-        if (switchTargetId != null) {
-            resolvePendingSwitchOptions(
-                targetAgentId = switchTargetId,
-                pendingPicks = sessionState.pendingSwitchOptions,
-                agentOptions = hostState.agentOptions,
+        if (stagedAgentId != null) {
+            hostState.served(
+                options = resolvePendingSwitchOptions(
+                    targetAgentId = stagedAgentId,
+                    pendingPicks = sessionState.pendingSwitchOptions,
+                    agentOptions = hostState.agentOptions,
+                ),
+                provider = activeProvider,
+                agentId = stagedAgentId,
+                picks = sessionState.pendingSwitchOptions,
             )
         } else {
             emptyList()
         }
     }
-    val effectiveOptions = if (switchTargetId != null) pendingSwitchConfig else options
+    val effectiveOptions = pendingSwitchConfig.ifEmpty { if (switchTargetId != null) emptyList() else options }
 
     val sessionModelOption = remember(options) {
         options.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
@@ -468,7 +495,6 @@ fun ComposerTray(
         }
     }
 
-    var previewingPaste by remember { mutableStateOf<PastedText?>(null) }
 
     // 弹窗与菜单开关状态
     var showModelPicker by remember { mutableStateOf(false) }
@@ -714,11 +740,12 @@ fun ComposerTray(
         hostState.agents.firstOrNull { it.id == effectiveAgentId }
     }
 
-    val promptCacheSnapshot = remember(view, summary, currentAgent?.account) {
+    val promptCacheSnapshot = remember(view, summary, currentAgent?.account, hostState.clockOffsetMs) {
         resolvePromptCacheSnapshot(
             session = view,
             summary = summary,
             account = currentAgent?.account,
+            clockOffsetMs = hostState.clockOffsetMs,
         )
     }
     var cacheNowMs by remember(promptCacheSnapshot.expiry) {
@@ -766,7 +793,13 @@ fun ComposerTray(
             if (hasCompact) {
                 scope.launch {
                     runCatching {
-                        host.client.queue(sessionState.ref.sessionId, listOf(UserContent.Text("/compact")))
+                        host.sendOnce.send("compact", sessionState.ref.sessionId, listOf("/compact")) { requestId ->
+                            host.client.queue(
+                                sessionState.ref.sessionId,
+                                listOf(UserContent.Text("/compact")),
+                                requestId = requestId,
+                            )
+                        }
                     }
                     sessionModel.send(runningMode = RunningSendMode.QUEUE)
                 }
@@ -832,8 +865,9 @@ fun ComposerTray(
     ) {
 
         // 1. 「Reply instead」返回请求卡片提示条
+        val hasBlockingPendingRequests = sessionState.pendingRequests.any { it.usesBlockingBottomDock }
         AnimatedVisibility(
-            visible = sessionState.replyInsteadMode && sessionState.pendingRequests.isNotEmpty(),
+            visible = sessionState.replyInsteadMode && hasBlockingPendingRequests,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut(),
         ) {
@@ -927,8 +961,12 @@ fun ComposerTray(
         ) {
             if (switchTargetId != null) {
                 val targetName = hostState.agents.firstOrNull { it.id == switchTargetId }?.name ?: switchTargetId
-                val targetSummary = remember(pendingSwitchConfig) {
-                    formatPendingSwitchConfigSummary(pendingSwitchConfig)
+                val targetSummary = remember(pendingSwitchConfig, hostState, activeProvider, activeProviderModelName) {
+                    formatPendingSwitchConfigSummary(
+                        options = pendingSwitchConfig,
+                        origin = hostState.modelOrigin(switchTargetId, activeProvider, pendingSwitchConfig)?.text,
+                        providerModel = activeProviderModelName,
+                    )
                 }
                 SwitchAgentBanner(
                     targetAgentId = switchTargetId,
@@ -942,6 +980,31 @@ fun ComposerTray(
                     },
                     onToggleSummarize = { sessionModel.setSummarizeBeforeSwitch(it) },
                     onCancel = { sessionModel.cancelAgentSwitch() },
+                )
+            }
+        }
+
+        // 4.1. Pending permission mode switch banner (matches Desktop ModeSwitchStrip)
+        val pendingMode = if (switchTargetId == null) modeOption?.pending else null
+        AnimatedVisibility(
+            visible = pendingMode != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            val activeModeOption = modeOption
+            if (pendingMode != null && activeModeOption != null) {
+                val targetModeName = activeModeOption.pendingValueName ?: pendingMode.value
+                ModeSwitchBanner(
+                    pending = pendingMode,
+                    modeName = targetModeName,
+                    onCancel = if (pendingMode.wait != ConfigOption.PendingWait.RESTARTING) {
+                        {
+                            haptics.contextClick()
+                            sessionModel.setConfigOption(activeModeOption.id, activeModeOption.value)
+                        }
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -1137,6 +1200,8 @@ fun ComposerTray(
             )
         }
 
+        topStrip?.invoke()
+
         KettuGlassComposerTray(
             modifier = Modifier.padding(top = 4.dp),
             folded = foldFooterForSoftIme,
@@ -1169,71 +1234,26 @@ fun ComposerTray(
                 onDismissErrors = { sessionModel.dismissAttachmentErrors() },
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
+            if (sessionState.pendingSend != null) {
+                UnsureSendNotice(words = host.unsureWords, modifier = Modifier.padding(horizontal = 4.dp))
+            }
 
             // 7.1b Annotations, collapsed long pastes, mentioned files, plugin mentions, browser pages, and GitHub PR/Issue chips
-            val hasSecondaryChips = sessionState.annotations.isNotEmpty() ||
-                sessionState.pendingFiles.isNotEmpty() ||
-                sessionState.pendingPluginMentions.isNotEmpty() ||
-                sessionState.pendingPages.isNotEmpty() ||
-                sessionState.pasted.isNotEmpty() ||
-                draftGitHubChips.isNotEmpty()
+            val hasSecondaryChips = sessionState.hasContextChips || draftGitHubChips.isNotEmpty()
 
             if (hasSecondaryChips) {
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    val maxChipWidth = ComposerChipExtractor.clampedChipMaxWidthDp(maxWidth.value).dp
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        sessionState.annotations.forEach { ann ->
-                            AnnotationChip(
-                                annotation = ann,
-                                onRemove = { sessionModel.removeAnnotation(ann.id) },
-                            )
-                        }
-                        sessionState.pasted.forEach { block ->
-                            PastedBlockChip(
-                                block = block,
-                                onPreview = { previewingPaste = block },
-                                onRemove = { sessionModel.removePaste(block.id) },
-                            )
-                        }
-                        sessionState.pendingPages.forEach { page ->
-                            AttachmentChip(
-                                icon = KettuIcon.Browser,
-                                label = page.name,
-                                onRemove = { sessionModel.removePageRef(page.tabId) },
-                            )
-                        }
-                        sessionState.pendingFiles.forEach { path ->
-                            AttachmentChip(
-                                icon = KettuIcon.File,
-                                label = path.substringAfterLast('/'),
-                                onRemove = { sessionModel.removeSharedFile(path) },
-                            )
-                        }
-                        sessionState.pendingPluginMentions.forEach { mention ->
-                            AttachmentChip(
-                                icon = KettuIcon.Puzzle,
-                                label = "@${mention.word}",
-                                onRemove = { sessionModel.removePluginMention(mention) },
-                            )
-                        }
-                        draftGitHubChips.forEach { chip ->
-                            ComposerGitHubLinkChip(
-                                chip = chip,
-                                lookup = gitHubLookups[chip.key],
-                                maxWidth = maxChipWidth,
-                                onOpen = { onOpenLink(chip.rawUrl) },
-                                onRemove = {
-                                    val cleaned = ComposerChipExtractor.removeLinkFromDraft(draft, chip.rawUrl)
-                                    applyProgrammaticDraft(cleaned)
-                                },
-                            )
-                        }
+                ComposerContextChips(sessionState = sessionState, sessionModel = sessionModel) { maxChipWidth ->
+                    draftGitHubChips.forEach { chip ->
+                        ComposerGitHubLinkChip(
+                            chip = chip,
+                            lookup = gitHubLookups[chip.key],
+                            maxWidth = maxChipWidth,
+                            onOpen = { onOpenLink(chip.rawUrl) },
+                            onRemove = {
+                                val cleaned = ComposerChipExtractor.removeLinkFromDraft(draft, chip.rawUrl)
+                                applyProgrammaticDraft(cleaned)
+                            },
+                        )
                     }
                 }
             }
@@ -1261,7 +1281,7 @@ fun ComposerTray(
                     hasAttachments = sessionState.attachments.isNotEmpty() || hasSecondaryChips,
                     isRunning = isRunning,
                     isDisabled = isArchived || !isOnline,
-                    hasPendingRequests = sessionState.pendingRequests.isNotEmpty() && !sessionState.replyInsteadMode,
+                    hasPendingRequests = hasBlockingPendingRequests && !sessionState.replyInsteadMode,
                     isHeldOut = view?.heldOutside == true,
                     isSwitchingAgent = switchTargetId != null,
                     isRewound = sessionState.rewound != null,
@@ -1416,7 +1436,7 @@ fun ComposerTray(
                 }
             }
 
-            // 7.3 Control row: bare +, bare icon-only mode, right-aligned bare model chip, and trailing actions
+            // 7.3 Control row: bare +, bare mode, right-aligned bare model chip, and trailing actions
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1431,45 +1451,55 @@ fun ComposerTray(
                     },
                 )
 
-                if (modeOption != null) {
-                    val modeValue = (modeOption.value as? ConfigValue.Text)?.value.orEmpty()
-                    val modeName = modeOption.valueName
-                    ComposerModeIconButton(
-                        modeValue = modeValue,
-                        modeName = modeName,
-                        open = showModePicker,
-                        enabled = !isArchived,
-                        showShortLabel = true,
-                        onClick = {
-                            haptics.contextClick()
-                            showModePicker = true
-                        },
-                    )
-                }
-
                 // Right-aligned bare model chip (follows target agent and active custom provider)
-                val currentModelName = activeProviderModelName ?: modelOption?.let { opt ->
-                    val curVal = (opt.value as? ConfigValue.Text)?.value
-                    val choice = opt.choices?.firstOrNull { it.value == curVal }
-                    if (choice != null) splitModelChoice(choice).first else opt.valueName
-                } ?: (composerAgent?.name ?: effectiveAgentId)
-                val effortSuffix = if (ultracodeOn) {
+                val effectiveOfficialDisabled = hostState.isOfficialDisabled(effectiveAgentId)
+                val hideOfficialModelLabel = effectiveOfficialDisabled &&
+                    activeProvider == null &&
+                    (switchTargetId != null || !sessionState.hasTurns)
+                val currentModelName = activeProviderModelName
+                    ?: if (hideOfficialModelLabel) {
+                        KettuStrings.t("No sources")
+                    } else {
+                        modelOption?.let { opt ->
+                            val curVal = (opt.value as? ConfigValue.Text)?.value
+                            val choice = opt.choices?.firstOrNull { it.value == curVal }
+                            choice?.modelName?.short ?: opt.valueName
+                        } ?: (composerAgent?.name ?: effectiveAgentId)
+                    }
+                val effortSuffix = if (ultracodeOn || hideOfficialModelLabel) {
                     null
                 } else {
                     effortOption?.let(::shownEffortLabel)
                 }
-                val chipSpeed = if (activeProviderName != null) null else activeSpeed
+                val chipSpeed = if (activeProvider != null || hideOfficialModelLabel) null else activeSpeed
+                val modelOrigin = remember(hostState, effectiveAgentId, activeProvider, effectiveOptions) {
+                    hostState.modelOrigin(effectiveAgentId, activeProvider, effectiveOptions)
+                }.takeUnless { hideOfficialModelLabel }
 
-                BoxWithConstraints(
+                ComposerModeAndModel(
                     modifier = Modifier.weight(1f),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    val availableWidth = maxWidth
-                    val modelChip: @Composable (Boolean) -> Unit = { compactSpeed ->
+                    mode = { label ->
+                        if (modeOption != null) {
+                            ComposerModeIconButton(
+                                modeValue = (modeOption.value as? ConfigValue.Text)?.value.orEmpty(),
+                                modeName = modeOption.valueName,
+                                pending = modeOption.pending,
+                                pendingModeName = modeOption.pendingValueName,
+                                open = showModePicker,
+                                enabled = !isArchived,
+                                showShortLabel = label,
+                                onClick = {
+                                    haptics.contextClick()
+                                    showModePicker = true
+                                },
+                            )
+                        }
+                    },
+                    model = { compactSpeed ->
                         ModelComposerPill(
                             agentId = effectiveAgentId,
                             modelName = currentModelName,
-                            providerName = activeProviderName,
+                            origin = modelOrigin,
                             activeSpeed = chipSpeed,
                             effortLabel = effortSuffix,
                             ultracodeOn = ultracodeOn,
@@ -1478,17 +1508,8 @@ fun ComposerTray(
                             open = showModelPicker,
                             onClick = { showModelPicker = true },
                         )
-                    }
-                    if (chipSpeed?.isSelect == true) {
-                        HorizontalFitOrCompact(
-                            availableWidth = availableWidth,
-                            full = { modelChip(false) },
-                            compact = { modelChip(true) },
-                        )
-                    } else {
-                        modelChip(false)
-                    }
-                }
+                    },
+                )
 
                 // Trailing action controls: primary fixed on rightmost edge; separate Stop slides in on the left
                 val actionState = resolveComposerActionControls(
@@ -1537,7 +1558,7 @@ fun ComposerTray(
             hasTurns = if (switchTargetId != null) false else sessionState.hasTurns,
             onPickProvider = { selection -> sessionModel.selectProvider(selection) },
             onSetOption = { optId, value ->
-                if (switchTargetId != null) {
+                if (stagedAgentId != null) {
                     sessionModel.setPendingSwitchOption(optId, value)
                 } else {
                     sessionModel.setConfigOption(optId, value)
@@ -1555,7 +1576,7 @@ fun ComposerTray(
             onSelect = { chosen ->
                 val choice = modeOption.choices.orEmpty().firstOrNull { it.value == chosen }
                 val apply = {
-                    if (switchTargetId != null) {
+                    if (stagedAgentId != null) {
                         sessionModel.setPendingSwitchOption(modeOption.id, ConfigValue.Text(chosen))
                     } else {
                         sessionModel.setConfigOption(modeOption.id, ConfigValue.Text(chosen))
@@ -1663,18 +1684,6 @@ fun ComposerTray(
             onDismiss = { showHistorySheet = false },
         )
     }
-
-    val pastedPreview = previewingPaste
-    if (pastedPreview != null) {
-        PastedBlockPreviewDialog(
-            block = pastedPreview,
-            onRemove = {
-                sessionModel.removePaste(pastedPreview.id)
-                previewingPaste = null
-            },
-            onDismiss = { previewingPaste = null },
-        )
-    }
 }
 
 // ============================================================================
@@ -1707,6 +1716,8 @@ internal fun UnsentMessagesStrip(
     ) {
         messages.forEach { item ->
             val failure = item.failure
+            val unsure = item.send?.unsure == true
+            val failureColor = if (unsure) colors.warning else colors.dangerStrong
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1715,7 +1726,7 @@ internal fun UnsentMessagesStrip(
                 KettuIconView(
                     icon = if (failure == null) KettuIcon.Clock else KettuIcon.AlertCircle,
                     size = 14.dp,
-                    tint = if (failure == null) colors.warning else colors.dangerStrong,
+                    tint = if (failure == null) colors.warning else failureColor,
                 )
                 Column(
                     modifier = Modifier
@@ -1741,8 +1752,8 @@ internal fun UnsentMessagesStrip(
                             Text(
                                 text = failure,
                                 style = KettuType.tag,
-                                color = colors.dangerStrong,
-                                maxLines = 2,
+                                color = failureColor,
+                                maxLines = if (unsure) Int.MAX_VALUE else 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -1847,12 +1858,15 @@ private fun RewoundBanner(
  * Formats the target agent's effective model, speed tier, and reasoning effort summary displayed
  * in [SwitchAgentBanner] before the handoff message is sent.
  */
-internal fun formatPendingSwitchConfigSummary(options: List<ConfigOption>): String? {
+internal fun formatPendingSwitchConfigSummary(
+    options: List<ConfigOption>,
+    origin: String? = null,
+    providerModel: String? = null,
+): String? {
     val modelOpt = options.firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
-    val modelName = modelOpt?.let { opt ->
+    val modelName = providerModel ?: modelOpt?.let { opt ->
         val curVal = (opt.value as? ConfigValue.Text)?.value
-        val choice = opt.choices?.firstOrNull { it.value == curVal }
-        if (choice != null) splitModelChoice(choice).first else opt.valueName
+        opt.choices?.firstOrNull { it.value == curVal }?.modelName?.short ?: opt.valueName
     }?.takeIf { it.isNotBlank() }
     val ultracodeOn = options.switches().any {
         it.id.contains("ultra", ignoreCase = true) && it.isBooleanOn
@@ -1864,7 +1878,7 @@ internal fun formatPendingSwitchConfigSummary(options: List<ConfigOption>): Stri
         effortOpt?.let(::shownEffortLabel)?.takeIf { it.isNotBlank() }
     }
     val speedLabel = options.activeSpeed()?.label?.takeIf { it.isNotBlank() }
-    val parts = listOfNotNull(modelName, speedLabel, effortLabel)
+    val parts = listOfNotNull(origin.takeIf { modelName != null }, modelName, speedLabel, effortLabel)
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 
@@ -1960,7 +1974,12 @@ internal fun SwitchAgentBanner(
             )
         }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .kettuSwitchRow(
+                    checked = summarize,
+                    onCheckedChange = onToggleSummarize,
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1976,7 +1995,7 @@ internal fun SwitchAgentBanner(
                     color = colors.ink3,
                 )
             }
-            KettuSwitch(checked = summarize, onCheckedChange = onToggleSummarize)
+            KettuSwitch(checked = summarize, onCheckedChange = onToggleSummarize, decorative = true)
         }
     }
 }
@@ -2449,6 +2468,77 @@ private fun InlineMentionFilesPopup(
 // 卡片内芯片与胶囊组件
 // ============================================================================
 
+/**
+ * What a session's composer holds besides its text and attachments, as one row of chips: notes on
+ * replies, long pastes, pages, files and mentions. The Bot chat's composer shows the same row, so
+ * nothing the draft holds is sent unseen. [trailing] adds the caller's own chips, given their widest.
+ */
+@Composable
+internal fun ComposerContextChips(
+    sessionState: SessionUiState,
+    sessionModel: SessionModel,
+    trailing: @Composable (maxChipWidth: Dp) -> Unit = {},
+) {
+    var previewingPaste by remember(sessionModel) { mutableStateOf<PastedText?>(null) }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxChipWidth = ComposerChipExtractor.clampedChipMaxWidthDp(maxWidth.value).dp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            sessionState.annotations.forEach { ann ->
+                AnnotationChip(
+                    annotation = ann,
+                    onRemove = { sessionModel.removeAnnotation(ann.id) },
+                )
+            }
+            sessionState.pasted.forEach { block ->
+                PastedBlockChip(
+                    block = block,
+                    onPreview = { previewingPaste = block },
+                    onRemove = { sessionModel.removePaste(block.id) },
+                )
+            }
+            sessionState.pendingPages.forEach { page ->
+                AttachmentChip(
+                    icon = KettuIcon.Browser,
+                    label = page.name,
+                    onRemove = { sessionModel.removePageRef(page.tabId) },
+                )
+            }
+            sessionState.pendingFiles.forEach { path ->
+                AttachmentChip(
+                    icon = KettuIcon.File,
+                    label = path.substringAfterLast('/'),
+                    onRemove = { sessionModel.removeSharedFile(path) },
+                )
+            }
+            sessionState.pendingPluginMentions.forEach { mention ->
+                AttachmentChip(
+                    icon = KettuIcon.Puzzle,
+                    label = "@${mention.word}",
+                    onRemove = { sessionModel.removePluginMention(mention) },
+                )
+            }
+            trailing(maxChipWidth)
+        }
+    }
+
+    previewingPaste?.let { block ->
+        PastedBlockPreviewDialog(
+            block = block,
+            onRemove = {
+                sessionModel.removePaste(block.id)
+                previewingPaste = null
+            },
+            onDismiss = { previewingPaste = null },
+        )
+    }
+}
+
 @Composable
 private fun AnnotationChip(
     annotation: ReplyAnnotation,
@@ -2696,6 +2786,8 @@ internal fun ComposerPlusButton(
 internal fun ComposerModeIconButton(
     modeValue: String,
     modeName: String,
+    pending: ConfigOption.Pending? = null,
+    pendingModeName: String? = null,
     open: Boolean = false,
     enabled: Boolean = true,
     showShortLabel: Boolean = false,
@@ -2703,10 +2795,16 @@ internal fun ComposerModeIconButton(
     modifier: Modifier = Modifier,
 ) {
     val colors = Palette.colors
-    val dangerous = isFullAccessMode(modeValue, modeName)
-    val a11yLabel = KettuStrings.tf("Mode, %@", modeName)
-    val shortLabel = remember(modeValue, modeName, KettuStrings.currentLocale) {
-        compactModeLabel(modeName.ifBlank { modeValue })
+    val shownValue = pending?.value ?: modeValue
+    val shownName = pending?.let { pendingModeName?.takeIf { n -> n.isNotBlank() } ?: it.value } ?: modeName
+    val dangerous = isFullAccessMode(shownValue, shownName)
+    val a11yLabel = if (pending != null) {
+        pendingModeBannerMessage(pending, shownName)
+    } else {
+        KettuStrings.tf("Mode, %@", shownName)
+    }
+    val shortLabel = remember(shownValue, shownName, KettuStrings.currentLocale) {
+        compactModeLabel(shownName.ifBlank { shownValue })
     }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -2716,13 +2814,15 @@ internal fun ComposerModeIconButton(
         val bg = when {
             isPressed || open -> colors.hover
             dangerous -> colors.dangerTint
+            pending != null -> colors.hover
             else -> Color.Transparent
         }
         Box(
             modifier = modifier
-                .height(40.dp)
+                .heightIn(min = 40.dp)
+                .widthIn(min = 40.dp)
                 .alpha(if (enabled) 1f else 0.45f)
-                .semantics(mergeDescendants = true) {
+                .clearAndSetSemantics {
                     contentDescription = a11yLabel
                     role = Role.Button
                 }
@@ -2736,7 +2836,7 @@ internal fun ComposerModeIconButton(
         ) {
             Row(
                 modifier = Modifier
-                    .height(34.dp)
+                    .heightIn(min = 34.dp)
                     .kettuPressScale(
                         pressedScale = 0.94f,
                         enabled = enabled,
@@ -2744,12 +2844,12 @@ internal fun ComposerModeIconButton(
                     )
                     .clip(RoundedCornerShape(10.dp))
                     .background(bg)
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 KettuIconView(
-                    icon = permissionModeIcon(modeValue, modeName),
+                    icon = permissionModeIcon(shownValue, shownName),
                     size = 16.dp,
                     tint = tint,
                 )
@@ -2763,6 +2863,13 @@ internal fun ComposerModeIconButton(
                     maxLines = 1,
                     softWrap = false,
                 )
+                if (pending != null) {
+                    KettuIconView(
+                        icon = KettuIcon.Clock,
+                        size = 12.dp,
+                        tint = tint.copy(alpha = 0.8f),
+                    )
+                }
             }
         }
         return
@@ -2770,9 +2877,9 @@ internal fun ComposerModeIconButton(
 
     Box(
         modifier = modifier
-            .size(width = 34.dp, height = 40.dp)
+            .size(width = 40.dp, height = 40.dp)
             .alpha(if (enabled) 1f else 0.45f)
-            .semantics {
+            .clearAndSetSemantics {
                 contentDescription = a11yLabel
                 role = Role.Button
             }
@@ -2784,6 +2891,12 @@ internal fun ComposerModeIconButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        val iconBg = when {
+            isPressed || open -> colors.hover
+            pending != null && dangerous -> colors.dangerTint
+            pending != null -> colors.hover
+            else -> Color.Transparent
+        }
         Box(
             modifier = Modifier
                 .size(34.dp)
@@ -2793,14 +2906,56 @@ internal fun ComposerModeIconButton(
                     interactionSource = interactionSource,
                 )
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (isPressed || open) colors.hover else Color.Transparent),
+                .background(iconBg),
             contentAlignment = Alignment.Center,
         ) {
             KettuIconView(
-                icon = permissionModeIcon(modeValue, modeName),
+                icon = permissionModeIcon(shownValue, shownName),
                 size = 18.dp,
                 tint = if (dangerous) colors.dangerStrong else colors.ink,
             )
+            if (pending != null) {
+                KettuIconView(
+                    icon = KettuIcon.Clock,
+                    size = 10.dp,
+                    tint = if (dangerous) colors.dangerStrong else colors.control,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shared composer middle row (used identically across Session, New Session, and Bot Chat):
+ * mode button at the start and model trigger at the end. When width is tight, mode collapses to
+ * icon-only first (preserving its touch target and full accessibility label), then the model
+ * trigger compacts speed/padding and lets [ModelWithOrigin] shorten effort and trim origin before
+ * truncating the model name last.
+ */
+@Composable
+internal fun ComposerModeAndModel(
+    mode: @Composable (label: Boolean) -> Unit,
+    model: @Composable (compact: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        contents = listOf({ mode(true) }, { mode(false) }, { model(false) }, { model(true) }),
+        modifier = modifier,
+    ) { (labelled, icon, whole, compact), constraints ->
+        val gap = 4.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        fun List<Measurable>.width() = firstOrNull()?.maxIntrinsicWidth(Constraints.Infinity) ?: 0
+        val modeFits = labelled.width() + gap + whole.width() <= loose.maxWidth
+        val start = (if (modeFits) labelled else icon).firstOrNull()?.measure(loose)
+        val room = (loose.maxWidth - (start?.let { it.width + gap } ?: 0)).coerceAtLeast(0)
+        val end = (if (whole.width() <= room) whole else compact).firstOrNull()?.measure(loose.copy(maxWidth = room))
+        val height = maxOf(start?.height ?: 0, end?.height ?: 0)
+        layout(loose.maxWidth, height) {
+            start?.placeRelative(0, (height - start.height) / 2)
+            end?.placeRelative(loose.maxWidth - end.width, (height - end.height) / 2)
         }
     }
 }
@@ -2833,12 +2988,20 @@ internal fun OnlineAgentMark(
     }
 }
 
-/** Shortens verbose effort labels for the compact composer model trigger (e.g. "Extra high" -> "Extra"). */
+/** Shortens verbose effort labels when the composer model trigger is width-constrained. */
 internal fun compactComposerEffortLabel(raw: String): String {
     val trimmed = raw.trim()
     return when {
-        trimmed.equals("Extra high", ignoreCase = true) -> "Extra"
-        trimmed.equals("Extra-high", ignoreCase = true) -> "Extra"
+        trimmed.equals("Extra high", ignoreCase = true) -> "XHigh"
+        trimmed.equals("Extra-high", ignoreCase = true) -> "XHigh"
+        trimmed.equals("Xhigh", ignoreCase = true) -> "XHigh"
+        trimmed.equals("Medium", ignoreCase = true) -> "Med"
+        trimmed.equals("Minimal", ignoreCase = true) -> "Min"
+        trimmed.equals("Maximum", ignoreCase = true) -> "Max"
+        trimmed.equals("Standard", ignoreCase = true) -> "Std"
+        trimmed.equals("Balanced", ignoreCase = true) -> "Bal"
+        trimmed.equals("Extended", ignoreCase = true) -> "Ext"
+        trimmed == "中等" -> "中"
         else -> trimmed
     }
 }
@@ -3071,18 +3234,18 @@ internal fun ComposerActionControls(
 }
 
 /**
- * Formats the TalkBack accessibility label for the composer model trigger, naming the active
- * speed tier (and optional effort/mode label) alongside the model name.
+ * Formats the TalkBack accessibility label for the composer model trigger: where the model comes from,
+ * its name, and the active speed tier (and optional effort/mode label).
  */
 internal fun formatModelAccessibilityLabel(
     modelName: String,
     activeSpeed: ActiveSpeed? = null,
     effortLabel: String? = null,
-    providerName: String? = null,
+    origin: String? = null,
 ): String {
     val detail = buildList {
+        origin?.takeIf { it.isNotBlank() }?.let { add(it) }
         add(modelName)
-        providerName?.takeIf { it.isNotBlank() }?.let { add(it) }
         activeSpeed?.label?.takeIf { it.isNotBlank() }?.let { add(it) }
         effortLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
     }.joinToString(", ")
@@ -3091,8 +3254,8 @@ internal fun formatModelAccessibilityLabel(
 
 /**
  * Bare composer model trigger (transparent at rest, subtle `colors.hover` fill only when pressed
- * or open): online agent mark, medium ink model name, optional provider label, speed indicator,
- * muted effort or Ultracode suffix, and always-visible trailing chevron.
+ * or open): online agent mark, muted [origin] before the medium ink model name, speed indicator, muted effort
+ * or Ultracode suffix, and always-visible trailing chevron. [ModelWithOrigin] says what gives way in a narrow one.
  */
 @Composable
 internal fun ModelComposerPill(
@@ -3104,7 +3267,7 @@ internal fun ModelComposerPill(
     compactSpeed: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    providerName: String? = null,
+    origin: ModelOrigin? = null,
     online: Boolean = true,
     open: Boolean = false,
     enabled: Boolean = true,
@@ -3116,9 +3279,10 @@ internal fun ModelComposerPill(
         modelName = modelName,
         activeSpeed = activeSpeed,
         effortLabel = if (ultracodeOn) "Ultracode" else effortLabel,
-        providerName = providerName,
+        origin = origin?.text,
     )
-    val displayEffort = effortLabel?.takeIf { it.isNotBlank() }?.let(::compactComposerEffortLabel)
+    val fullEffort = effortLabel?.trim()?.takeIf { it.isNotEmpty() }
+    val shortEffort = fullEffort?.let(::compactComposerEffortLabel)?.takeIf { it != fullEffort }
     val modelTextStyle = KettuType.facts.copy(
         fontSize = 14.sp,
         lineHeight = 18.sp,
@@ -3129,10 +3293,12 @@ internal fun ModelComposerPill(
         lineHeight = 18.sp,
         fontWeight = FontWeight.Normal,
     )
+    val horizontalPad = if (compactSpeed) 4.dp else 8.dp
+    val itemSpacing = if (compactSpeed) 4.dp else 6.dp
 
     Row(
         modifier = modifier
-            .height(34.dp)
+            .heightIn(min = 34.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (isPressed || open) colors.hover else Color.Transparent)
             .alpha(if (enabled) 1f else 0.5f)
@@ -3146,55 +3312,87 @@ internal fun ModelComposerPill(
                 enabled = enabled,
                 onClick = onClick,
             )
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = horizontalPad, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
     ) {
         OnlineAgentMark(agentId = agentId, size = 16.dp, online = online)
-        Row(
+        ModelWithOrigin(
+            origin = origin,
+            name = modelName,
+            nameStyle = modelTextStyle,
+            quietStyle = effortTextStyle,
+            quietColor = colors.threadMuted,
             modifier = Modifier.weight(1f, fill = false),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            effort = fullEffort?.takeUnless { ultracodeOn },
+            shortEffort = shortEffort?.takeUnless { ultracodeOn },
         ) {
-            Text(
-                text = modelName,
-                style = modelTextStyle,
-                color = colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (!providerName.isNullOrBlank()) {
-                Text(
-                    text = "\u00B7 $providerName",
-                    style = effortTextStyle,
-                    color = colors.threadMuted,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-            if (activeSpeed != null) {
-                SpeedTierIndicator(speed = activeSpeed, compact = compactSpeed)
-            }
-            if (ultracodeOn) {
-                Text(
-                    text = "Ultracode",
-                    style = modelTextStyle,
-                    color = colors.ultra,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            } else if (!displayEffort.isNullOrBlank()) {
-                Text(
-                    text = displayEffort,
-                    style = effortTextStyle,
-                    color = colors.threadMuted,
-                    maxLines = 1,
-                    softWrap = false,
-                )
+            if (activeSpeed != null || ultracodeOn) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (activeSpeed != null) SpeedTierIndicator(speed = activeSpeed, compact = compactSpeed)
+                    if (ultracodeOn) {
+                        Text(
+                            text = if (compactSpeed) "Ultra" else "Ultracode",
+                            style = modelTextStyle,
+                            color = colors.ultra,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
         }
         KettuIconView(icon = KettuIcon.ChevronDown, size = 14.dp, tint = colors.threadFaint)
+    }
+}
+
+@Composable
+internal fun ModeSwitchBanner(
+    pending: ConfigOption.Pending,
+    modeName: String,
+    onCancel: (() -> Unit)? = null,
+) {
+    val colors = Palette.colors
+    val dangerous = isFullAccessMode(pending.value, modeName)
+    val message = pendingModeBannerMessage(pending, modeName)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.card)
+            .border(0.5.dp, colors.line, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        KettuIconView(
+            icon = permissionModeIcon(pending.value, modeName),
+            size = 16.dp,
+            tint = if (dangerous) colors.dangerStrong else colors.iconInk,
+        )
+        Text(
+            text = message,
+            style = KettuType.facts,
+            color = colors.ink2,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (pending.wait != ConfigOption.PendingWait.RESTARTING && onCancel != null) {
+            Text(
+                text = KettuStrings.t("Cancel"),
+                style = KettuType.facts.copy(fontWeight = FontWeight.Medium),
+                color = colors.control,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onCancel)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
@@ -3205,7 +3403,7 @@ private fun ProviderSwitchBanner(
     onUndo: () -> Unit,
 ) {
     val colors = Palette.colors
-    val targetLabel = "${notice.targetProviderName} \u00B7 ${notice.targetModelName}"
+    val targetLabel = modelWords(notice.targetOrigin, notice.targetModelName)
     val message = if (notice.mode == SessionProviderNotice.Mode.HANDOFF) {
         KettuStrings.tf("Next message hands off to %@.", targetLabel)
     } else {
@@ -4283,6 +4481,7 @@ private fun MentionFilePickerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 120.dp, max = 380.dp)
+                    .sheetProtectedBody()
                     .verticalScroll(rememberScrollState()),
             ) {
                 when {
@@ -4363,6 +4562,7 @@ internal fun SlashCommandsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 380.dp)
+                    .sheetProtectedBody()
                     .verticalScroll(rememberScrollState()),
             ) {
                 filtered.forEachIndexed { idx, cmd ->
@@ -4426,6 +4626,7 @@ private fun SentHistorySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 380.dp)
+                    .sheetProtectedBody()
                     .verticalScroll(rememberScrollState()),
             ) {
                 items.forEachIndexed { idx, text ->
@@ -4555,7 +4756,7 @@ internal fun compactModeLabel(raw: String): String {
         "bypass" in lower || "full" in lower || "danger" in lower -> KettuStrings.t("Bypass")
         "accept" in lower && "edit" in lower -> KettuStrings.t("Auto-edit")
         "plan" in lower -> KettuStrings.t("Plan")
-        "default" in lower || "ask" in lower -> KettuStrings.t("Ask")
+        "default" in lower || "ask" in lower -> KettuStrings.t("Ask (permission)")
         else -> raw
     }
 }
@@ -4648,6 +4849,10 @@ private fun CacheExpiredNoticeCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .kettuSwitchRow(
+                    checked = summarizeFirst,
+                    onCheckedChange = onSummarizeFirstChange,
+                )
                 .padding(start = 27.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -4670,6 +4875,7 @@ private fun CacheExpiredNoticeCard(
             KettuSwitch(
                 checked = summarizeFirst,
                 onCheckedChange = onSummarizeFirstChange,
+                decorative = true,
             )
         }
     }

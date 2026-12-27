@@ -28,6 +28,18 @@ fun binaryUploadRefKey(element: JsonElement): String? {
 data class HostEvent(
     val name: String,
     val payload: JsonElement?,
+    /** Its place among what this channel read, counted here and never sent; 0 when not counted. */
+    val order: Long = 0L,
+)
+
+/** The answer to a request, and its place among the channel's events. */
+class PlacedAnswer(
+    val result: JsonElement?,
+    /**
+     * Events up to this [HostEvent.order] came before the answer started, later ones after it. Null
+     * when the channel does not count.
+     */
+    val place: Long?,
 )
 
 /** Protocol-level error returned by a host RPC or Data Lane stream. */
@@ -95,6 +107,10 @@ class HostRpcException(
 interface HostChannel {
     /** 向主机发送一次 RPC 请求并等待结果。 */
     suspend fun request(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement?
+
+    /** Sends one request as [request] does, and tells the place of its answer among [events]. */
+    suspend fun requestPlaced(method: String, params: JsonObject = JsonObject(emptyMap())): PlacedAnswer =
+        PlacedAnswer(request(method, params), null)
 
     /** Sends an RPC request with an explicit JSON `null` params payload when supported. */
     suspend fun requestNull(method: String): JsonElement? = request(method)

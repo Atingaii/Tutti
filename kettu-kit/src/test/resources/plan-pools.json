@@ -1,0 +1,575 @@
+{
+  "now": 1000000000000,
+  "cases": [
+    {
+      "name": "one pool used up",
+      "limits": [
+        {
+          "window": "five_hour_gemini_models",
+          "label": "5-hour · Gemini Models",
+          "usedPercent": 20,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_gemini_models",
+          "label": "Weekly · Gemini Models",
+          "usedPercent": 40,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "five_hour_claude_and_gpt_models",
+          "label": "5-hour · Claude and GPT models",
+          "usedPercent": 0,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_claude_and_gpt_models",
+          "label": "Weekly · Claude and GPT models",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Claude/GPT",
+            "window": "seven_day_claude_and_gpt_models",
+            "percent": 100,
+            "reached": true
+          },
+          {
+            "name": "Gemini",
+            "window": "seven_day_gemini_models",
+            "percent": 40,
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "the other pool used up",
+      "limits": [
+        {
+          "window": "five_hour_gemini_models",
+          "label": "5-hour · Gemini Models",
+          "usedPercent": 20,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_gemini_models",
+          "label": "Weekly · Gemini Models",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "five_hour_claude_and_gpt_models",
+          "label": "5-hour · Claude and GPT models",
+          "usedPercent": 0,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_claude_and_gpt_models",
+          "label": "Weekly · Claude and GPT models",
+          "usedPercent": 40,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Gemini",
+            "window": "seven_day_gemini_models",
+            "percent": 100,
+            "reached": true
+          },
+          {
+            "name": "Claude/GPT",
+            "window": "seven_day_claude_and_gpt_models",
+            "percent": 40,
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "every pool used up",
+      "limits": [
+        {
+          "window": "five_hour_gemini_models",
+          "label": "5-hour · Gemini Models",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_gemini_models",
+          "label": "Weekly · Gemini Models",
+          "usedPercent": 60,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "five_hour_claude_and_gpt_models",
+          "label": "5-hour · Claude and GPT models",
+          "usedPercent": 0,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_claude_and_gpt_models",
+          "label": "Weekly · Claude and GPT models",
+          "usedPercent": 97,
+          "resetsAt": 1000086400000,
+          "state": "reached",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": true,
+        "pools": [
+          {
+            "name": "Gemini",
+            "window": "five_hour_gemini_models",
+            "percent": 100,
+            "reached": true
+          },
+          {
+            "name": "Claude/GPT",
+            "window": "seven_day_claude_and_gpt_models",
+            "percent": 97,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a pool without a reading keeps the plan open",
+      "limits": [
+        {
+          "window": "seven_day_gemini_models",
+          "label": "Weekly · Gemini Models",
+          "usedPercent": null,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_claude_and_gpt_models",
+          "label": "Weekly · Claude and GPT models",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Claude/GPT",
+            "window": "seven_day_claude_and_gpt_models",
+            "percent": 100,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a window past its reset is empty",
+      "limits": [
+        {
+          "window": "seven_day_gemini_models",
+          "label": "Weekly · Gemini Models",
+          "usedPercent": 100,
+          "resetsAt": 999999999999,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_claude_and_gpt_models",
+          "label": "Weekly · Claude and GPT models",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Claude/GPT",
+            "window": "seven_day_claude_and_gpt_models",
+            "percent": 100,
+            "reached": true
+          },
+          {
+            "name": "Gemini",
+            "window": "seven_day_gemini_models",
+            "percent": 0,
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "the only pool that is reported is not the whole plan",
+      "limits": [
+        {
+          "window": "seven_day_claude_and_gpt_models",
+          "label": "Weekly · Claude and GPT models",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Claude/GPT",
+            "window": "seven_day_claude_and_gpt_models",
+            "percent": 100,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "no more than two pools",
+      "limits": [
+        {
+          "window": "seven_day_gemini_models",
+          "label": "Weekly · Gemini Models",
+          "usedPercent": 10,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_claude_and_gpt_models",
+          "label": "Weekly · Claude and GPT models",
+          "usedPercent": 30,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_other",
+          "label": "Weekly · Other",
+          "usedPercent": 20,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Claude/GPT",
+            "window": "seven_day_claude_and_gpt_models",
+            "percent": 30,
+            "reached": false
+          },
+          {
+            "name": "Other",
+            "window": "seven_day_other",
+            "percent": 20,
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "the plan's own limit used up",
+      "limits": [
+        {
+          "window": "five_hour",
+          "label": "5-hour",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day",
+          "label": "Weekly",
+          "usedPercent": 50,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_fable",
+          "label": "Weekly · Fable",
+          "usedPercent": 70,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": true,
+        "pools": [
+          {
+            "name": null,
+            "window": "five_hour",
+            "percent": 100,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a model's narrower limit used up",
+      "limits": [
+        {
+          "window": "five_hour",
+          "label": "5-hour",
+          "usedPercent": 10,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day",
+          "label": "Weekly",
+          "usedPercent": 50,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day_fable",
+          "label": "Weekly · Fable",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Fable",
+            "window": "seven_day_fable",
+            "percent": 100,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a pool whose id ends with its length",
+      "limits": [
+        {
+          "window": "five_hour",
+          "label": "5-hour",
+          "usedPercent": 10,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day",
+          "label": "Weekly",
+          "usedPercent": 50,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "gpt_5_3_codex_spark_five_hour",
+          "label": "5-hour · GPT-5.3-Codex-Spark",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "GPT-5.3-Codex-Spark",
+            "window": "gpt_5_3_codex_spark_five_hour",
+            "percent": 100,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "extra usage is not the plan",
+      "limits": [
+        {
+          "window": "seven_day",
+          "label": "Weekly",
+          "usedPercent": 50,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "overage",
+          "label": "Extra usage",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Extra usage",
+            "window": "overage",
+            "percent": 100,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "a lone window without a length is the plan",
+      "limits": [
+        {
+          "window": "budget",
+          "label": "Monthly budget",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": true,
+        "pools": [
+          {
+            "name": null,
+            "window": "budget",
+            "percent": 100,
+            "reached": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "each provider is a pool",
+      "limits": [
+        {
+          "window": "zai:five_hour",
+          "label": "Z.AI · 5-hour",
+          "usedPercent": 10,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "zai:weekly",
+          "label": "Z.AI · Weekly",
+          "usedPercent": 100,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "go:weekly",
+          "label": "OpenCode Go · Weekly",
+          "usedPercent": 5,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": "Z.AI",
+            "window": "zai:weekly",
+            "percent": 100,
+            "reached": true
+          },
+          {
+            "name": "OpenCode Go",
+            "window": "go:weekly",
+            "percent": 5,
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "a plan far from its limit",
+      "limits": [
+        {
+          "window": "five_hour",
+          "label": "5-hour",
+          "usedPercent": 10,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        },
+        {
+          "window": "seven_day",
+          "label": "Weekly",
+          "usedPercent": 30,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": {
+        "usedUp": false,
+        "pools": [
+          {
+            "name": null,
+            "window": "seven_day",
+            "percent": 30,
+            "reached": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "no reading at all",
+      "limits": [
+        {
+          "window": "seven_day",
+          "label": "Weekly",
+          "usedPercent": null,
+          "resetsAt": 1000086400000,
+          "state": "ok",
+          "observedAt": 1000000000000
+        }
+      ],
+      "expected": null
+    }
+  ]
+}

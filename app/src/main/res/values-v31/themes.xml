@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The system leaves out the theme SplashThemeSync chose when it brings back a task whose process
+        is gone, as from a notification, and draws this one. An icon named here would be the default
+        one for everybody. Without a name the system draws the icon of the launcher alias that opened
+        the task, which is the chosen one.
+    -->
+    <style name="Theme.Kettu.Splash.Launch">
+        <item name="android:windowSplashScreenAnimatedIcon">@null</item>
+    </style>
+</resources>

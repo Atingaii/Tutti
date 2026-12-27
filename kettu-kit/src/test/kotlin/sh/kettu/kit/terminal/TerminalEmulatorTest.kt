@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import sh.kettu.kit.model.TerminalFlow
+import sh.kettu.kit.model.TerminalInfo
 import java.nio.charset.StandardCharsets
 
 /**
@@ -346,14 +347,15 @@ class TerminalEmulatorTest {
         assertNotNull(gen1)
         assertNull(coord.tryBeginAttach(), "attach 进行中不得重复发起第二次 attach")
 
-        // 2. attach 响应尚未返回时，实时流已经到达 -> 必须暂存进 earlyChunks，不丢不乱序
-        assertFalse(coord.enqueueData("\r\nLive-After-Attach"))
+        // 2. 请求尚未返回时到达的输出先暂存：应答之前的已在回放中，之后的接在回放后面
+        assertFalse(coord.enqueueData("Replay-Line1", order = 1L))
+        assertFalse(coord.enqueueData("\r\nLive-After-Attach", order = 2L))
 
-        // 3. 模拟旧代次响应被淘汰，以及正常完成 attach：先重放 replay（不计 ack），再按序接上 earlyChunks
+        // 3. 模拟旧代次响应被淘汰，以及正常完成 attach：先重放 replay（不计 ack），再按序接上应答之后的输出
         val staleResult = coord.completeAttach(gen1!! - 1, "STALE")
         assertFalse(staleResult.applied)
 
-        val attachResult = coord.completeAttach(gen1, "\u001B[1;1HReplay-Line1", nowMs = 1000L)
+        val attachResult = coord.completeAttach(gen1, "\u001B[1;1HReplay-Line1", place = 1L, nowMs = 1000L)
         assertTrue(attachResult.applied)
         assertTrue(attachResult.publishFrame)
         assertEquals(0, attachResult.ackChars)
@@ -406,5 +408,243 @@ class TerminalEmulatorTest {
         assertEquals("\u001BOA", coord.encodeArrowKey('A'))
         coord.emulator.feed("\u001B[?1l")
         assertEquals("\u001B[A", coord.encodeArrowKey('A'))
+    }
+
+    @Test
+    fun `invalidateAttach resets replayed while preserving screen and rejects stale in-flight attaches`() {
+        val coord = TerminalStreamCoordinator(initialCols = 40, initialRows = 10)
+        val gen1 = requireNotNull(coord.tryBeginAttach())
+        val first = coord.completeAttach(gen1, "\u001B[1;1HBefore-Restart")
+        assertTrue(first.applied)
+        assertTrue(coord.isReplayed)
+        assertNull(coord.tryBeginAttach())
+
+        // Start a second attach and simulate terminals.restarted before it finishes.
+        val gen2 = coord.beginReattach()
+        coord.enqueueData("dropped-early")
+        coord.invalidateAttach()
+
+        assertFalse(coord.isReplayed)
+        assertEquals("Before-Restart", coord.emulator.plainLines()[0])
+
+        // Late responses for gen2 must be ignored and must not flip replayed back to true.
+        assertFalse(coord.completeAttach(gen2, "Stale-Replay").applied)
+        assertFalse(coord.failAttach(gen2).applied)
+        assertFalse(coord.isReplayed)
+
+        // Next use can begin a fresh attach and resume streaming.
+        val gen3 = coord.tryBeginAttach()
+        assertNotNull(gen3)
+        val resumed = coord.completeAttach(gen3!!, "\u001B[1;1HAfter-Restart")
+        assertTrue(resumed.applied)
+        assertTrue(coord.isReplayed)
+        assertEquals("After-Restart", coord.emulator.plainLines()[0])
+    }
+
+    @Test
+    fun `retryable failAttach leaves replayed false so next use can attach`() {
+        val coord = TerminalStreamCoordinator(initialCols = 40, initialRows = 10)
+        val gen1 = requireNotNull(coord.tryBeginAttach())
+        coord.enqueueData("buffered-while-attaching")
+
+        val failed = coord.failAttach(gen1, retryable = true)
+        assertTrue(failed.applied)
+        assertFalse(failed.publishFrame)
+        assertFalse(coord.isReplayed)
+
+        val gen2 = coord.tryBeginAttach()
+        assertNotNull(gen2)
+        val attached = coord.completeAttach(gen2!!, "\u001B[1;1HRecovered")
+        assertTrue(attached.applied)
+        assertTrue(coord.isReplayed)
+        assertEquals("Recovered", coord.emulator.plainLines()[0])
+    }
+
+    @Test
+    fun `TerminalSurfaceTracker marks affected terminals stale and resets coordinators on restart and reconnect`() {
+        val tracker = TerminalSurfaceTracker()
+        val t1 = TerminalInfo(id = "t1", projectPath = "/work", shell = "zsh", createdAt = 1.0)
+        val t2 = TerminalInfo(id = "t2", projectPath = "/work", shell = "zsh", createdAt = 2.0)
+        tracker.tabs.listed(listOf(t1, t2))
+
+        val c1 = tracker.coordinatorOf("t1")
+        val c2 = tracker.coordinatorOf("t2")
+        c1.completeAttach(requireNotNull(c1.tryBeginAttach()), "\u001B[1;1HTerm-1")
+        c2.completeAttach(requireNotNull(c2.tryBeginAttach()), "\u001B[1;1HTerm-2")
+        assertTrue(c1.isReplayed)
+        assertTrue(c2.isReplayed)
+        assertNull(c2.tryBeginAttach())
+
+        // Host notifies that t1 ended when the device terminal port closed.
+        tracker.onTerminalsRestarted(listOf("t1", "unknown-id"))
+
+        assertEquals(setOf("t1"), tracker.tabs.stale)
+        assertTrue(tracker.portEnded)
+        assertFalse(c1.isReplayed)
+        assertFalse(c2.isReplayed)
+        assertEquals("Term-1", c1.emulator.plainLines()[0])
+        assertEquals("Term-2", c2.emulator.plainLines()[0])
+
+        // Reopening port clears portEnded and surviving t2 can attach on next use.
+        tracker.beginPortReopen()
+        assertFalse(tracker.portEnded)
+        val nextGen = c2.tryBeginAttach()
+        assertNotNull(nextGen)
+        assertTrue(c2.completeAttach(nextGen!!, "\u001B[1;1HTerm-2-Live").applied)
+        assertTrue(c2.isReplayed)
+
+        // Fresh non-resume reconnect invalidates replayed coordinators and clears portEnded.
+        tracker.onPortEnded()
+        assertTrue(tracker.portEnded)
+        tracker.onReconnected()
+        assertFalse(tracker.portEnded)
+        assertFalse(c2.isReplayed)
+        assertNotNull(c2.tryBeginAttach())
+    }
+
+    @Test
+    fun `CSI huge parameters clamp cursor and edit counts safely without overflow`() {
+        val emu = TerminalEmulator(initialCols = 40, initialRows = 10)
+        // CUF / HPR overflow: 1 + Int.MAX_VALUE wraps negative if unclamped.
+        emu.feed("x\u001B[2147483647Cy")
+        assertTrue(emu.cursorRow in 0 until emu.rows)
+        assertTrue(emu.cursorCol in 0 until emu.cols)
+        assertEquals('y'.toString(), emu.snapshot().lines[0][emu.cols - 1].text)
+
+        // CUD / VPR / CNL overflow.
+        emu.reset()
+        emu.feed("a\r\n\u001B[2147483647Bb")
+        assertTrue(emu.cursorRow in 0 until emu.rows)
+        assertTrue(emu.cursorCol in 0 until emu.cols)
+
+        emu.reset()
+        emu.feed("a\r\n\u001B[2147483647Ec")
+        assertTrue(emu.cursorRow in 0 until emu.rows)
+        assertTrue(emu.cursorCol in 0 until emu.cols)
+
+        // Origin mode VPA/CUP with non-zero scrollTop + Int.MAX_VALUE must not overflow.
+        emu.reset()
+        emu.feed("\u001B[3;8r\u001B[?6h\u001B[2147483647;2147483647HZ")
+        assertTrue(emu.cursorRow in 2..7)
+        assertTrue(emu.cursorCol in 0 until emu.cols)
+
+        // ECH with Int.MAX_VALUE must still erase through end of line rather than wrapping negative.
+        emu.reset()
+        emu.feed("ABCDEF\u001B[1;3H\u001B[2147483647X")
+        assertEquals("AB", emu.plainLines()[0])
+
+        // Over-long digit strings saturate to upper bound rather than failing to parse as 1.
+        emu.reset()
+        emu.feed("x\u001B[99999999999999999999999Cy")
+        assertEquals('y'.toString(), emu.snapshot().lines[0][emu.cols - 1].text)
+
+        // CHT / CBT huge parameters clamp to terminal width and complete immediately without hanging.
+        emu.reset()
+        val startNs = System.nanoTime()
+        emu.feed("\u001B[2147483647I")
+        assertEquals(emu.cols - 1, emu.cursorCol)
+        emu.feed("\u001B[2147483647Z")
+        assertEquals(0, emu.cursorCol)
+        emu.feed("\u001B[99999999999999999999999I\u001B[99999999999999999999999Z")
+        assertEquals(0, emu.cursorCol)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue(elapsedMs < 1_000L, "CHT/CBT with huge counts took ${elapsedMs}ms")
+
+        // All remaining edit/scroll CSI commands with huge parameters stay bounded and fast.
+        emu.reset()
+        emu.feed(
+            "Hello\u001B[2147483647@" +
+                "\u001B[2147483647P" +
+                "\u001B[2147483647L" +
+                "\u001B[2147483647M" +
+                "\u001B[2147483647S" +
+                "\u001B[2147483647T" +
+                "A\u001B[2147483647b" +
+                "\u001B[1;2147483647r" +
+                "\u001B[2147483647;2147483647f" +
+                "\u001B[2147483647A" +
+                "\u001B[2147483647D" +
+                "\u001B[2147483647F" +
+                "\u001B[2147483647G" +
+                "\u001B[2147483647d" +
+                "\u001B[38;2;999999999999999;999999999999;999999999999mOK",
+        )
+        assertTrue(emu.cursorRow in 0 until emu.rows)
+        assertTrue(emu.cursorCol in 0 until emu.cols)
+    }
+
+    @Test
+    fun `seeded random control sequences never throw and keep cursor strictly in bounds`() {
+        val rng = java.util.Random(0x11461L)
+        val emu = TerminalEmulator(initialCols = 40, initialRows = 12)
+        val csiFinalChars = "ABCeCaDEFG`dHfIZgJKX@PLMSTbrsuhlmqt"
+        val prefixes = arrayOf("", "?", ">", "<", "=")
+        val intermediates = arrayOf("", " ", "!")
+        val hugeNums = arrayOf(
+            "", "0", "1", "2", "5", "40", "999", "65535",
+            "2147483647", "2147483648", "9999999999999999999999999",
+        )
+        val sampleChars = arrayOf("a", "Z", " ", "中", "é", "😀", "\r", "\n", "\b", "\t", "\u0007", "\u0018", "\u001A")
+
+        val sb = StringBuilder(256)
+        repeat(2_000) { iter ->
+            sb.setLength(0)
+            repeat(12) {
+                when (rng.nextInt(10)) {
+                    0, 1, 2, 3 -> {
+                        // Standard or private CSI with random (often huge) numeric params.
+                        sb.append("\u001B[")
+                        sb.append(prefixes[rng.nextInt(prefixes.size)])
+                        val paramCount = rng.nextInt(5)
+                        for (p in 0 until paramCount) {
+                            if (p > 0) sb.append(if (rng.nextInt(6) == 0) ':' else ';')
+                            if (rng.nextInt(3) == 0) {
+                                sb.append(hugeNums[rng.nextInt(hugeNums.size)])
+                            } else {
+                                sb.append(rng.nextInt(2500))
+                            }
+                        }
+                        if (rng.nextInt(8) == 0) {
+                            sb.append(intermediates[rng.nextInt(intermediates.size)])
+                        }
+                        sb.append(csiFinalChars[rng.nextInt(csiFinalChars.length)])
+                    }
+                    4 -> {
+                        // ESC single/charset/DCS/OSC fragments.
+                        when (rng.nextInt(6)) {
+                            0 -> sb.append("\u001B7")
+                            1 -> sb.append("\u001B8")
+                            2 -> sb.append("\u001BM")
+                            3 -> sb.append("\u001B(0")
+                            4 -> sb.append("\u001B]0;title-${rng.nextInt(100)}\u0007")
+                            else -> sb.append("\u001BPignored\u001B\\")
+                        }
+                    }
+                    5 -> {
+                        // Random printable/control burst including wide chars and surrogates.
+                        repeat(rng.nextInt(6) + 1) {
+                            sb.append(sampleChars[rng.nextInt(sampleChars.size)])
+                        }
+                    }
+                    else -> {
+                        // Arbitrary bytes in 0x00..0x7F.
+                        repeat(rng.nextInt(8) + 1) {
+                            sb.append(rng.nextInt(0x80).toChar())
+                        }
+                    }
+                }
+            }
+            emu.feed(sb.toString())
+            if (iter % 200 == 199) {
+                emu.resize(20 + rng.nextInt(80), 6 + rng.nextInt(30))
+            }
+            assertTrue(emu.cursorRow in 0 until emu.rows, "cursorRow=${emu.cursorRow} out of 0..${emu.rows - 1}")
+            assertTrue(emu.cursorCol in 0 until emu.cols, "cursorCol=${emu.cursorCol} out of 0..${emu.cols - 1}")
+            if (iter % 100 == 0) {
+                val snap = emu.snapshot()
+                assertEquals(emu.rows, snap.lines.size)
+                assertEquals(emu.cols, snap.lines.first().size)
+            }
+        }
     }
 }

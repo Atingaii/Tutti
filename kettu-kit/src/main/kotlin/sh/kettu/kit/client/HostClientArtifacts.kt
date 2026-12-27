@@ -18,6 +18,7 @@ import sh.kettu.kit.model.ArtifactConsent
 import sh.kettu.kit.model.ArtifactContent
 import sh.kettu.kit.model.ArtifactExportFiles
 import sh.kettu.kit.model.ArtifactSummary
+import sh.kettu.kit.model.ArtifactTypeName
 import sh.kettu.kit.model.CloudflareAccountChoice
 import sh.kettu.kit.model.CloudflareConnection
 import sh.kettu.kit.model.CommentAnchor
@@ -35,8 +36,14 @@ import java.util.Base64
 // （1:1 对照 HostClient+Artifacts.swift / Sharing.swift）
 // ============================================================================
 
+private fun knownArtifactTypesJson(): JsonArray =
+    JsonArray(ArtifactTypeName.knownRawValues.map(::JsonPrimitive))
+
 suspend fun HostClient.artifacts(deleted: Boolean = false): List<ArtifactSummary> {
-    val params = if (deleted) buildJsonObject { put("deleted", true) } else JsonObject(emptyMap())
+    val params = buildJsonObject {
+        if (deleted) put("deleted", true)
+        put("types", knownArtifactTypesJson())
+    }
     val list = channel.request("artifacts.list", params) as? JsonArray ?: return emptyList()
     return list.mapNotNull { runCatching { ModelJson.decodeFromJsonElement<ArtifactSummary>(it) }.getOrNull() }
 }
@@ -45,6 +52,7 @@ suspend fun HostClient.readArtifact(id: String, version: Int? = null): ArtifactC
     call("artifacts.read", buildJsonObject {
         put("id", id)
         if (version != null) put("version", version)
+        put("types", knownArtifactTypesJson())
     })
 
 suspend fun HostClient.artifactFile(id: String, version: Int, path: String): ByteArray {
@@ -147,6 +155,11 @@ suspend fun HostClient.markSent(id: String, threadIds: List<String>, sessionId: 
 // 导出 PDF / docx / md / pptx
 // ----------------------------------------------------------------------------
 
+/**
+ * Requests a typed artifact (`document`, `slides`, or `sheet`) printed as PDF bytes by a desktop
+ * host. Plain `WEB` and `CANVAS` artifacts are not supported by `artifacts.printPdf` and must be
+ * printed locally by the client's WebView.
+ */
 suspend fun HostClient.printArtifactPdf(id: String, version: Int): ByteArray {
     val raw = channel.request(
         "artifacts.printPdf",
@@ -250,6 +263,7 @@ suspend fun HostClient.publish(
     version: Int,
     access: ShareAccess,
     target: SharingTarget = SharingTarget.KETTU,
+    code: String? = null,
 ): SharingStatus {
     val isCf = target == SharingTarget.CLOUDFLARE
     return sharingAction("sharing.publish", buildJsonObject {
@@ -257,6 +271,9 @@ suspend fun HostClient.publish(
         put("version", version)
         put("target", if (isCf) "cloudflare" else "kettu")
         put("access", if (isCf) ShareAccess.PUBLIC.rawValue else access.rawValue)
+        if (!isCf && access == ShareAccess.CODE && code != null) {
+            put("code", code)
+        }
     })
 }
 
@@ -266,10 +283,23 @@ suspend fun HostClient.updatePublished(id: String, version: Int): SharingStatus 
         put("version", version)
     })
 
-suspend fun HostClient.setShareAccess(id: String, access: ShareAccess): SharingStatus =
+suspend fun HostClient.setShareAccess(
+    id: String,
+    access: ShareAccess,
+    code: String? = null,
+): SharingStatus =
     sharingAction("sharing.setAccess", buildJsonObject {
         put("id", id)
         put("access", access.rawValue)
+        if (access == ShareAccess.CODE && code != null) {
+            put("code", code)
+        }
+    })
+
+suspend fun HostClient.setShareCode(id: String, code: String): SharingStatus =
+    sharingAction("sharing.setCode", buildJsonObject {
+        put("id", id)
+        put("code", code)
     })
 
 suspend fun HostClient.newShareCode(id: String): SharingStatus =

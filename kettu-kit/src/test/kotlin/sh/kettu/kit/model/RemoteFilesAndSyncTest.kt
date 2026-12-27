@@ -6,6 +6,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import sh.kettu.kit.core.KettuJson
@@ -104,6 +105,8 @@ class RemoteFilesAndSyncTest {
         assertEquals(1, state.activePendingApprovals.size)
         assertEquals("npx -y @modelcontextprotocol/server-filesystem", state.activePendingApprovals.first().fullCommandLine)
         assertNotNull(state.activeHandoff)
+        assertTrue(state.activeHandoff!!.isIncoming)
+        assertFalse(state.activeHandoff!!.isOutgoing)
         assertEquals("482910", state.activeHandoff?.sasCode)
         assertEquals(2, state.pendingAttentionCount)
 
@@ -161,5 +164,47 @@ class RemoteFilesAndSyncTest {
 
         val clearDefault = HostSettingsPatch().defaultAgent(null)
         assertEquals(JsonNull, (clearDefault.json["general"] as JsonObject)["defaultAgent"])
+    }
+
+    @Test
+    fun `HostConfigSyncState distinguishes outgoing handoffs and excludes non-pending items from attention count`() {
+        val outgoingPending = ModelJson.decodeFromJsonElement<HostConfigSyncState>(
+            KettuJson.parseToJsonElement(
+                """
+                {
+                  "enabled": false,
+                  "keyInitialized": false,
+                  "pendingApprovals": [
+                    {"id": "g1", "kind": "mcp_server", "domain": "mcp", "itemId": "mcp:1", "status": "pending"},
+                    {"id": "g2", "kind": "workflow", "domain": "workflows", "itemId": "wf:1", "status": "approved"},
+                    {"id": "g3", "kind": "native_plugin", "domain": "plugins", "itemId": "pl:1", "status": "rejected"}
+                  ],
+                  "handoff": {
+                    "requestId": "req-out-1",
+                    "direction": "outgoing",
+                    "peerDeviceId": "host-source",
+                    "peerDeviceName": "Mac Studio",
+                    "viaLabel": "Kettu relay",
+                    "sasCode": "654321",
+                    "status": "pending"
+                  }
+                }
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(listOf("g1"), outgoingPending.activePendingApprovals.map { it.id })
+        assertNotNull(outgoingPending.activeHandoff)
+        assertTrue(outgoingPending.activeHandoff!!.isOutgoing)
+        assertFalse(outgoingPending.activeHandoff!!.isIncoming)
+        assertEquals(2, outgoingPending.pendingAttentionCount)
+
+        for (terminalStatus in listOf("approved", "rejected", "expired", "completed", "failed")) {
+            val resolved = outgoingPending.copy(
+                pendingApprovals = emptyList(),
+                handoff = outgoingPending.handoff!!.copy(status = terminalStatus),
+            )
+            assertNull(resolved.activeHandoff, "Terminal handoff status '$terminalStatus' should not be active")
+            assertEquals(0, resolved.pendingAttentionCount)
+        }
     }
 }

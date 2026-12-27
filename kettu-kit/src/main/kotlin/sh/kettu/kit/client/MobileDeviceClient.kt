@@ -50,6 +50,30 @@ class MobileDeviceClient(
         return MobileDevice.listFromJson(raw)
     }
 
+    /**
+     * Asks the host to poll simulators and phones while the device list is on screen.
+     * Ignores `unknown_method` from older hosts that predate `devices.watchList`.
+     */
+    suspend fun watchList() {
+        try {
+            channel.request("devices.watchList")
+        } catch (err: HostRpcException) {
+            if (err.code != "unknown_method" && err.code != "method_not_found") throw err
+        }
+    }
+
+    /**
+     * Asks the host to stop polling simulators and phones once the device list leaves the screen.
+     * Ignores `unknown_method` from older hosts that predate `devices.unwatchList`.
+     */
+    suspend fun unwatchList() {
+        try {
+            channel.request("devices.unwatchList")
+        } catch (err: HostRpcException) {
+            if (err.code != "unknown_method" && err.code != "method_not_found") throw err
+        }
+    }
+
     /** 列出已获免审批长期授权的设备 ID 列表。 */
     suspend fun allowed(): List<String> {
         val result = channel.request("devices.allowed") as? JsonObject

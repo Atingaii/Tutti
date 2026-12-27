@@ -3,6 +3,9 @@ package cn.sparkon.tutti.ui.files
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import cn.sparkon.tutti.theme.KettuColors
+import cn.sparkon.tutti.ui.common.DISABLE_WEBRTC_INLINE_SCRIPT
+import cn.sparkon.tutti.ui.common.injectSandboxedHtmlHead
+import cn.sparkon.tutti.ui.common.sandboxSecurityHeaders
 import sh.kettu.kit.model.FilePath
 import sh.kettu.kit.model.KettuLink
 import sh.kettu.kit.model.LocalFileLink
@@ -12,6 +15,7 @@ import java.util.Locale
 
 internal const val FILE_PREVIEW_SANDBOX_HOST = "kettu-file-preview.local"
 internal const val FILE_PREVIEW_PATH_PREFIX = "/_kettu_file/"
+internal const val FILE_PREVIEW_SVG_SANDBOX_URL = "https://$FILE_PREVIEW_SANDBOX_HOST/_kettu_svg/preview.html"
 
 internal const val FILE_PREVIEW_HTML_CSP =
     "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
@@ -129,8 +133,6 @@ private val ALLOWED_SUBRESOURCE_MIMES: Map<String, SubresourceMime> = mapOf(
     "otf" to SubresourceMime("font/otf", isMedia = true),
 )
 
-private val HEAD_OPEN_REGEX = Regex("""<head\b[^>]*>""", RegexOption.IGNORE_CASE)
-private val HTML_OPEN_REGEX = Regex("""<html\b[^>]*>""", RegexOption.IGNORE_CASE)
 private val VIEWPORT_META_REGEX = Regex("""<meta\b[^>]*\bname\s*=\s*["']?viewport["']?[^>]*>""", RegexOption.IGNORE_CASE)
 private val SCHEME_PREFIX_REGEX = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*):""")
 
@@ -142,6 +144,24 @@ internal fun buildFilePreviewBaseUrl(entryFilePath: String): String {
     }
     return "https://$FILE_PREVIEW_SANDBOX_HOST$FILE_PREVIEW_PATH_PREFIX$encoded"
 }
+
+/** Returns true when [requestUrl] matches the virtual main HTML document URL for [entryFilePath]. */
+internal fun isFilePreviewMainDocumentRequest(
+    entryFilePath: String,
+    requestUrl: String,
+): Boolean {
+    val normalizedEntry = normalizeRelativePath(entryFilePath) ?: "index.html"
+    val parsed = parseSandboxUrl(requestUrl.trim()) ?: return false
+    return parsed.relativePath == normalizedEntry && parsed.fragment == null
+}
+
+/** Returns true when [requestUrl] matches the virtual main SVG preview document URL. */
+internal fun isFilePreviewSvgDocumentRequest(requestUrl: String): Boolean =
+    requestUrl.trim().equals(FILE_PREVIEW_SVG_SANDBOX_URL, ignoreCase = true)
+
+/** Security response headers for the intercepted main HTML or SVG file preview document. */
+internal fun filePreviewDocumentHeaders(isSvg: Boolean): Map<String, String> =
+    sandboxSecurityHeaders(csp = if (isSvg) FILE_PREVIEW_SVG_CSP else FILE_PREVIEW_HTML_CSP)
 
 /**
  * Classifies a subresource URL requested by a sandboxed HTML preview.
@@ -223,39 +243,31 @@ internal fun classifyPreviewNavigation(
 }
 
 /**
- * Injects the strict sandbox CSP (and default viewport meta when missing) into [rawHtml]
- * without altering the page's own styles or layout.
+ * Injects the strict sandbox CSP, DNS-prefetch guard, WebRTC disable script, and default viewport
+ * meta before any page content without relying on naive `<head>` regex matching.
+ *
+ * The same CSP is also enforced at the HTTP response-header level when [FilePreviewWebView] serves
+ * the main document from `shouldInterceptRequest`.
  */
 internal fun buildSandboxedHtmlPreviewDocument(rawHtml: String): String {
     val trimmed = rawHtml.trim()
     val hasViewport = VIEWPORT_META_REGEX.containsMatchIn(trimmed)
     val injection = buildString {
         append("""<meta http-equiv="Content-Security-Policy" content="$FILE_PREVIEW_HTML_CSP">""")
+        append('\n')
+        append("""<meta http-equiv="x-dns-prefetch-control" content="off">""")
         if (!hasViewport) {
             append('\n')
             append("""<meta name="viewport" content="width=device-width, initial-scale=1.0">""")
         }
+        append('\n')
+        append(DISABLE_WEBRTC_INLINE_SCRIPT)
     }
-
-    val headMatch = HEAD_OPEN_REGEX.find(trimmed)
-    val htmlMatch = HTML_OPEN_REGEX.find(trimmed)
-    return when {
-        headMatch != null -> buildString {
-            append(trimmed, 0, headMatch.range.last + 1)
-            append('\n')
-            append(injection)
-            append('\n')
-            append(trimmed, headMatch.range.last + 1, trimmed.length)
-        }
-        htmlMatch != null -> buildString {
-            append(trimmed, 0, htmlMatch.range.last + 1)
-            append("\n<head>\n")
-            append(injection)
-            append("\n</head>\n")
-            append(trimmed, htmlMatch.range.last + 1, trimmed.length)
-        }
-        else -> "<!doctype html><html><head><meta charset=\"utf-8\">\n$injection\n</head><body>\n$trimmed\n</body></html>"
-    }
+    return injectSandboxedHtmlHead(
+        html = trimmed,
+        headContent = injection,
+        fragmentHeadPrefix = """<meta charset="utf-8">""",
+    )
 }
 
 /** Wraps raw SVG XML in a script-disabled, CSP-hardened HTML document with theme-aware backdrop. */
@@ -273,6 +285,7 @@ internal fun buildSandboxedSvgPreviewDocument(
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
           <meta http-equiv="Content-Security-Policy" content="$FILE_PREVIEW_SVG_CSP">
+          <meta http-equiv="x-dns-prefetch-control" content="off">
           <style>
             :root { color-scheme: $themeName; }
             html, body {

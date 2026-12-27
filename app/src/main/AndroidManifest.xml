@@ -8,9 +8,13 @@
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -31,7 +35,7 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|locale|layoutDirection"
-            android:theme="@style/Theme.Kettu.Splash">
+            android:theme="@style/Theme.Kettu.Splash.Launch">
 
             <!-- 默认桌面图标入口由下面 default alias 提供，此处保留主 Activity 定义 -->
             <intent-filter android:autoVerify="true">
@@ -80,12 +84,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_ink"
+            android:icon="@drawable/splash_icon_ink"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -93,12 +100,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_paper"
+            android:icon="@drawable/splash_icon_paper"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -106,12 +116,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_orange_flat"
+            android:icon="@drawable/splash_icon_orange_flat"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -119,12 +132,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_ink_sheets"
+            android:icon="@drawable/splash_icon_ink_sheets"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -132,12 +148,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_paper_sheets"
+            android:icon="@drawable/splash_icon_paper_sheets"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -145,12 +164,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_kettu"
+            android:icon="@drawable/splash_icon_origami_kettu"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -158,12 +180,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_warm"
+            android:icon="@drawable/splash_icon_origami_warm"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -171,12 +196,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_orange"
+            android:icon="@drawable/splash_icon_origami_orange"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -184,12 +212,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_ink"
+            android:icon="@drawable/splash_icon_origami_ink"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -197,12 +228,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_paper"
+            android:icon="@drawable/splash_icon_origami_paper"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -210,12 +244,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_night"
+            android:icon="@drawable/splash_icon_origami_night"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -223,12 +260,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_sage"
+            android:icon="@drawable/splash_icon_origami_sage"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -236,12 +276,15 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_indigo"
+            android:icon="@drawable/splash_icon_origami_indigo"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <activity-alias
@@ -249,12 +292,79 @@
             android:targetActivity=".app.MainActivity"
             android:exported="true"
             android:enabled="false"
-            android:icon="@drawable/ic_launcher_origami_rose"
+            android:icon="@drawable/splash_icon_origami_rose"
             android:label="@string/app_name">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.CurledWarmIcon"
+            android:targetActivity=".app.MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:icon="@drawable/splash_icon_curled_warm"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.CurledNightIcon"
+            android:targetActivity=".app.MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:icon="@drawable/splash_icon_curled_night"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.CurledSnowIcon"
+            android:targetActivity=".app.MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:icon="@drawable/splash_icon_curled_snow"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity-alias>
+
+        <activity-alias
+            android:name=".launcher.CurledInkIcon"
+            android:targetActivity=".app.MainActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:icon="@drawable/splash_icon_curled_ink"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
 
         <!-- 系统分享接收入口（文字、链接、图片、文件加入草稿） -->
@@ -284,6 +394,12 @@
             android:name=".system.KettuKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
+
+        <!-- Foreground service keeping in-app APK update downloads active in the background -->
+        <service
+            android:name=".system.AppUpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- 通知栏快捷回复 / 允许一次 / 拒绝 广播接收器 -->
         <receiver
@@ -320,7 +436,7 @@
         <receiver
             android:name=".widget.OverviewWidgetReceiver"
             android:exported="true"
-            android:label="Overview">
+            android:label="@string/widget_overview">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

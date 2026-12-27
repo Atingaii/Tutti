@@ -41,8 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +54,7 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.MarketTabKind
+import cn.sparkon.tutti.system.copySensitiveText
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
 import cn.sparkon.tutti.theme.KettuMonoFont
@@ -67,6 +67,8 @@ import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
 import sh.kettu.kit.model.BotChannelBinding
 import sh.kettu.kit.model.BotChannelConnectionState
@@ -185,7 +187,7 @@ fun BotChannelsSheet(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(channels, key = { it.channelKey }) { channel ->
+                    items(LazyListKeyUtils.deduplicateByKey(channels) { it.channelKey }, key = { "channel:${it.channelKey}" }) { channel ->
                         val binding = liveBot.channels?.get(channel.channelKey) ?: BotChannelBinding()
                         val defaultBotName = channel.config.defaultBotId?.let { defId ->
                             hostState.bots.firstOrNull { it.id == defId }?.name
@@ -196,6 +198,7 @@ fun BotChannelsSheet(
                             binding = binding,
                             defaultBotName = defaultBotName,
                             locale = activeLocale,
+                            clockOffsetMs = hostState.clockOffsetMs,
                             isOnline = isOnline,
                             saving = savingKeys[channel.channelKey] == true,
                             testing = testingKeys[channel.channelKey] == true,
@@ -358,6 +361,7 @@ private fun BotPluginChannelCard(
     binding: BotChannelBinding,
     defaultBotName: String?,
     locale: String,
+    clockOffsetMs: Long,
     isOnline: Boolean,
     saving: Boolean,
     testing: Boolean,
@@ -371,7 +375,7 @@ private fun BotPluginChannelCard(
     onCopiedPairing: () -> Unit,
 ) {
     val colors = Palette.colors
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val title = remember(channel, locale) { channel.localizedTitle(locale) }
     val description = remember(channel, locale) { channel.localizedDescription(locale) }
     val isDefaultForBot = channel.config.defaultBotId == bot.id
@@ -392,10 +396,11 @@ private fun BotPluginChannelCard(
 
     // Live countdown for an active 6-digit pairing code.
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val activePairCode = channel.pairingCode?.takeIf { it.expiresAt > nowMs }
-    LaunchedEffect(channel.pairingCode?.code, channel.pairingCode?.expiresAt) {
-        val code = channel.pairingCode ?: return@LaunchedEffect
-        while (System.currentTimeMillis() < code.expiresAt) {
+    val pairCodeEndsAt = channel.pairingCode?.let { it.expiresAt + clockOffsetMs }
+    val activePairCode = channel.pairingCode?.takeIf { pairCodeEndsAt != null && pairCodeEndsAt > nowMs }
+    LaunchedEffect(channel.pairingCode?.code, pairCodeEndsAt) {
+        val endsAt = pairCodeEndsAt ?: return@LaunchedEffect
+        while (System.currentTimeMillis() < endsAt) {
             nowMs = System.currentTimeMillis()
             delay(1000L)
         }
@@ -419,7 +424,13 @@ private fun BotPluginChannelCard(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             // Header: title, shortLabel badge, plugin subtitle, live status + host-level switch
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .kettuSwitchRow(
+                        checked = channel.config.enabled,
+                        enabled = isOnline && !saving,
+                        onCheckedChange = onToggleHostEnabled,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -474,6 +485,7 @@ private fun BotPluginChannelCard(
                     checked = channel.config.enabled,
                     enabled = isOnline && !saving,
                     onCheckedChange = onToggleHostEnabled,
+                    decorative = true,
                 )
             }
 
@@ -539,7 +551,7 @@ private fun BotPluginChannelCard(
                         text = when {
                             isDefaultForBot -> KettuStrings.t("This Bot receives unaddressed messages")
                             !defaultBotName.isNullOrBlank() -> KettuStrings.tf("Currently %@", defaultBotName)
-                            else -> KettuStrings.t("None")
+                            else -> KettuStrings.t("None (value)")
                         },
                         style = KettuType.tag,
                         color = colors.ink3,
@@ -563,7 +575,15 @@ private fun BotPluginChannelCard(
 
             // Per-Bot binding switch (`bots.channelBind`)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .kettuSwitchRow(
+                        checked = binding.enabled,
+                        enabled = isOnline && !saving,
+                        onCheckedChange = { enabled ->
+                            onUpdateBinding(binding.copy(enabled = enabled))
+                        },
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -589,6 +609,7 @@ private fun BotPluginChannelCard(
                     onCheckedChange = { enabled ->
                         onUpdateBinding(binding.copy(enabled = enabled))
                     },
+                    decorative = true,
                 )
             }
 
@@ -673,8 +694,8 @@ private fun BotPluginChannelCard(
             }
 
             // Active 6-digit pairing code banner
-            if (activePairCode != null) {
-                val remainSec = ((activePairCode.expiresAt - nowMs) / 1000L).coerceAtLeast(0L)
+            if (activePairCode != null && pairCodeEndsAt != null) {
+                val remainSec = ((pairCodeEndsAt - nowMs) / 1000L).coerceAtLeast(0L)
                 val pairCommand = "/pair ${activePairCode.code}"
                 Row(
                     modifier = Modifier
@@ -682,7 +703,7 @@ private fun BotPluginChannelCard(
                         .clip(RoundedCornerShape(10.dp))
                         .background(colors.primaryBg)
                         .clickable {
-                            clipboard.setText(AnnotatedString(pairCommand))
+                            copySensitiveText(context, "pairing-code", pairCommand)
                             onCopiedPairing()
                         }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -807,6 +828,6 @@ private fun localizedReplyMode(mode: String): String = when (mode) {
     BotChannelReplyModes.AUTO -> KettuStrings.t("Auto")
     BotChannelReplyModes.KETTU_ONLY -> KettuStrings.t("Kettu only")
     BotChannelReplyModes.SUMMARY -> KettuStrings.t("Summary")
-    BotChannelReplyModes.FULL -> KettuStrings.t("Full")
+    BotChannelReplyModes.FULL -> KettuStrings.t("Full (content)")
     else -> mode
 }

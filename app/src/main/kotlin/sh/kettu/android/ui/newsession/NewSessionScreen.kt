@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,6 +54,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -90,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -117,6 +119,7 @@ import cn.sparkon.tutti.ui.common.DotMatrix
 import cn.sparkon.tutti.ui.common.HostLinkVisual
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
+import cn.sparkon.tutti.ui.common.LazyListKeyUtils
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuGlassIconButton
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
@@ -129,10 +132,10 @@ import cn.sparkon.tutti.ui.common.rememberKettuHazeState
 import cn.sparkon.tutti.ui.composer.AttachmentPickMode
 import cn.sparkon.tutti.ui.composer.ComposerAttachmentCardsStrip
 import cn.sparkon.tutti.ui.composer.ComposerBottomBackdrop
+import cn.sparkon.tutti.ui.composer.ComposerModeAndModel
 import cn.sparkon.tutti.ui.composer.ComposerModeIconButton
 import cn.sparkon.tutti.ui.composer.ComposerPlusButton
 import cn.sparkon.tutti.ui.composer.ComposerSendFace
-import cn.sparkon.tutti.ui.composer.HorizontalFitOrCompact
 import cn.sparkon.tutti.ui.composer.InlineSlashCommandPopup
 import cn.sparkon.tutti.ui.composer.KettuGlassComposerTray
 import cn.sparkon.tutti.ui.composer.MAX_ATTACHMENTS_PER_MESSAGE
@@ -167,7 +170,6 @@ import sh.kettu.kit.client.gitStatus
 import sh.kettu.kit.client.kettuRoles
 import sh.kettu.kit.client.removeAttachment
 import sh.kettu.kit.client.searchMentions
-import sh.kettu.kit.client.setSessionProvider
 import sh.kettu.kit.client.star
 import sh.kettu.kit.client.starOpened
 import sh.kettu.kit.client.starState
@@ -175,7 +177,6 @@ import sh.kettu.kit.client.startTask
 import sh.kettu.kit.client.workflows
 import sh.kettu.kit.client.worktreeSettings
 import sh.kettu.kit.model.AgentDefaultProviderChoice
-import sh.kettu.kit.model.AgentProviderRouting
 import sh.kettu.kit.model.AgentStatus
 import sh.kettu.kit.model.Attachment
 import sh.kettu.kit.model.SessionProviderArg
@@ -188,6 +189,7 @@ import sh.kettu.kit.model.ContentRef
 import sh.kettu.kit.model.GitHubStarState
 import sh.kettu.kit.model.GitStatus
 import sh.kettu.kit.model.KettuRole
+import sh.kettu.kit.model.NewSessionPlace
 import sh.kettu.kit.model.NewWorktree
 import sh.kettu.kit.model.Pace
 import sh.kettu.kit.model.PathFilter
@@ -235,11 +237,16 @@ private enum class NewSessionSheetKind {
  */
 @Stable
 private class NewSessionFormState(
-    initialHostId: String?,
+    val initialHostId: String?,
     initialProjectPath: String?,
     initialNoProject: Boolean,
     initialAgentId: String?,
+    initialAgentUserSelected: Boolean,
+    initialPendingExplicitAgentId: String?,
     initialDraft: String,
+    initialPluginMentions: List<PluginMentionRef>,
+    /** The computer of the draft the page opened with, kept while it is offline too. */
+    val draftHostId: String?,
 ) {
     var nowMs by mutableLongStateOf(System.currentTimeMillis())
     var selectedHostId by mutableStateOf(initialHostId)
@@ -251,6 +258,8 @@ private class NewSessionFormState(
     var agentNeedsChoice by mutableStateOf(false)
     var agentSwitchNote by mutableStateOf<String?>(null)
     var selectedAgentId by mutableStateOf(initialAgentId)
+    var agentUserSelected by mutableStateOf(initialAgentUserSelected)
+    var pendingExplicitAgentId by mutableStateOf(initialPendingExplicitAgentId)
     var draftProvider by mutableStateOf<SessionProviderArg?>(null)
 
     var hostRoles by mutableStateOf<List<KettuRole>>(emptyList())
@@ -275,7 +284,7 @@ private class NewSessionFormState(
     val stepPins = mutableStateMapOf<String, StepPick>()
 
     var draftFieldValue by mutableStateOf(programmaticDraftValue(initialDraft))
-    var pendingPluginMentions by mutableStateOf<List<PluginMentionRef>>(emptyList())
+    var pendingPluginMentions by mutableStateOf(initialPluginMentions)
     var projectFiles by mutableStateOf<List<String>>(emptyList())
     var loadingProjectFiles by mutableStateOf(false)
     var projectFilesLoadedKey by mutableStateOf<String?>(null)
@@ -321,8 +330,31 @@ private class NewSessionFormState(
             pendingRoleModel = null
             pendingRoleEffort = null
         }
+        agentUserSelected = true
+        pendingExplicitAgentId = null
         agentNeedsChoice = false
         agentSwitchNote = null
+    }
+
+    fun markAgentUserSelected() {
+        if (!agentNeedsChoice && selectedAgentId != null) {
+            agentUserSelected = true
+            pendingExplicitAgentId = null
+        }
+    }
+
+    fun applyReconciledAgent(reconciled: NewSessionAgentReconciliation) {
+        if (reconciled.agentChanged) {
+            selectedAgentId = reconciled.agentId
+            draftProvider = null
+            activeRole = null
+            pendingRoleModel = null
+            pendingRoleEffort = null
+        }
+        agentUserSelected = reconciled.agentUserSelected
+        if (reconciled.agentUserSelected) {
+            pendingExplicitAgentId = null
+        }
     }
 
     fun selectRole(role: KettuRole, usableAgents: List<AgentStatus>) {
@@ -331,7 +363,12 @@ private class NewSessionFormState(
                 ?: usableAgents.firstOrNull { harnessOf(it.id).equals(aid, ignoreCase = true) }
         }
         if (suggested != null) {
+            if (suggested.id != selectedAgentId || agentNeedsChoice) {
+                draftProvider = null
+            }
             selectedAgentId = suggested.id
+            agentUserSelected = true
+            pendingExplicitAgentId = null
             agentNeedsChoice = false
             agentSwitchNote = null
         }
@@ -342,11 +379,11 @@ private class NewSessionFormState(
 
     fun switchHost(
         nextHost: HostModel,
+        prevHostId: String?,
         prevHostState: HostUiState?,
         nextHostState: HostUiState,
-        attachmentsController: NewSessionAttachmentsController,
     ) {
-        if (nextHost.id == selectedHostId) return
+        if (nextHost.id == (prevHostId ?: selectedHostId)) return
         val prevProjPath = if (projectNeedsChoice || noProject) null else selectedProjectPath
         val prevProjName = prevProjPath?.let { p ->
             prevHostState?.projects?.firstOrNull { it.path == p }?.name ?: ProjectRpcActions.folderName(p)
@@ -356,8 +393,9 @@ private class NewSessionFormState(
             prevHostState?.agents?.firstOrNull { it.id == aid }?.name ?: aid
         }
 
-        attachmentsController.state.value.items.forEach { attachmentsController.remove(it.id) }
         pendingPluginMentions = emptyList()
+        draftProvider = null
+        pendingExplicitAgentId = null
         activeRole = null
         pendingRoleModel = null
         pendingRoleEffort = null
@@ -374,6 +412,9 @@ private class NewSessionFormState(
             targetHostName = nextHostState.name,
             targetProjects = nextHostState.projects,
             targetUsableAgents = nextHostState.agents.menuAgents(),
+            prevAgentExplicit = agentUserSelected,
+            targetDefaultAgentId = nextHostState.defaultAgentId,
+            targetDisabledAgentIds = nextHostState.disabledAgentIds,
         )
         selectedHostId = nextHost.id
         selectedProjectPath = resolved.projectPath
@@ -383,6 +424,7 @@ private class NewSessionFormState(
         selectedAgentId = resolved.agentId
         agentNeedsChoice = resolved.agentNeedsChoice
         agentSwitchNote = resolved.agentSwitchNote
+        agentUserSelected = resolved.agentUserSelected
     }
 }
 
@@ -413,31 +455,51 @@ fun NewSessionScreen(
         ui.hosts.filter { hostStates[it.id]?.effectiveLinkVisual() == HostLinkVisual.Online }
     }
 
-    val form = remember(target.hostId, target.projectPath, target.noProject, target.agentId, target.draft) {
-        val preferred = target.hostId ?: ui.hostFilter
-        val resolvedHost = onlineHosts.firstOrNull { it.id == preferred }
+    val drafts = app.newSessionDrafts
+    val savedDraftId = rememberSaveable(target) { mutableStateOf<String?>(null) }
+    val opened = remember(target) {
+        drafts.open(savedDraftId.value, target).also { savedDraftId.value = it.draft.id }
+    }
+
+    val form = remember(opened) {
+        val draftPlace = opened.draft.place.takeIf { opened.restored }
+        val preferred = draftPlace?.hostId ?: target.hostId ?: ui.hostFilter
+        val resolvedHost = ui.hosts.firstOrNull { it.id == draftPlace?.hostId }
+            ?: onlineHosts.firstOrNull { it.id == preferred }
             ?: onlineHosts.firstOrNull()
             ?: ui.hosts.firstOrNull { it.id == preferred }
             ?: ui.hosts.firstOrNull()
         val initHostState = resolvedHost?.let { hostStates[it.id] }
         val initProjects = initHostState?.projects?.filterNot { it.missing || it.archivedAt != null }.orEmpty()
         val initProjPath = when {
+            draftPlace?.noProject == true -> null
+            draftPlace?.projectPath != null -> draftPlace.projectPath
             target.noProject -> null
             target.projectPath != null -> target.projectPath
             initProjects.isNotEmpty() -> initProjects.maxByOrNull { it.lastOpenedAt }?.path
             else -> null
         }
-        val initNoProj = target.noProject || (initProjPath == null && initHostState?.loaded == true && initProjects.isEmpty())
+        val initNoProj = (draftPlace?.noProject ?: target.noProject) || (initProjPath == null && initHostState?.loaded == true && initProjects.isEmpty())
         val initAgents = initHostState?.agents?.menuAgents().orEmpty()
-        val initAgent = target.agentId?.takeIf { id -> initAgents.any { it.id == id } }
-            ?: initAgents.firstOrNull { it.isDefault == true }?.id
-            ?: initAgents.firstOrNull()?.id
+        val explicitTargetAgent = target.agentId?.trim()?.takeIf { it.isNotEmpty() }
+        val initAgent = resolveNewSessionAgentId(
+            usableAgents = initAgents,
+            configuredDefaultAgentId = initHostState?.defaultAgentId,
+            explicitAgentId = explicitTargetAgent,
+            disabledAgentIds = initHostState?.disabledAgentIds.orEmpty(),
+        )
+        val explicitMatched = explicitTargetAgent != null && initAgent == explicitTargetAgent
+        val keepPendingExplicit = !explicitMatched && explicitTargetAgent != null && initHostState?.loaded != true
         NewSessionFormState(
-            initialHostId = resolvedHost?.id,
+            initialHostId = draftPlace?.hostId ?: resolvedHost?.id,
             initialProjectPath = initProjPath,
             initialNoProject = initNoProj,
             initialAgentId = initAgent,
-            initialDraft = target.draft,
+            initialAgentUserSelected = explicitMatched,
+            initialPendingExplicitAgentId = if (keepPendingExplicit) explicitTargetAgent else null,
+            initialDraft = opened.draft.text,
+            initialPluginMentions = opened.draft.pluginMentions,
+            draftHostId = draftPlace?.hostId,
         )
     }
 
@@ -449,7 +511,8 @@ fun NewSessionScreen(
     }
 
     val selectedHost = remember(form.selectedHostId, onlineHosts, ui.hosts) {
-        onlineHosts.firstOrNull { it.id == form.selectedHostId }
+        ui.hosts.firstOrNull { it.id == form.selectedHostId && it.id == form.draftHostId }
+            ?: onlineHosts.firstOrNull { it.id == form.selectedHostId }
             ?: onlineHosts.firstOrNull()
             ?: ui.hosts.firstOrNull { it.id == form.selectedHostId }
             ?: ui.hosts.firstOrNull()
@@ -487,13 +550,36 @@ fun NewSessionScreen(
             if (form.selectedProjectPath == null) form.noProject = true
         }
     }
-    LaunchedEffect(selectedHost?.id, usableAgents) {
-        if (form.agentNeedsChoice) return@LaunchedEffect
-        val cur = form.selectedAgentId
-        if (cur == null || usableAgents.none { it.id == cur }) {
-            form.selectedAgentId = target.agentId?.takeIf { id -> usableAgents.any { it.id == id } }
-                ?: usableAgents.firstOrNull { it.isDefault == true }?.id
-                ?: usableAgents.firstOrNull()?.id
+    LaunchedEffect(selectedHost?.id, isOnline, selectedHostState?.hostSettingsLoaded) {
+        val h = selectedHost ?: return@LaunchedEffect
+        if (isOnline && selectedHostState?.hostSettingsLoaded != true) {
+            h.refreshHostSettings()
+        }
+    }
+    LaunchedEffect(
+        selectedHost?.id,
+        selectedHostState?.loaded,
+        usableAgents,
+        selectedHostState?.defaultAgentId,
+        selectedHostState?.disabledAgentIds,
+        form.agentNeedsChoice,
+    ) {
+        if (form.submitting) return@LaunchedEffect
+        val explicitTarget = form.pendingExplicitAgentId.takeIf { selectedHost?.id == form.initialHostId }
+        val reconciled = reconcileNewSessionAgent(
+            currentAgentId = form.selectedAgentId,
+            agentNeedsChoice = form.agentNeedsChoice,
+            agentUserSelected = form.agentUserSelected,
+            usableAgents = usableAgents,
+            configuredDefaultAgentId = selectedHostState?.defaultAgentId,
+            disabledAgentIds = selectedHostState?.disabledAgentIds.orEmpty(),
+            explicitTargetAgentId = explicitTarget,
+        )
+        if (reconciled.agentChanged || reconciled.agentUserSelected != form.agentUserSelected) {
+            form.applyReconciledAgent(reconciled)
+        }
+        if (selectedHostState?.loaded == true && form.pendingExplicitAgentId != null) {
+            form.pendingExplicitAgentId = null
         }
     }
 
@@ -543,9 +629,24 @@ fun NewSessionScreen(
     }
     DisposableEffect(preparedController) { onDispose { preparedController.dispose() } }
 
+    val startProvider = remember(
+        form.draftProvider,
+        effectiveAgentId,
+        selectedHostState?.providers,
+        selectedHostState?.agentProviders,
+    ) {
+        val state = selectedHostState
+        if (state != null && effectiveAgentId != null) {
+            newSessionProvider(form.draftProvider, state, effectiveAgentId)
+        } else {
+            null
+        }
+    }
     val activeOptions = remember(
         selectedHostState?.prepared,
         selectedHostState?.agentOptions,
+        selectedHostState?.providers,
+        startProvider,
         effectiveAgentId,
         preparedState.preparedForKey,
         preparedState.optionPicks,
@@ -558,6 +659,8 @@ fun NewSessionScreen(
             agentId = effectiveAgentId,
             agentOptions = selectedHostState?.agentOptions.orEmpty(),
             picks = preparedState.optionPicks,
+            provider = startProvider,
+            providers = selectedHostState?.providers.orEmpty(),
         )
     }
 
@@ -585,15 +688,22 @@ fun NewSessionScreen(
 
     // Attachments controller & pickers
     val editorFocusRequester = remember { FocusRequester() }
-    val attachmentsController = remember(scope, appContext) {
-        NewSessionAttachmentsController(
-            scope = scope,
-            storage = AndroidNewSessionAttachmentStorage(appContext),
-        )
-    }
+    val attachmentsController = remember(opened) { drafts.attachments(opened.draft.id).also { it.dismissErrors() } }
     val attachmentsState by attachmentsController.state.collectAsState()
-    LaunchedEffect(target.sharedFiles) { attachmentsController.importSharedFiles(target.sharedFiles) }
-    DisposableEffect(attachmentsController) { onDispose { attachmentsController.dispose() } }
+    LaunchedEffect(opened) {
+        if (!opened.restored) attachmentsController.importSharedFiles(target.sharedFiles)
+    }
+
+    // Keep the draft with the place it is written for
+    val draftText = form.draftFieldValue.text
+    val draftPlace = selectedHost?.takeIf { form.selectedHostId == null || it.id == form.selectedHostId }?.let {
+        NewSessionPlace(hostId = it.id, projectPath = effectiveProjectPath, noProject = form.noProject)
+    }
+    val adding = attachmentsState.isBusy || attachmentsState.isNotEmpty
+    LaunchedEffect(opened, draftText, form.pendingPluginMentions, draftPlace, adding) {
+        drafts.keep(opened.draft.id, target, draftText, form.pendingPluginMentions, draftPlace, adding)
+    }
+    DisposableEffect(drafts) { onDispose { drafts.store.flush() } }
 
     val attachmentPickers = rememberMultiAttachmentPickers(
         onImagesPicked = { uris ->
@@ -792,6 +902,9 @@ fun NewSessionScreen(
     LaunchedEffect(form.composeKind, selectedHost?.id, effectiveAgentId) {
         form.errorText = null
     }
+    LaunchedEffect(preparedState.error) {
+        preparedState.error?.let { form.errorText = it }
+    }
     LaunchedEffect(form.composeKind) {
         if (form.composeKind == ComposeKind.Workflow && form.activeSheet in setOf(
                 NewSessionSheetKind.Attach,
@@ -845,6 +958,11 @@ fun NewSessionScreen(
             branchError = branchError,
             preparedController = preparedController,
             attachmentsController = attachmentsController,
+            onSent = {
+                form.draftFieldValue = programmaticDraftValue("")
+                form.pendingPluginMentions = emptyList()
+                drafts.sent(opened.draft.id)
+            },
             onNavigate = onNavigate,
         )
     }
@@ -922,7 +1040,7 @@ fun NewSessionScreen(
                     listBottomPadding = listBottomPadding,
                     onSwitchHost = { next ->
                         val nextState = hostStates[next.id] ?: next.state.value
-                        form.switchHost(next, selectedHostState, nextState, attachmentsController)
+                        form.switchHost(next, selectedHost?.id, selectedHostState, nextState)
                     },
                     onBack = onBack,
                     onNavigate = onNavigate,
@@ -980,7 +1098,6 @@ fun NewSessionScreen(
         pillsState = pillsState,
         preparedState = preparedState,
         preparedController = preparedController,
-        attachmentsController = attachmentsController,
         regionSnapshot = regionSnapshot,
         hasCamera = cameraPicker.isAvailable,
         editorFocusRequester = editorFocusRequester,
@@ -1017,6 +1134,7 @@ private fun submitNewSession(
     branchError: String?,
     preparedController: NewSessionPreparedSessionController,
     attachmentsController: NewSessionAttachmentsController,
+    onSent: suspend () -> Unit,
     onNavigate: (AppRoute) -> Unit,
 ) {
     val h = host ?: return
@@ -1063,6 +1181,7 @@ private fun submitNewSession(
         val latestPrep = preparedController.state.value
         val latestHostState = h.state.value
         val latestKey = newSessionStartKey(h.id, agentId, effectiveProjectPath)
+        val startProvider = newSessionProvider(form.draftProvider, latestHostState, agentId)
         val latestOptions = resolveNewSessionOptions(
             prepared = latestHostState.prepared,
             preparedForKey = latestPrep.preparedForKey,
@@ -1070,6 +1189,8 @@ private fun submitNewSession(
             agentId = agentId,
             agentOptions = latestHostState.agentOptions,
             picks = latestPrep.optionPicks,
+            provider = startProvider,
+            providers = latestHostState.providers,
         )
         val startOpts = latestOptions.startValues(latestPrep.optionPicks)
         val preparedId = latestPrep.matchedPreparedId(latestKey)
@@ -1093,7 +1214,8 @@ private fun submitNewSession(
                 pins = pinsSnapshot,
                 worktree = wt,
             )
-            runCatching { h.client.startTask(req) }
+            // Once asked for, its answer is waited for though the page is closed, so what was sent is not kept.
+            runCatching { withContext(NonCancellable) { h.client.startTask(req).also { onSent() } } }
                 .onSuccess { created ->
                     h.refreshAll()
                     form.submitting = false
@@ -1122,24 +1244,27 @@ private fun submitNewSession(
                     uploaded.forEach { add(UserContent.Ref(ContentRef.AttachmentRef(it))) }
                     pluginRefsSnapshot.forEach { add(UserContent.Ref(ContentRef.Plugin(it))) }
                 }
-                val providerArg = form.draftProvider
+                val effectiveDraftProvider = form.draftProvider?.takeUnless {
+                    it is SessionProviderArg.Official && h.isOfficialDisabled(agentId)
+                }
+                val providerArg = effectiveDraftProvider
                     ?: h.defaultProviderView(agentId)?.let { SessionProviderArg.Provider(it) }
-                h.client.createSession(
-                    agentId = agentId,
-                    projectPath = effectiveProjectPath,
-                    options = startOpts,
-                    prompt = content,
-                    preparedId = preparedId,
-                    worktree = wt,
-                    role = roleRef,
-                    provider = providerArg,
-                )
+                withContext(NonCancellable) {
+                    h.client.createSession(
+                        agentId = agentId,
+                        projectPath = effectiveProjectPath,
+                        options = startOpts,
+                        prompt = content,
+                        preparedId = preparedId,
+                        worktree = wt,
+                        role = roleRef,
+                        provider = providerArg,
+                    ).also { onSent() }
+                }
             }.onSuccess { created ->
                 if (preparedId != null && created.id == preparedId) {
                     preparedController.markAdopted(h, created.id)
                 }
-                attachmentsController.markSent(pendingItems.map { it.id }.toSet())
-                form.pendingPluginMentions = emptyList()
                 h.refreshAll()
                 form.submitting = false
                 onNavigate(AppRoute.Session(SessionRef(h.id, created.id)))
@@ -1656,85 +1781,79 @@ private fun NewSessionComposerBar(
                         Spacer(Modifier.width(4.dp))
                     }
 
-                    pillsState.mode?.let { modePill ->
-                        ComposerModeIconButton(
-                            modeValue = modePill.value,
-                            modeName = modePill.rawLabel,
-                            open = form.activeSheet == NewSessionSheetKind.Mode,
-                            enabled = !form.submitting && isOnline,
-                            onClick = { form.activeSheet = NewSessionSheetKind.Mode },
-                        )
+                    val agentOfficialDisabled = effectiveAgentId != null &&
+                        selectedHostState?.isOfficialDisabled(effectiveAgentId) == true
+                    val agentBoundProviders = if (effectiveAgentId != null) {
+                        selectedHostState?.boundProviders(effectiveAgentId).orEmpty()
+                    } else {
+                        emptyList()
                     }
-
-                    when {
-                        form.composeKind == ComposeKind.Session && form.agentNeedsChoice -> {
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = KettuStrings.t("Choose agent"),
-                                style = KettuType.buttonSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                                color = colors.control,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { form.activeSheet = NewSessionSheetKind.Agent }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                            )
-                        }
-                        form.composeKind == ComposeKind.Session && noAgent -> {
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = KettuStrings.t("No agent"),
-                                style = KettuType.buttonSmall,
-                                color = colors.faint,
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                            )
-                        }
-                        pillsState.model != null && effectiveAgentId != null -> {
-                            val modelPill = pillsState.model
-                            val activeNewProv = form.draftProvider?.viewOrNull
-                                ?: if (form.draftProvider == null) selectedHost?.defaultProviderView(effectiveAgentId) else null
-                            val activeNewProvRecord = activeNewProv?.let { ap ->
-                                selectedHostState?.providers?.firstOrNull { it.id == ap.providerId }
-                            }
-                            val activeNewProvName = activeNewProv?.let { activeNewProvRecord?.name ?: it.providerId }
-                            val activeNewProvModel = activeNewProv?.let { ap ->
-                                AgentProviderRouting.displayModelName(
-                                    ap.model,
-                                    activeNewProvRecord?.models?.firstOrNull { it.id == ap.model }?.name,
+                    val showModelPill = effectiveAgentId != null && (
+                        pillsState.model != null ||
+                            (form.composeKind == ComposeKind.Session && (agentBoundProviders.isNotEmpty() || agentOfficialDisabled))
+                        )
+                    ComposerModeAndModel(
+                        modifier = Modifier.weight(1f),
+                        mode = { showLabel ->
+                            pillsState.mode?.let { modePill ->
+                                ComposerModeIconButton(
+                                    modeValue = modePill.value,
+                                    modeName = modePill.rawLabel,
+                                    open = form.activeSheet == NewSessionSheetKind.Mode,
+                                    enabled = !form.submitting && isOnline,
+                                    showShortLabel = showLabel,
+                                    onClick = { form.activeSheet = NewSessionSheetKind.Mode },
                                 )
                             }
-                            val effectiveNewSpeed = if (activeNewProvName != null) null else modelPill.activeSpeed
-                            BoxWithConstraints(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                val availableWidth = maxWidth
-                                val modelChip: @Composable (Boolean) -> Unit = { compactSpeed ->
+                        },
+                        model = { compact ->
+                            when {
+                                form.composeKind == ComposeKind.Session && form.agentNeedsChoice -> {
+                                    Text(
+                                        text = KettuStrings.t("Choose agent"),
+                                        style = KettuType.buttonSmall.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                                        color = colors.control,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { form.activeSheet = NewSessionSheetKind.Agent }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    )
+                                }
+                                form.composeKind == ComposeKind.Session && noAgent -> {
+                                    Text(
+                                        text = KettuStrings.t("No agent"),
+                                        style = KettuType.buttonSmall,
+                                        color = colors.faint,
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                    )
+                                }
+                                showModelPill -> {
+                                    val activeNewProv = selectedHostState?.let {
+                                        newSessionProvider(form.draftProvider, it, effectiveAgentId!!)
+                                    }
+                                    val display = resolveNewSessionModelDisplay(
+                                        hostState = selectedHostState,
+                                        agentId = effectiveAgentId!!,
+                                        options = pillsState.modelSheetOptions,
+                                        provider = activeNewProv,
+                                        pillsState = pillsState,
+                                    )
                                     ModelComposerPill(
-                                        agentId = effectiveAgentId,
-                                        modelName = activeNewProvModel ?: modelPill.modelName,
-                                        providerName = activeNewProvName,
-                                        activeSpeed = effectiveNewSpeed,
-                                        effortLabel = modelPill.effortLabel,
-                                        ultracodeOn = modelPill.ultracodeOn,
-                                        compactSpeed = compactSpeed,
+                                        agentId = display.agentId,
+                                        modelName = display.modelName,
+                                        origin = display.origin,
+                                        activeSpeed = display.activeSpeed,
+                                        effortLabel = display.effortLabel,
+                                        ultracodeOn = display.ultracodeOn,
+                                        compactSpeed = compact,
                                         online = isOnline,
                                         open = form.activeSheet == NewSessionSheetKind.Model,
                                         onClick = { form.activeSheet = NewSessionSheetKind.Model },
                                     )
                                 }
-                                if (effectiveNewSpeed?.isSelect == true) {
-                                    HorizontalFitOrCompact(
-                                        availableWidth = availableWidth,
-                                        full = { modelChip(false) },
-                                        compact = { modelChip(true) },
-                                    )
-                                } else {
-                                    modelChip(false)
-                                }
                             }
-                        }
-                        else -> Spacer(Modifier.weight(1f))
-                    }
+                        },
+                    )
 
                     val sendLabel = if (form.composeKind == ComposeKind.Workflow) {
                         KettuStrings.t("Start task")
@@ -1804,7 +1923,6 @@ private fun NewSessionModalSheets(
     pillsState: NewSessionComposerPillsState,
     preparedState: NewSessionPreparedState,
     preparedController: NewSessionPreparedSessionController,
-    attachmentsController: NewSessionAttachmentsController,
     regionSnapshot: RelayRegionService.Snapshot,
     hasCamera: Boolean,
     editorFocusRequester: FocusRequester,
@@ -1829,7 +1947,7 @@ private fun NewSessionModalSheets(
                 nowMs = form.nowMs,
                 onSelect = { next ->
                     val nextState = hostStates[next.id] ?: next.state.value
-                    form.switchHost(next, selectedHostState, nextState, attachmentsController)
+                    form.switchHost(next, selectedHost?.id, selectedHostState, nextState)
                 },
                 onDismiss = dismissSheet,
             )
@@ -2008,11 +2126,12 @@ private fun NewSessionModalSheets(
         }
         NewSessionSheetKind.Model -> {
             val aid = form.effectiveAgentId
+            val sheetOfficialDisabled = aid != null && selectedHostState?.isOfficialDisabled(aid) == true
+            val sheetHasBoundProviders = aid != null && selectedHostState?.boundProviders(aid).orEmpty().isNotEmpty()
             if (selectedHost != null && aid != null &&
-                (pillsState.modelSheetOptions.isNotEmpty() || selectedHost.boundProviders(aid).isNotEmpty())
+                (pillsState.modelSheetOptions.isNotEmpty() || sheetHasBoundProviders || sheetOfficialDisabled)
             ) {
-                val activeNewProv = form.draftProvider?.viewOrNull
-                    ?: if (form.draftProvider == null) selectedHost.defaultProviderView(aid) else null
+                val activeNewProv = selectedHostState?.let { newSessionProvider(form.draftProvider, it, aid) }
                 ModelPickerSheet(
                     agentId = aid,
                     host = selectedHost,
@@ -2024,58 +2143,53 @@ private fun NewSessionModalSheets(
                     baseProvider = activeNewProv,
                     hasTurns = false,
                     onPickProvider = { selection ->
-                        val nextArg = if (selection.provider != null) {
-                            SessionProviderArg.Provider(
-                                SessionProviderView(
-                                    providerId = selection.provider.id,
-                                    model = selection.modelId,
-                                    protocol = selection.protocol,
-                                ),
-                            )
-                        } else {
-                            SessionProviderArg.Official
-                        }
-                        form.draftProvider = nextArg
-                        val agentCfg = selectedHost.agentProviderConfig(aid)
-                        if (selection.provider != null) {
-                            if (agentCfg.bindings.any { it.providerId == selection.provider.id }) {
-                                selectedHost.rememberAgentModelSelection(
-                                    aid,
-                                    AgentDefaultProviderChoice.provider(selection.provider.id, selection.modelId),
+                        val officialDisabled = selectedHost.isOfficialDisabled(aid)
+                        if (selection.provider != null || !officialDisabled) {
+                            form.markAgentUserSelected()
+                            val nextArg = if (selection.provider != null) {
+                                SessionProviderArg.Provider(
+                                    SessionProviderView(
+                                        providerId = selection.provider.id,
+                                        model = selection.modelId,
+                                        protocol = selection.protocol,
+                                    ),
                                 )
+                            } else {
+                                SessionProviderArg.Official
                             }
-                        } else {
-                            val modelOpt = pillsState.modelSheetOptions
-                                .firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
-                            if (modelOpt != null) {
-                                preparedController.pickOption(
-                                    selectedHost,
-                                    aid,
-                                    modelOpt.id,
-                                    ConfigValue.Text(selection.modelId),
-                                )
-                            }
-                            if (agentCfg.defaultSelection?.isProvider == true || agentCfg.bindings.isNotEmpty()) {
-                                selectedHost.rememberAgentModelSelection(
-                                    aid,
-                                    AgentDefaultProviderChoice.official(selection.modelId),
-                                )
-                            }
-                        }
-                        val prepId = preparedState.preparedSessionId
-                        if (prepId != null) {
-                            scope.launch {
-                                runCatching {
-                                    selectedHost.client.setSessionProvider(
-                                        sessionId = prepId,
-                                        provider = nextArg.viewOrNull,
-                                        sameProtocol = false,
+                            form.draftProvider = nextArg
+                            // Ahead of the model: the prepared session lists its account's models only once on it.
+                            preparedController.setProvider(selectedHost, nextArg)
+                            val agentCfg = selectedHost.agentProviderConfig(aid)
+                            if (selection.provider != null) {
+                                if (agentCfg.bindings.any { it.providerId == selection.provider.id }) {
+                                    selectedHost.rememberAgentModelSelection(
+                                        aid,
+                                        AgentDefaultProviderChoice.provider(selection.provider.id, selection.modelId),
+                                    )
+                                }
+                            } else {
+                                val modelOpt = pillsState.modelSheetOptions
+                                    .firstOrNull { it.category == ConfigOption.Category.MODEL && !it.isBoolean }
+                                if (modelOpt != null) {
+                                    preparedController.pickOption(
+                                        selectedHost,
+                                        aid,
+                                        modelOpt.id,
+                                        ConfigValue.Text(selection.modelId),
+                                    )
+                                }
+                                if (!officialDisabled && (agentCfg.defaultSelection?.isProvider == true || agentCfg.bindings.isNotEmpty())) {
+                                    selectedHost.rememberAgentModelSelection(
+                                        aid,
+                                        AgentDefaultProviderChoice.official(selection.modelId),
                                     )
                                 }
                             }
                         }
                     },
                     onSetOption = { optId, value ->
+                        form.markAgentUserSelected()
                         val opt = pillsState.modelSheetOptions.firstOrNull { it.id == optId }
                         val choice = opt?.choices?.firstOrNull { it.value == (value as? ConfigValue.Text)?.value }
                         if (opt?.category == ConfigOption.Category.MODE && choice != null) {
@@ -2370,7 +2484,7 @@ private fun WorkflowTaskConfigSection(
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(text = step.name, style = KettuType.buttonSmall, color = colors.ink)
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        item(key = "${step.id}/auto") {
+                                        item(key = "auto:${step.id}") {
                                             val isAuto = picked == null
                                             Row(
                                                 modifier = Modifier
@@ -2390,7 +2504,10 @@ private fun WorkflowTaskConfigSection(
                                                 )
                                             }
                                         }
-                                        items(agents, key = { "${step.id}/${it.id}" }) { agent ->
+                                        items(
+                                            LazyListKeyUtils.deduplicateByKey(agents) { it.id },
+                                            key = { "agent:${step.id}:${it.id}" },
+                                        ) { agent ->
                                             val isChosen = picked?.agentId == agent.id
                                             Row(
                                                 modifier = Modifier
@@ -2402,7 +2519,16 @@ private fun WorkflowTaskConfigSection(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                             ) {
-                                                AgentMark(agentId = agent.id, size = 14.dp)
+                                                AgentMark(
+                                                    agentId = agent.id,
+                                                    size = 14.dp,
+                                                    color = agent.color,
+                                                    dotRingColor = if (isChosen) {
+                                                        colors.controlTint.compositeOver(colors.card)
+                                                    } else {
+                                                        colors.subtle
+                                                    },
+                                                )
                                                 Text(
                                                     text = agent.name,
                                                     style = KettuType.pill,

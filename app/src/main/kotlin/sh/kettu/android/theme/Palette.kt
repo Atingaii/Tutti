@@ -4,19 +4,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import sh.kettu.kit.model.KettuResolvedRadii
+import sh.kettu.kit.model.KettuThemeConstants
 import sh.kettu.kit.model.KettuThemeVariant
 import sh.kettu.kit.model.ProjectIconColor
 import sh.kettu.kit.model.ThemeColorRGBA
+import sh.kettu.kit.terminal.TerminalEmulator
 
 /**
- * Kettu 全量语义色板，浅色/深色与桌面端及 iOS 端 Palette.swift 保持 1:1 精确色值对齐。
- * 颜色仅用于表达语义状态：狐狸橙代表 Agent 运行/等待，蓝色代表控件/主操作，绿为完成，琥珀为警告与 70% 限额，
- * 红为失败/危险与 90% 限额，紫为 Auto；其余界面均保持中性白/墨灰基调。
+ * Semantic color palette for Kettu Android, aligned 1:1 with desktop and iOS light/dark tokens.
+ * Theme packages may override mapped surface, border, text, accent, status, diff, syntax,
+ * component, and terminal ANSI tokens; unmapped tokens fall back cleanly to built-in defaults,
+ * and Kettu / agent brand marks stay invariant.
  */
 @Immutable
 data class KettuColors(
     val isDark: Boolean,
-    // 背景底色
+    // Grounds and surfaces
     val app: Color,
     val desk: Color,
     val card: Color,
@@ -32,7 +36,7 @@ data class KettuColors(
     val tray: Color,
     val composerCard: Color,
     val scrim: Color,
-    // 文本与分割线
+    // Text and hairlines
     val ink: Color,
     val ink2: Color,
     val ink3: Color,
@@ -51,25 +55,25 @@ data class KettuColors(
     val folder: Color,
     val selection: Color,
     val searchMark: Color,
-    // 墨色实心控件（仅用于输入框停止与首次引导主按钮）
+    // Ink-filled controls and toast
     val inkFill: Color,
     val onFill: Color,
     val toast: Color,
     val toastInk: Color,
-    // 蓝色控件色
+    // Control accents
     val control: Color,
     val controlTint: Color,
     val primaryBg: Color,
     val primaryInk: Color,
     val switchOn: Color,
     val track: Color,
-    // 狐狸橙提醒色
+    // Brand fox orange (invariant across themes) and attention tokens
     val fox: Color,
     val att: Color,
     val attDot: Color,
     val attTint: Color,
     val attRing: Color,
-    // 状态色
+    // Semantic status colors
     val success: Color,
     val ok: Color,
     val successTint: Color,
@@ -88,7 +92,7 @@ data class KettuColors(
     val info: Color,
     val infoTint: Color,
     val ultra: Color,
-    // 代码、Diff 与 GitHub 状态
+    // Code, diff, and GitHub states
     val codeInlineBg: Color,
     val codeInline: Color,
     val added: Color,
@@ -101,14 +105,28 @@ data class KettuColors(
     val ghMerged: Color,
     val ghClosed: Color,
     val ghDraft: Color,
-    // 面板操作者状态色
+    // Syntax highlighting tokens
+    val syntaxKeyword: Color,
+    val syntaxString: Color,
+    val syntaxNumber: Color,
+    val syntaxFunction: Color,
+    val syntaxType: Color,
+    val syntaxComment: Color,
+    // Terminal palette (background, foreground, cursor, selection, and 16 ANSI slots)
+    val terminalBg: Color,
+    val terminalFg: Color,
+    val terminalCursor: Color,
+    val terminalSelection: Color,
+    val terminalAnsi: List<Color>,
+    val hasCustomTerminalColors: Boolean = false,
+    // Live pane operator states
     val paneAgent: Color,
     val paneAgentInk: Color,
     val paneAsks: Color,
     val paneAsksInk: Color,
     val paneYou: Color,
     val paneYouInk: Color,
-    // 用量与图表色
+    // Usage and chart tokens
     val limitOk: Color,
     val limitWarn: Color,
     val limitBad: Color,
@@ -137,7 +155,6 @@ data class KettuColors(
     val projectIconPink: Color,
     val projectIconSlate: Color,
 ) {
-    /** 70%/90% 限额文字色（圆环色在浅色模式下文字对比度不足，故使用深语义色）。 */
     val planWarnText: Color get() = warning
     val planBadText: Color get() = danger
 
@@ -155,6 +172,28 @@ data class KettuColors(
 }
 
 private fun hex(rgb: Long, alpha: Float = 1f): Color = Color(rgb or 0xFF000000L).copy(alpha = alpha)
+
+private val DefaultTerminalAnsiColors: List<Color> =
+    (TerminalEmulator.ANSI_STD_COLORS.toList() + TerminalEmulator.ANSI_BRIGHT_COLORS.toList()).map { Color(it) }
+
+private val AnsiTokenOrder: List<String> = listOf(
+    "ansi-black",
+    "ansi-red",
+    "ansi-green",
+    "ansi-yellow",
+    "ansi-blue",
+    "ansi-magenta",
+    "ansi-cyan",
+    "ansi-white",
+    "ansi-bright-black",
+    "ansi-bright-red",
+    "ansi-bright-green",
+    "ansi-bright-yellow",
+    "ansi-bright-blue",
+    "ansi-bright-magenta",
+    "ansi-bright-cyan",
+    "ansi-bright-white",
+)
 
 val LightKettuColors = KettuColors(
     isDark = false,
@@ -236,6 +275,17 @@ val LightKettuColors = KettuColors(
     ghMerged = hex(0x8250DF),
     ghClosed = hex(0xCF222E),
     ghDraft = hex(0x6E7781),
+    syntaxKeyword = hex(0xCF222E),
+    syntaxString = hex(0x0A3069),
+    syntaxNumber = hex(0x0550AE),
+    syntaxFunction = hex(0x8250DF),
+    syntaxType = hex(0x953800),
+    syntaxComment = hex(0x6E7781),
+    terminalBg = hex(0x121316),
+    terminalFg = hex(0xE6E8EC),
+    terminalCursor = hex(0xF2581B),
+    terminalSelection = hex(0x0060E2, 0.28f),
+    terminalAnsi = DefaultTerminalAnsiColors,
     paneAgent = hex(0xF2581B),
     paneAgentInk = hex(0xB33F0E),
     paneAsks = hex(0xA855F7),
@@ -350,6 +400,17 @@ val DarkKettuColors = KettuColors(
     ghMerged = hex(0xA371F7),
     ghClosed = hex(0xF85149),
     ghDraft = hex(0x8B949E),
+    syntaxKeyword = hex(0xFF7B72),
+    syntaxString = hex(0xA5D6FF),
+    syntaxNumber = hex(0x79C0FF),
+    syntaxFunction = hex(0xD2A8FF),
+    syntaxType = hex(0xFFA657),
+    syntaxComment = hex(0x8B949E),
+    terminalBg = hex(0x121316),
+    terminalFg = hex(0xE6E8EC),
+    terminalCursor = hex(0xF2581B),
+    terminalSelection = hex(0x5B9AFF, 0.34f),
+    terminalAnsi = DefaultTerminalAnsiColors,
     paneAgent = hex(0xFF6A2B),
     paneAgentInk = hex(0xFFA47A),
     paneAsks = hex(0xC084FC),
@@ -385,6 +446,7 @@ val DarkKettuColors = KettuColors(
 )
 
 val LocalKettuColors = staticCompositionLocalOf { LightKettuColors }
+val LocalKettuRadii = staticCompositionLocalOf { KettuResolvedRadii.BUILT_IN }
 
 /** Converts a parsed CSS [ThemeColorRGBA] into a Jetpack Compose [Color]. */
 fun ThemeColorRGBA.toComposeColor(): Color = Color(
@@ -394,12 +456,18 @@ fun ThemeColorRGBA.toComposeColor(): Color = Color(
     alpha = clampedA.toFloat(),
 )
 
-/** Parses a resolved theme token map (`token -> CSS color`) into typed RGBA values. */
+/** Parses a resolved theme token map (`token -> CSS color or safe gradient`) into typed RGBA values. */
 fun parseThemeColorOverrides(raw: Map<String, String>): Map<String, ThemeColorRGBA> {
     if (raw.isEmpty()) return emptyMap()
     val out = LinkedHashMap<String, ThemeColorRGBA>(raw.size)
     for ((token, css) in raw) {
-        ThemeColorRGBA.parse(css)?.let { out[token] = it }
+        if (token !in KettuThemeConstants.knownColorTokens) continue
+        val parsed = if (token in KettuThemeConstants.backgroundColorTokens) {
+            ThemeColorRGBA.parseOrGradientFallback(css)
+        } else {
+            ThemeColorRGBA.parse(css)
+        }
+        if (parsed != null) out[token] = parsed
     }
     return out
 }
@@ -436,6 +504,22 @@ fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): Kett
         return null
     }
 
+    var ansiCustomized = false
+    val resolvedAnsi = AnsiTokenOrder.mapIndexed { idx, token ->
+        val hit = overrides[token]
+        if (hit != null) {
+            ansiCustomized = true
+            hit.toComposeColor()
+        } else {
+            terminalAnsi.getOrElse(idx) { DefaultTerminalAnsiColors[idx] }
+        }
+    }
+    val termBg = pick("terminal-background")
+    val termFg = pick("terminal-foreground")
+    val termCursor = pick("terminal-cursor")
+    val termSelection = pick("terminal-selection")
+    val hasCustomTerm = ansiCustomized || termBg != null || termFg != null || termCursor != null || termSelection != null
+
     return copy(
         // Grounds
         app = pick("bg-app") ?: app,
@@ -447,8 +531,8 @@ fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): Kett
         selected = pick("bg-selected") ?: selected,
         codeBlock = pick("bg-code-block") ?: codeBlock,
         planPaper = pick("bg-surface") ?: planPaper,
-        tray = pick("bg-sidebar", "bg-subtle") ?: tray,
-        composerCard = pick("bg-surface") ?: composerCard,
+        tray = pick("composer-tray-bg", "bg-sidebar", "bg-subtle") ?: tray,
+        composerCard = pick("composer-bg", "bg-surface") ?: composerCard,
         scrim = pick("scrim") ?: scrim,
         // Text & lines
         ink = pick("text-primary") ?: ink,
@@ -457,8 +541,8 @@ fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): Kett
         faint = pick("text-placeholder") ?: faint,
         disabled = pick("text-disabled") ?: disabled,
         iconInk = pick("icon-default") ?: iconInk,
-        prose = pick("text-primary") ?: prose,
-        threadInk = pick("text-primary") ?: threadInk,
+        prose = pick("message-agent-fg", "text-primary") ?: prose,
+        threadInk = pick("message-agent-fg", "text-primary") ?: threadInk,
         threadText = pick("text-secondary") ?: threadText,
         threadMuted = pick("text-tertiary") ?: threadMuted,
         threadFaint = pick("text-placeholder") ?: threadFaint,
@@ -468,18 +552,18 @@ fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): Kett
         selection = pick("selection") ?: selection,
         searchMark = pick("mark") ?: searchMark,
         // Ink fill & toast
-        inkFill = pick("text-primary") ?: inkFill,
-        onFill = pick("primary-foreground", "bg-surface") ?: onFill,
+        inkFill = pick("composer-send-bg", "text-primary") ?: inkFill,
+        onFill = pick("composer-send-fg", "primary-foreground", "bg-surface") ?: onFill,
         toast = pick("toast") ?: toast,
         toastInk = pick("toast-foreground") ?: toastInk,
         // Controls
-        control = pick("control-on", "attention") ?: control,
-        controlTint = pickTinted(0.10f, 0.16f, "control-on", "attention") ?: controlTint,
-        primaryBg = pickTinted(0.12f, 0.20f, "control-on", "attention") ?: primaryBg,
-        primaryInk = pick("control-on", "attention") ?: primaryInk,
+        control = pick("control-on", "primary-from", "attention") ?: control,
+        controlTint = pickTinted(0.10f, 0.16f, "control-on", "primary-from", "attention") ?: controlTint,
+        primaryBg = pickTinted(0.12f, 0.20f, "control-on", "primary-from", "attention") ?: primaryBg,
+        primaryInk = pick("control-on", "primary-from", "attention") ?: primaryInk,
         switchOn = pick("switch-on", "control-on", "attention") ?: switchOn,
-        track = pick("track", "border-default") ?: track,
-        // Attention (`fox` remains fixed brand color, matching iOS Palette.swift)
+        track = pick("switch-off", "track", "border-default") ?: track,
+        // Attention (`fox` remains fixed brand color across all themes)
         att = pick("attention") ?: att,
         attDot = pick("attention-dot", "attention") ?: attDot,
         attTint = pickTinted(0.10f, 0.16f, "attention") ?: attTint,
@@ -489,18 +573,18 @@ fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): Kett
         ok = pick("success") ?: ok,
         successTint = pick("success-tint") ?: successTint,
         successEdge = pickTinted(0.22f, 0.26f, "success") ?: successEdge,
-        online = pick("success") ?: online,
+        online = pick("status-dot-live", "success") ?: online,
         warning = pick("warning") ?: warning,
         warningTint = pick("warning-tint") ?: warningTint,
         danger = pick("danger") ?: danger,
-        dangerStrong = pick("danger") ?: dangerStrong,
+        dangerStrong = pick("button-destructive-bg", "danger") ?: dangerStrong,
         dangerTint = pick("danger-tint") ?: dangerTint,
         dangerBorder = pick("danger-border") ?: dangerBorder,
         merged = pick("merged") ?: merged,
         mergedTint = pickTinted(0.12f, 0.18f, "merged") ?: mergedTint,
         info = pick("info") ?: info,
         infoTint = pick("info-tint") ?: infoTint,
-        // Code & diffs
+        // Code, syntax, and diffs
         codeInlineBg = pick("bg-code-inline") ?: codeInlineBg,
         codeInline = pick("code-inline") ?: codeInline,
         added = pick("code-success", "success") ?: added,
@@ -509,10 +593,27 @@ fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): Kett
         diffDel = pick("diff-del") ?: diffDel,
         diffAddWord = pick("diff-add-word") ?: diffAddWord,
         diffDelWord = pick("diff-del-word") ?: diffDelWord,
-        // Usage limits
+        syntaxKeyword = pick("syntax-keyword") ?: syntaxKeyword,
+        syntaxString = pick("syntax-string") ?: syntaxString,
+        syntaxNumber = pick("syntax-number") ?: syntaxNumber,
+        syntaxFunction = pick("syntax-function") ?: syntaxFunction,
+        syntaxType = pick("syntax-type") ?: syntaxType,
+        syntaxComment = pick("syntax-comment") ?: syntaxComment,
+        // Terminal palette
+        terminalBg = termBg ?: terminalBg,
+        terminalFg = termFg ?: terminalFg,
+        terminalCursor = termCursor ?: terminalCursor,
+        terminalSelection = termSelection ?: terminalSelection,
+        terminalAnsi = resolvedAnsi,
+        hasCustomTerminalColors = hasCustomTerm,
+        // Usage limits and series
         limitOk = pick("limit-ok") ?: limitOk,
         limitWarn = pick("limit-warn") ?: limitWarn,
         limitBad = pick("limit-bad") ?: limitBad,
+        usageGreen = pick("usage-green") ?: usageGreen,
+        usageBlue = pick("usage-blue") ?: usageBlue,
+        usageOrange = pick("usage-orange") ?: usageOrange,
+        usageRed = pick("usage-red") ?: usageRed,
     )
 }
 
@@ -520,9 +621,13 @@ fun KettuColors.withThemeOverrides(overrides: Map<String, ThemeColorRGBA>): Kett
 fun KettuColors.withThemeVariant(variant: KettuThemeVariant): KettuColors =
     withThemeOverrides(parseThemeColorOverrides(variant.resolvedColors()))
 
-/** 便捷访问当前主题语义色板。 */
+/** Convenient accessor for the active semantic palette and corner radii. */
 object Palette {
     val colors: KettuColors
         @Composable
         get() = LocalKettuColors.current
+
+    val radii: KettuResolvedRadii
+        @Composable
+        get() = LocalKettuRadii.current
 }

@@ -9,7 +9,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import sh.kettu.kit.core.HostChannel
 import sh.kettu.kit.core.HostEvent
@@ -27,6 +29,7 @@ data class RecordedRequest(
     val method: String,
     val params: JsonObject,
     val binaryUploads: Map<String, ByteArray> = emptyMap(),
+    val rawParams: JsonElement = params,
 )
 
 /**
@@ -79,6 +82,10 @@ class FixtureChannel(
         synchronized(handlers) { handlers[method] = block }
     }
 
+    /** What answers [method] now. */
+    internal fun handler(method: String): (suspend (JsonObject) -> JsonElement?)? =
+        synchronized(handlers) { handlers[method] }
+
     /** 为指定方法注册模拟 RPC 错误。 */
     fun fail(method: String, code: String, message: String = code): FixtureChannel = apply {
         handle(method) { throw HostRpcException(code, message) }
@@ -101,12 +108,39 @@ class FixtureChannel(
     override suspend fun request(method: String, params: JsonObject): JsonElement? =
         request(method, params, emptyMap())
 
+    override suspend fun requestNull(method: String): JsonElement? =
+        dispatchRequest(
+            method = method,
+            params = JsonObject(emptyMap()),
+            binaryUploads = emptyMap(),
+            rawParams = JsonNull,
+        )
+
     override suspend fun request(
         method: String,
         params: JsonObject,
         binaryUploads: Map<String, ByteArray>,
+    ): JsonElement? = dispatchRequest(
+        method = method,
+        params = params,
+        binaryUploads = binaryUploads,
+        rawParams = params,
+    )
+
+    private suspend fun dispatchRequest(
+        method: String,
+        params: JsonObject,
+        binaryUploads: Map<String, ByteArray>,
+        rawParams: JsonElement,
     ): JsonElement? {
-        _recorded.add(RecordedRequest(method = method, params = params, binaryUploads = binaryUploads))
+        _recorded.add(
+            RecordedRequest(
+                method = method,
+                params = params,
+                binaryUploads = binaryUploads,
+                rawParams = rawParams,
+            ),
+        )
         val handler = synchronized(handlers) { handlers[method] }
         if (handler != null) return handler(params)
         if (fallback != null) return fallback.invoke(method, params)
@@ -255,26 +289,81 @@ class FixtureChannel(
             )
 
             var demoProjectIcon: JsonElement = JsonNull
-            channel.handle("projects.list") {
-                val primary = buildJsonObject {
-                    put("path", projectPath)
-                    put("name", "KettuApp")
-                    put("missing", false)
-                    put("lastOpenedAt", nowMs)
-                    if (demoProjectIcon !is JsonNull) {
-                        put("icon", demoProjectIcon)
-                    }
-                }
-                if (includeInboxSamples) {
-                    val secondary = buildJsonObject {
-                        put("path", "/Users/demo/Projects/kettu-relay")
-                        put("name", "kettu-relay")
+            val projectPinState = LinkedHashMap<String, Pair<Double, String?>>()
+            var noProjectPinState: Pair<Double, String?>? = null
+            val sessionPinOverrides = LinkedHashMap<String, Pair<Double?, String?>>()
+            val archivedSessionState = LinkedHashMap<String, Double?>()
+            if (includeInboxSamples) {
+                projectPinState[projectPath] = (nowMs - 2_400_000.0) to "sidebar"
+                projectPinState["/Users/demo/Projects/design-notes"] = (nowMs - 3_000_000.0) to null
+                sessionPinOverrides["sess-demo-perm"] = (nowMs - 1_200_000.0) to "sidebar"
+                sessionPinOverrides["sess-demo-plan"] = (nowMs - 900_000.0) to "project"
+            }
+
+            fun currentProjectsJson(): JsonArray {
+                fun buildProject(path: String, name: String, lastOpenedAt: Double, includeIcon: Boolean): JsonObject =
+                    buildJsonObject {
+                        put("path", path)
+                        put("name", name)
                         put("missing", false)
-                        put("lastOpenedAt", nowMs - 1_800_000.0)
+                        put("lastOpenedAt", lastOpenedAt)
+                        if (includeIcon && demoProjectIcon !is JsonNull) {
+                            put("icon", demoProjectIcon)
+                        }
+                        projectPinState[path]?.let { (pinnedAt, scope) ->
+                            put("pinnedAt", pinnedAt)
+                            scope?.let { put("pinScope", it) }
+                        }
                     }
-                    JsonArray(listOf(primary, secondary))
+
+                val primary = buildProject(projectPath, "KettuApp", nowMs, includeIcon = true)
+                return if (includeInboxSamples) {
+                    val secondary = buildProject(
+                        "/Users/demo/Projects/kettu-relay",
+                        "kettu-relay",
+                        nowMs - 1_800_000.0,
+                        includeIcon = false,
+                    )
+                    val notes = buildProject(
+                        "/Users/demo/Projects/design-notes",
+                        "design-notes",
+                        nowMs - 3_600_000.0,
+                        includeIcon = false,
+                    )
+                    JsonArray(listOf(primary, secondary, notes))
                 } else {
                     JsonArray(listOf(primary))
+                }
+            }
+
+            channel.handle("projects.list") { currentProjectsJson() }
+            if (includeInboxSamples) {
+                channel.handle("projects.noProject") {
+                    buildJsonObject {
+                        put("sidebarPins", true)
+                        noProjectPinState?.let { (pinnedAt, scope) ->
+                            put("pinnedAt", pinnedAt)
+                            scope?.let { put("pinScope", it) }
+                        }
+                    }
+                }
+                channel.handle("projects.pin") { params ->
+                    val targetPath = params.str("path")
+                    val pinned = params["pinned"]?.jsonPrimitive?.booleanOrNull == true
+                    val scope = params.str("scope")?.takeIf { it == "sidebar" }
+                    val now = System.currentTimeMillis().toDouble()
+                    if (targetPath == null) {
+                        noProjectPinState = if (pinned) now to scope else null
+                    } else if (pinned) {
+                        projectPinState[targetPath] = now to scope
+                    } else {
+                        projectPinState.remove(targetPath)
+                    }
+                    channel.tryEmitEvent(
+                        "projects.changed",
+                        buildJsonObject { put("projects", currentProjectsJson()) },
+                    )
+                    JsonNull
                 }
             }
             channel.handle("projects.update") { params ->
@@ -290,6 +379,10 @@ class FixtureChannel(
                     put("lastOpenedAt", nowMs)
                     if (demoProjectIcon !is JsonNull) {
                         put("icon", demoProjectIcon)
+                    }
+                    projectPinState[targetPath]?.let { (pinnedAt, scope) ->
+                        put("pinnedAt", pinnedAt)
+                        scope?.let { put("pinScope", it) }
                     }
                 }
                 channel.tryEmitEvent(
@@ -320,7 +413,7 @@ class FixtureChannel(
                     "model": "claude-sonnet-4-6",
                     "lastTurn": { "reason": "end_turn", "endedAt": ${nowMs - 60_000.0} },
                     "pinnedAt": ${nowMs - 1_800_000.0}${if (includeInboxSamples) """,
-                    "swarm": { "active": 2, "total": 3, "title": "Android Hi-Fi Alignment" }""" else ""}
+                    "swarm": { "activeCount": 2, "totalCount": 5, "postCount": 9, "waitingApprovalCount": 1, "title": "Refactor ACP stream parser" }""" else ""}
                   }
                 ]
                 """.trimIndent(),
@@ -336,6 +429,39 @@ class FixtureChannel(
                 val sidPerm = "sess-demo-perm"
                 val sidEdit = "sess-demo-edit"
                 val sidPlan = "sess-demo-plan"
+                val sidSwarmDone = "sess-demo-swarm-done"
+                val sidSwarmParser = "sess-swarm-parser"
+                val sidSwarmApi = "sess-swarm-api"
+                val sidSwarmVerifier = "sess-swarm-verifier"
+                val sidSwarmMonitor = "sess-swarm-monitor"
+
+                inboxRequestsBySession[sidSwarmVerifier] = mutableListOf(
+                    KettuJson.parseToJsonElement(
+                        """
+                        {
+                          "id": "tool-swarm-verifier-1",
+                          "kind": "tool",
+                          "title": "Run the integration suite",
+                          "toolKind": "execute",
+                          "status": "pending",
+                          "rawInput": "# Integration suite\npnpm vitest --project acp-integration\npnpm run report --port 4319",
+                          "description": "Runs the integration suite and writes its report.",
+                          "permission": {
+                            "requestId": "req-swarm-verifier-1",
+                            "risk": "safe",
+                            "reason": "The report opens a local port on 4319.",
+                            "options": [
+                              { "id": "opt-allow-once", "name": "Allow once", "kind": "allow_once" },
+                              { "id": "opt-deny", "name": "Deny", "kind": "reject_once" }
+                            ]
+                          }
+                        }
+                        """.trimIndent(),
+                    ) as JsonObject,
+                )
+                inboxAskedAtBySession[sidSwarmVerifier] = mapOf(
+                    "tool-swarm-verifier-1" to (nowMs - 6 * 60_000.0),
+                )
 
                 inboxRequestsBySession[sidPerm] = mutableListOf(
                     KettuJson.parseToJsonElement(
@@ -596,14 +722,148 @@ class FixtureChannel(
                     }
                     """.trimIndent(),
                 ) as JsonObject
+                inboxSessions += KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "id": "$sidSwarmDone",
+                      "agentId": "antigravity",
+                      "projectPath": "$projectPath",
+                      "scratch": false,
+                      "title": "Migrate relay protocol",
+                      "status": "ready",
+                      "attention": "none",
+                      "permissionCount": 0,
+                      "createdAt": ${nowMs - 2_400_000.0},
+                      "updatedAt": ${nowMs - 360_000.0},
+                      "origin": "user",
+                      "branch": "feat/relay-v2",
+                      "model": "Gemini 4 Neon",
+                      "swarm": { "activeCount": 0, "totalCount": 4, "postCount": 6, "waitingApprovalCount": 0, "title": "Migrate relay protocol" }
+                    }
+                    """.trimIndent(),
+                ) as JsonObject
+                inboxSessions += KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "id": "$sidSwarmParser",
+                      "agentId": "antigravity",
+                      "projectPath": "$projectPath",
+                      "scratch": false,
+                      "title": "@parser",
+                      "status": "running",
+                      "attention": "none",
+                      "permissionCount": 0,
+                      "parentId": "$sessionId",
+                      "origin": "subagent",
+                      "acpSessionId": "conv-parser",
+                      "turnStartedAt": ${nowMs - 7 * 60_000.0},
+                      "createdAt": ${nowMs - 22 * 60_000.0},
+                      "updatedAt": ${nowMs - 30_000.0},
+                      "model": "Gemini 4 Neon"
+                    }
+                    """.trimIndent(),
+                ) as JsonObject
+                inboxSessions += KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "id": "$sidSwarmApi",
+                      "agentId": "antigravity",
+                      "projectPath": "$projectPath",
+                      "scratch": false,
+                      "title": "@api",
+                      "status": "ready",
+                      "attention": "none",
+                      "permissionCount": 0,
+                      "parentId": "$sessionId",
+                      "origin": "subagent",
+                      "acpSessionId": "conv-api",
+                      "createdAt": ${nowMs - 21 * 60_000.0},
+                      "updatedAt": ${nowMs - 16 * 60_000.0},
+                      "model": "Gemini 4 Carbon"
+                    }
+                    """.trimIndent(),
+                ) as JsonObject
+                inboxSessions += KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "id": "$sidSwarmVerifier",
+                      "agentId": "claude-code",
+                      "projectPath": "$projectPath",
+                      "scratch": false,
+                      "title": "@verifier",
+                      "status": "awaiting_permission",
+                      "attention": "permission",
+                      "permissionCount": 1,
+                      "parentId": "$sessionId",
+                      "origin": "subagent",
+                      "acpSessionId": "conv-verifier",
+                      "createdAt": ${nowMs - 20 * 60_000.0},
+                      "updatedAt": ${nowMs - 6 * 60_000.0},
+                      "model": "Claude Opus 5.5"
+                    }
+                    """.trimIndent(),
+                ) as JsonObject
+                inboxSessions += KettuJson.parseToJsonElement(
+                    """
+                    {
+                      "id": "$sidSwarmMonitor",
+                      "agentId": "antigravity",
+                      "projectPath": "$projectPath",
+                      "scratch": false,
+                      "title": "@monitor",
+                      "status": "ready",
+                      "attention": "none",
+                      "permissionCount": 0,
+                      "parentId": "$sessionId",
+                      "origin": "subagent",
+                      "acpSessionId": "conv-monitor",
+                      "createdAt": ${nowMs - 19 * 60_000.0},
+                      "updatedAt": ${nowMs - 8 * 60_000.0},
+                      "model": "Gemini 4 Hydrogen"
+                    }
+                    """.trimIndent(),
+                ) as JsonObject
+            }
+
+            fun applySessionMutations(obj: JsonObject): JsonObject {
+                val sid = obj.str("id") ?: return obj
+                var cur = obj
+                if (sid in sessionPinOverrides) {
+                    val (pinnedAt, scope) = sessionPinOverrides[sid]!!
+                    val next = LinkedHashMap(cur)
+                    if (pinnedAt != null) {
+                        next["pinnedAt"] = JsonPrimitive(pinnedAt)
+                        if (scope != null) next["pinScope"] = JsonPrimitive(scope) else next.remove("pinScope")
+                    } else {
+                        next.remove("pinnedAt")
+                        next.remove("pinScope")
+                    }
+                    cur = JsonObject(next)
+                }
+                if (sid in archivedSessionState) {
+                    val archivedAt = archivedSessionState[sid]
+                    val next = LinkedHashMap(cur)
+                    if (archivedAt != null) {
+                        next["archivedAt"] = JsonPrimitive(archivedAt)
+                        next.remove("pinnedAt")
+                        next.remove("pinScope")
+                    } else {
+                        next.remove("archivedAt")
+                    }
+                    cur = JsonObject(next)
+                }
+                return cur
             }
 
             fun currentSessionsList(): JsonArray = synchronized(inboxLock) {
-                val base = baseSessions.map { it as JsonObject }
+                val base = baseSessions.map { applySessionMutations(it as JsonObject) }
                 val dynamicInbox = inboxSessions.map { obj ->
                     val sid = obj.str("id") ?: ""
+                    val hadRequests = sid in inboxRequestsBySession
                     val remaining = inboxRequestsBySession[sid]?.size ?: 0
-                    if (remaining > 0) {
+                    val withStatus = if (!hadRequests) {
+                        obj
+                    } else if (remaining > 0) {
                         JsonObject(
                             obj + mapOf(
                                 "permissionCount" to JsonPrimitive(remaining),
@@ -612,19 +872,66 @@ class FixtureChannel(
                             ),
                         )
                     } else {
+                        val settledStatus = if (sid == "sess-swarm-verifier") "running" else "ready"
                         JsonObject(
                             obj + mapOf(
                                 "permissionCount" to JsonPrimitive(0),
-                                "status" to JsonPrimitive("ready"),
+                                "status" to JsonPrimitive(settledStatus),
                                 "attention" to JsonPrimitive("none"),
                             ),
                         )
                     }
+                    applySessionMutations(withStatus)
                 }
                 val combined = if (bench) listOf(BenchThread.summary(nowMs)) + base else dynamicInbox + base
                 JsonArray(combined)
             }
             channel.handle("sessions.list") { currentSessionsList() }
+            if (includeInboxSamples) {
+                channel.handle("sessions.pin") { params ->
+                    val sid = params.str("sessionId") ?: ""
+                    val pinned = params["pinned"]?.jsonPrimitive?.booleanOrNull == true
+                    val scope = params.str("scope")
+                    var updated: JsonObject? = null
+                    synchronized(inboxLock) {
+                        sessionPinOverrides[sid] = if (pinned) {
+                            System.currentTimeMillis().toDouble() to scope
+                        } else {
+                            null to null
+                        }
+                        updated = currentSessionsList().firstOrNull { (it as? JsonObject)?.str("id") == sid } as? JsonObject
+                    }
+                    updated?.let { summaryObj ->
+                        channel.tryEmitEvent("session.summary", buildJsonObject { put("summary", summaryObj) })
+                    }
+                    JsonNull
+                }
+                channel.handle("sessions.archive") { params ->
+                    val sid = params.str("sessionId") ?: ""
+                    var updated: JsonObject? = null
+                    synchronized(inboxLock) {
+                        archivedSessionState[sid] = System.currentTimeMillis().toDouble()
+                        sessionPinOverrides[sid] = null to null
+                        updated = currentSessionsList().firstOrNull { (it as? JsonObject)?.str("id") == sid } as? JsonObject
+                    }
+                    updated?.let { summaryObj ->
+                        channel.tryEmitEvent("session.summary", buildJsonObject { put("summary", summaryObj) })
+                    }
+                    JsonNull
+                }
+                channel.handle("sessions.unarchive") { params ->
+                    val sid = params.str("sessionId") ?: ""
+                    var updated: JsonObject? = null
+                    synchronized(inboxLock) {
+                        archivedSessionState[sid] = null
+                        updated = currentSessionsList().firstOrNull { (it as? JsonObject)?.str("id") == sid } as? JsonObject
+                    }
+                    updated?.let { summaryObj ->
+                        channel.tryEmitEvent("session.summary", buildJsonObject { put("summary", summaryObj) })
+                    }
+                    JsonNull
+                }
+            }
 
             val snapshotJson = buildJsonObject {
                 put("session", buildJsonObject {
@@ -764,9 +1071,32 @@ class FixtureChannel(
                         put("at", nowMs - 90_000.0)
                     }
                 }
+                if (sid == "sess-demo-swarm-done") {
+                    entries += buildJsonObject {
+                        put("id", "e-done-1")
+                        put("kind", "user")
+                        put("content", JsonArray(listOf(buildJsonObject {
+                            put("kind", "text")
+                            put("text", "/swarm Migrate relay protocol")
+                        })))
+                        put("at", nowMs - 40 * 60_000.0)
+                    }
+                    entries += buildJsonObject {
+                        put("id", "e-done-2")
+                        put("kind", "agent")
+                        put("markdown", "Done. Merged swarm/parser and swarm/api. 31 unit and 12 integration tests pass.")
+                        put("streaming", false)
+                        put("at", nowMs - 6 * 60_000.0)
+                    }
+                }
                 entries += inboxRequestsBySession[sid].orEmpty()
+                val enrichedSession = if (sid == "sess-demo-swarm-done") {
+                    JsonObject(summary + ("swarm" to demoDoneSwarmJson(sid, nowMs)))
+                } else {
+                    summary
+                }
                 buildJsonObject {
-                    put("session", summary)
+                    put("session", enrichedSession)
                     put("entries", JsonArray(entries))
                     put("seq", entries.size)
                 }
@@ -938,11 +1268,40 @@ class FixtureChannel(
             channel.handle("permissions.respond") { params ->
                 val sid = params.str("sessionId") ?: ""
                 val reqId = params.str("requestId") ?: ""
+                var updatedSummary: JsonObject? = null
                 synchronized(inboxLock) {
                     inboxRequestsBySession[sid]?.removeAll { entry ->
                         val perm = entry["permission"] as? JsonObject
                         perm?.get("requestId")?.let { (it as? JsonPrimitive)?.content } == reqId
                     }
+                    val remaining = inboxRequestsBySession[sid]?.size ?: 0
+                    val baseSummary = inboxSessions.firstOrNull { it.str("id") == sid }
+                    if (baseSummary != null) {
+                        val settledStatus = if (sid == "sess-swarm-verifier") "running" else "ready"
+                        updatedSummary = if (remaining > 0) {
+                            JsonObject(
+                                baseSummary + mapOf(
+                                    "permissionCount" to JsonPrimitive(remaining),
+                                    "status" to JsonPrimitive("awaiting_permission"),
+                                    "attention" to JsonPrimitive("permission"),
+                                ),
+                            )
+                        } else {
+                            JsonObject(
+                                baseSummary + mapOf(
+                                    "permissionCount" to JsonPrimitive(0),
+                                    "status" to JsonPrimitive(settledStatus),
+                                    "attention" to JsonPrimitive("none"),
+                                ),
+                            )
+                        }
+                    }
+                }
+                updatedSummary?.let { summaryObj ->
+                    channel.tryEmitEvent(
+                        "session.summary",
+                        buildJsonObject { put("summary", summaryObj) },
+                    )
                 }
                 JsonNull
             }
@@ -1011,6 +1370,9 @@ class FixtureChannel(
                 """.trimIndent(),
             )
             channel.respondOk("host.load.unwatch")
+            channel.respondJson("agentInbox.list", """{ "items": [] }""")
+            channel.respondJson("agentInbox.markAllRead", """{ "count": 0 }""")
+            channel.respondJson("agentInbox.archiveReports", """{ "count": 0 }""")
             channel.handle("sessions.prompt") { params ->
                 val sid = params.str("sessionId") ?: sessionId
                 channel.tryEmitEvent(
@@ -1030,6 +1392,8 @@ class FixtureChannel(
                     sessionId = sessionId,
                     nowMs = nowMs,
                 )
+                registerSubagentDemo(channel, nowMs)
+                registerWorkflowDemo(channel, nowMs)
             }
             return channel
         }

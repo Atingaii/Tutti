@@ -53,6 +53,7 @@ import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.main.RegisterTabletWorkbenchHeader
 import cn.sparkon.tutti.ui.main.SecondaryTopBar
 import sh.kettu.kit.client.handBackComputer
 import sh.kettu.kit.client.hostSettings
@@ -99,7 +100,9 @@ fun ComputerLiveScreen(
     var lastUsedApp by remember(host.id, sessionRef.sessionId) { mutableStateOf<String?>(null) }
     var activeSinceMs by remember(host.id, sessionRef.sessionId) { mutableLongStateOf(0L) }
     var elapsedSec by remember(host.id, sessionRef.sessionId) { mutableLongStateOf(0L) }
-    var localTakenOver by remember(host.id, sessionRef.sessionId) { mutableStateOf(false) }
+    var localTakenOver by remember(host.id, sessionRef.sessionId, liveComputer?.app, liveComputer?.control) {
+        mutableStateOf(false)
+    }
 
     var computerUseEnabled by remember(host.id) { mutableStateOf<Boolean?>(null) }
     var togglingSetting by remember { mutableStateOf(false) }
@@ -145,9 +148,14 @@ fun ComputerLiveScreen(
     val isUsing = liveComputer != null && !liveComputer.app.isNullOrBlank()
     val control = when {
         !isUsing -> SurfaceControlState.IDLE
-        liveComputer?.heldByYou == true || localTakenOver -> SurfaceControlState.YOU
+        liveComputer?.heldByYou == true || (liveComputer?.control == null && localTakenOver) -> SurfaceControlState.YOU
         else -> SurfaceControlState.AGENT
     }
+
+    RegisterTabletWorkbenchHeader(
+        enabled = embedded,
+        subtitle = hostUi.name.takeIf { it.isNotBlank() },
+    )
 
     Column(
         modifier = Modifier
@@ -252,6 +260,7 @@ fun ComputerLiveScreen(
                             KettuSwitch(
                                 checked = computerUseEnabled == true,
                                 enabled = !togglingSetting,
+                                label = KettuStrings.tf("Computer use on %@", hostUi.name),
                                 onCheckedChange = { next ->
                                     togglingSetting = true
                                     scope.launch {

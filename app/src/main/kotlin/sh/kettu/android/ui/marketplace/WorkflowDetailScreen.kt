@@ -25,7 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -55,6 +58,8 @@ import cn.sparkon.tutti.app.AppRoute
 import cn.sparkon.tutti.app.HostModel
 import cn.sparkon.tutti.app.KettuStrings
 import cn.sparkon.tutti.app.NewSessionTarget
+import cn.sparkon.tutti.app.formatModelChoiceLabel
+import cn.sparkon.tutti.app.runCatchingActive
 import cn.sparkon.tutti.theme.AgentMark
 import cn.sparkon.tutti.theme.KettuIcon
 import cn.sparkon.tutti.theme.KettuIconView
@@ -69,9 +74,12 @@ import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSectionHeader
 import cn.sparkon.tutti.ui.common.KettuSegmentedControl
 import cn.sparkon.tutti.ui.common.KettuSwitch
+import cn.sparkon.tutti.ui.common.kettuSwitchRow
 import cn.sparkon.tutti.ui.common.KettuTag
 import cn.sparkon.tutti.ui.common.ModalBottomSheet
+import sh.kettu.kit.client.addCommunityWorkflow
 import sh.kettu.kit.client.approveWorkflow
+import sh.kettu.kit.client.communityInstalled
 import sh.kettu.kit.client.marketConnections
 import sh.kettu.kit.client.marketplace
 import sh.kettu.kit.client.pinWorkflowStep
@@ -91,6 +99,7 @@ import sh.kettu.kit.model.WorkflowFile
 import sh.kettu.kit.model.WorkflowOrigin
 import sh.kettu.kit.model.WorkflowSource
 import sh.kettu.kit.model.WorkflowStep
+import sh.kettu.kit.model.modelWords
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -124,6 +133,8 @@ fun WorkflowDetailScreen(
     var viewingFileSheet by remember { mutableStateOf(false) }
     var pinStepTarget by remember { mutableStateOf<WorkflowStep?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var communityUpdateVersion by remember(host.id, workflowId) { mutableStateOf<String?>(null) }
 
     suspend fun reload() {
         loading = true
@@ -141,6 +152,7 @@ fun WorkflowDetailScreen(
     val entry = file?.entry
     val workflow = entry?.workflow
     val locale = if (KettuStrings.isChinese()) "zh-CN" else "en"
+    val communityOrigin = entry?.origin as? WorkflowOrigin.Community
     val canRefresh = entry?.origin is WorkflowOrigin.GitHub
     val canDelete = entry != null && entry.source != WorkflowSource.OFFICIAL && entry.plugin.isNullOrBlank()
 
@@ -155,34 +167,79 @@ fun WorkflowDetailScreen(
             subtitle = hostUi.name,
             onBack = onBack,
             trailing = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canRefresh) {
+                if (entry != null) {
+                    Box {
                         MarketIconButton(
-                            icon = KettuIcon.Refresh,
+                            icon = KettuIcon.More,
                             enabled = !busy,
-                            onClick = {
-                                busy = true
-                                scope.launch {
-                                    runCatching {
-                                        val res = host.client.refreshWorkflow(workflowId)
-                                        file = file?.copy(entry = res.entry)
-                                        app.showToast(
-                                            if (res.changed) KettuStrings.t("Updated from GitHub — review and approve")
-                                            else KettuStrings.t("Workflow is up to date"),
-                                        )
-                                    }.onFailure { error = it.message }
-                                    busy = false
-                                }
-                            },
+                            onClick = { showOverflowMenu = true },
                         )
-                    }
-                    if (canDelete) {
-                        MarketIconButton(
-                            icon = KettuIcon.Trash,
-                            tint = colors.dangerStrong,
-                            enabled = !busy,
-                            onClick = { confirmRemove = true },
-                        )
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false },
+                            containerColor = colors.raised,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(KettuStrings.t("Check for updates"), color = colors.ink) },
+                                leadingIcon = { KettuIconView(KettuIcon.Refresh, size = 18.dp, tint = colors.ink2) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    busy = true
+                                    error = null
+                                    scope.launch {
+                                        runCatching {
+                                            when {
+                                                canRefresh -> {
+                                                    val res = host.client.refreshWorkflow(workflowId)
+                                                    file = file?.copy(entry = res.entry)
+                                                    app.showToast(
+                                                        if (res.changed) KettuStrings.t("Updated from GitHub — review and approve")
+                                                        else KettuStrings.t("Up to date"),
+                                                    )
+                                                }
+                                                communityOrigin != null -> {
+                                                    val ci = host.client.communityInstalled(refresh = true)
+                                                    host.marketplaceState.update { it.copy(communityInstalledState = ci) }
+                                                    val nextVer = ci.standings[communityOrigin.listingId]
+                                                        ?.updateFrom(communityOrigin.version)
+                                                    communityUpdateVersion = nextVer
+                                                    app.showToast(
+                                                        if (nextVer != null) KettuStrings.tf("Update v%@ available", nextVer)
+                                                        else KettuStrings.t("Up to date"),
+                                                    )
+                                                }
+                                                else -> {
+                                                    reload()
+                                                    app.showToast(KettuStrings.t("Up to date"))
+                                                }
+                                            }
+                                        }.onFailure { error = it.message }
+                                        busy = false
+                                    }
+                                },
+                            )
+                            if (communityOrigin != null) {
+                                DropdownMenuItem(
+                                    text = { Text(KettuStrings.t("View in Discover"), color = colors.ink) },
+                                    leadingIcon = { KettuIconView(KettuIcon.Marketplace, size = 18.dp, tint = colors.ink2) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onNavigate(AppRoute.MarketItem(host.id, "community", communityOrigin.listingId))
+                                    },
+                                )
+                            }
+                            if (canDelete) {
+                                HorizontalDivider(color = colors.lineSubtle)
+                                DropdownMenuItem(
+                                    text = { Text(KettuStrings.t("Remove"), color = colors.dangerStrong) },
+                                    leadingIcon = { KettuIconView(KettuIcon.Trash, size = 18.dp, tint = colors.dangerStrong) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        confirmRemove = true
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -198,6 +255,55 @@ fun WorkflowDetailScreen(
                     item { MarketBanner(text = error!!, tone = "danger") }
                 }
 
+                if (communityUpdateVersion != null && communityOrigin != null) {
+                    item(key = "workflow_community_update") {
+                        KettuCard(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = KettuStrings.t("Update available"),
+                                        style = KettuType.rowTitle,
+                                        color = colors.ink,
+                                    )
+                                    Text(
+                                        text = KettuStrings.tf("Update v%@ available", communityUpdateVersion!!),
+                                        style = KettuType.facts,
+                                        color = colors.ink2,
+                                    )
+                                }
+                                KettuButton(
+                                    text = KettuStrings.t("Update"),
+                                    style = KettuButtonStyle.Primary,
+                                    compact = true,
+                                    loading = busy,
+                                    enabled = !busy,
+                                    onClick = {
+                                        busy = true
+                                        error = null
+                                        scope.launch {
+                                            runCatching {
+                                                host.client.addCommunityWorkflow(communityOrigin.listingId, approve = true)
+                                                host.marketplaceState.markInstalledDirty()
+                                                communityUpdateVersion = null
+                                                reload()
+                                                app.showToast(KettuStrings.t("Updated"))
+                                            }.onFailure { error = it.message }
+                                            busy = false
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (loading && entry == null) {
                     item { MarketLoadingCard(KettuStrings.t("Loading workflow…")) }
                 } else if (entry == null) {
@@ -211,9 +317,23 @@ fun WorkflowDetailScreen(
 
                     // 1. 头部概要、启停开关与统计指标
                     item {
+                        val onToggleWorkflow: (Boolean) -> Unit = { on ->
+                            scope.launch {
+                                runCatching {
+                                    val updated = host.client.setWorkflowEnabled(workflowId, on)
+                                    host.marketplaceState.markInstalledDirty()
+                                    file = file?.copy(entry = updated)
+                                }.onFailure { error = it.message }
+                            }
+                        }
                         KettuCard(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .kettuSwitchRow(
+                                        checked = entry.enabled,
+                                        onCheckedChange = onToggleWorkflow,
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
@@ -230,14 +350,8 @@ fun WorkflowDetailScreen(
                                 )
                                 KettuSwitch(
                                     checked = entry.enabled,
-                                    onCheckedChange = { on ->
-                                        scope.launch {
-                                            runCatching {
-                                                val updated = host.client.setWorkflowEnabled(workflowId, on)
-                                                file = file?.copy(entry = updated)
-                                            }.onFailure { error = it.message }
-                                        }
-                                    },
+                                    onCheckedChange = onToggleWorkflow,
+                                    decorative = true,
                                 )
                             }
                             if (!entry.plugin.isNullOrBlank()) {
@@ -472,7 +586,7 @@ fun WorkflowDetailScreen(
                                         val pin = entry.pins[step.id]
                                         val pinnedName = pin?.let { p ->
                                             val agName = hostUi.agents.firstOrNull { it.id == p.agentId }?.name ?: p.agentId
-                                            if (!p.model.isNullOrBlank()) "$agName · ${p.model}" else agName
+                                            modelWords(agName, hostUi.formatModelChoiceLabel(p.agentId, p.model))
                                         } ?: KettuStrings.t("Auto pick")
                                         Row(
                                             modifier = Modifier
@@ -737,6 +851,7 @@ fun WorkflowDetailScreen(
                         scope.launch {
                             runCatching {
                                 host.client.removeWorkflow(workflowId)
+                                host.marketplaceState.markInstalledDirty()
                                 app.showToast(KettuStrings.t("Workflow removed"))
                                 onBack()
                             }.onFailure { error = it.message }
@@ -835,7 +950,7 @@ private fun WorkflowFileSheet(
         if (attempt == 0 && loaded != null) return@LaunchedEffect
         loading = true
         failure = null
-        runCatching { host.client.workflow(entry.id) }
+        runCatchingActive { host.client.workflow(entry.id) }
             .onSuccess { loaded = it }
             .onFailure { failure = it.message ?: KettuStrings.t("Couldn't read the file") }
         loading = false

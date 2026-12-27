@@ -82,12 +82,13 @@ class SharedFilesLimitTest {
                     put("size", 3)
                 }
             }
+        val drafts = DraftStore(tempDir, delayMillis = 0L)
         val host = HostModel(
             knownHost = KnownHost(name = "Mac", publicKey = ByteArray(32) { 5 }),
             channel = channel,
             deviceCache = null,
             dispatcher = Dispatchers.Unconfined,
-            drafts = DraftStore(tempDir, delayMillis = 0L),
+            drafts = drafts,
         )
         try {
             val session = host.sessionModel("sess-share-limit")
@@ -115,6 +116,7 @@ class SharedFilesLimitTest {
             assertEquals(MAX_ATTACHMENTS_PER_MESSAGE, session.state.value.attachments.size)
         } finally {
             host.stop()
+            drafts.flushNow()
         }
     }
 
@@ -150,12 +152,13 @@ class SharedFilesLimitTest {
                     put("size", 5)
                 }
             }
+        val drafts = DraftStore(File(tempDir, "drafts"), delayMillis = 0L)
         val host = HostModel(
             knownHost = KnownHost(name = "Mac", publicKey = ByteArray(32) { 6 }),
             channel = channel,
             deviceCache = null,
             dispatcher = Dispatchers.Unconfined,
-            drafts = DraftStore(File(tempDir, "drafts"), delayMillis = 0L),
+            drafts = drafts,
         )
         try {
             val session = host.sessionModel("sess-share-success")
@@ -167,6 +170,7 @@ class SharedFilesLimitTest {
             assertTrue(session.state.value.attachmentErrors.isEmpty())
         } finally {
             host.stop()
+            drafts.flushNow()
         }
     }
 
@@ -192,12 +196,13 @@ class SharedFilesLimitTest {
 
         val channel = FixtureChannel(fallback = { _, _ -> JsonNull })
             .fail("attachments.add", "unavailable", "Upload rejected")
+        val drafts = DraftStore(File(tempDir, "drafts"), delayMillis = 0L)
         val host = HostModel(
             knownHost = KnownHost(name = "Mac", publicKey = ByteArray(32) { 7 }),
             channel = channel,
             deviceCache = null,
             dispatcher = Dispatchers.Unconfined,
-            drafts = DraftStore(File(tempDir, "drafts"), delayMillis = 0L),
+            drafts = drafts,
         )
         try {
             val session = host.sessionModel("sess-share-fail")
@@ -208,6 +213,7 @@ class SharedFilesLimitTest {
             assertEquals(listOf("Upload rejected"), session.state.value.attachmentErrors)
         } finally {
             host.stop()
+            drafts.flushNow()
         }
     }
 
@@ -231,12 +237,13 @@ class SharedFilesLimitTest {
         val copyFile = File(shared.path)
         assertTrue(copyFile.exists())
 
+        val drafts = DraftStore(File(tempDir, "drafts"), delayMillis = 0L)
         val host = HostModel(
             knownHost = KnownHost(name = "Mac", publicKey = ByteArray(32) { 8 }),
             channel = FixtureChannel(fallback = { _, _ -> JsonNull }),
             deviceCache = null,
             dispatcher = Dispatchers.Unconfined,
-            drafts = DraftStore(File(tempDir, "drafts"), delayMillis = 0L),
+            drafts = drafts,
         )
         try {
             val session = host.sessionModel("sess-share-read-fail")
@@ -259,6 +266,7 @@ class SharedFilesLimitTest {
             assertEquals(listOf("Read failed"), session.state.value.attachmentErrors)
         } finally {
             host.stop()
+            drafts.flushNow()
         }
     }
 }

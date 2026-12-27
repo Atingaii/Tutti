@@ -122,7 +122,7 @@ internal fun isUnsupportedServerTerminalError(error: Throwable): Boolean {
 /** 生成旧版主机拒绝 `terminal` 字段时的清晰提示文案。 */
 internal fun formatUnsupportedServerTerminalMessage(hostName: String): String =
     KettuStrings.tf(
-        "Per-server terminal sync requires a newer version of Tutti on %@. Update Tutti or manage terminal apps directly.",
+        "Per-server terminal sync requires a newer version of Kettu on %@. Update Kettu or manage terminal apps directly.",
         hostName,
     )
 

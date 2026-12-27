@@ -4336,7 +4336,7 @@ private fun HostUpdateHostConfirmationSection(
             hostName,
         )
         isMacOS -> KettuStrings.tf(
-            "macOS is asking for administrator authorization to move Tutti into Applications. Approve it on %@ to continue.",
+            "macOS is asking for administrator authorization to move Kettu into Applications. Approve it on %@ to continue.",
             hostName,
         )
         else -> KettuStrings.tf(
@@ -6608,7 +6608,7 @@ private fun HostSharingPage(
                                         Spacer(Modifier.height(6.dp))
                                         Text(
                                             text = KettuStrings.tf(
-                                                "Tutti cloud is off on %@, so pages on Tutti cannot be changed here.",
+                                                "Kettu cloud is off on %@, so pages on Kettu cannot be changed here.",
                                                 hostUi.name,
                                             ),
                                             style = KettuType.tag,
@@ -7353,12 +7353,12 @@ private fun HostReportProblemPage(
                         Text(
                             text = if (saveOnly) {
                                 KettuStrings.tf(
-                                    "%@ in all. Tutti cloud is off, so the report is only saved or shared locally.",
+                                    "%@ in all. Kettu cloud is off, so the report is only saved or shared locally.",
                                     formatByteSize(pkg.size.toDouble()),
                                 )
                             } else {
                                 KettuStrings.tf(
-                                    "%@ in all. Sending uses %@'s Tutti account; sharing hands you the file.",
+                                    "%@ in all. Sending uses %@'s Kettu account; sharing hands you the file.",
                                     formatByteSize(pkg.size.toDouble()),
                                     hostUi.name,
                                 )

@@ -503,7 +503,7 @@ internal fun MarketPublishWizardSheet(
                             Text(
                                 text = if (heldVer != null) {
                                     KettuStrings.tf(
-                                        "Version %@ is waiting for Tutti review. Usually reviewed within a day.",
+                                        "Version %@ is waiting for Kettu review. Usually reviewed within a day.",
                                         heldVer,
                                     )
                                 } else {

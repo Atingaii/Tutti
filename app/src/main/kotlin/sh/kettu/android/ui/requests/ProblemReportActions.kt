@@ -804,7 +804,7 @@ fun EditProblemReportSheet(
                             KettuStrings.tf("%@ in all. Save the bundle locally to keep or share it.", totalSize)
                         } else {
                             KettuStrings.tf(
-                                "%@ in all. Sending uses %@'s Tutti account; sharing hands you the file.",
+                                "%@ in all. Sending uses %@'s Kettu account; sharing hands you the file.",
                                 totalSize,
                                 hostName,
                             )

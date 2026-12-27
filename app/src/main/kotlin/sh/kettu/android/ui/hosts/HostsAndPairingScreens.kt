@@ -1015,7 +1015,7 @@ fun HostsListScreen(
                                     val emptyMessage = when {
                                         ui.localMode || !ui.relayEnabled ->
                                             KettuStrings.t(
-                                                "Turn on the official Tutti relay in Connection settings to find other computers on your account.",
+                                                "Turn on the official Kettu relay in Connection settings to find other computers on your account.",
                                             )
                                         discoveryRelay == AccountHosts.Unavailable ->
                                             KettuStrings.t("Your other computers show up here once the relay answers.")
@@ -1260,7 +1260,7 @@ fun HostsListScreen(
                 item {
                     Text(
                         text = KettuStrings.tf(
-                            "%lld of %lld devices used on your Tutti account",
+                            "%lld of %lld devices used on your Kettu account",
                             signedIn.usage!!.devices,
                             signedIn.plan!!.maxDevices,
                         ),
@@ -2711,7 +2711,7 @@ internal fun AccountPairingModalContent(
                 if (isLinuxServerPlatform(target.platform)) {
                     Text(
                         text = KettuStrings.t(
-                            "Headless server? Approve on a paired Tutti desktop or phone, or run kettu requests and kettu requests add in its terminal.",
+                            "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal.",
                         ),
                         style = KettuType.facts,
                         color = colors.ink3,
@@ -2747,7 +2747,7 @@ internal fun AccountPairingModalContent(
                 if (isLinuxServerPlatform(target.platform)) {
                     Text(
                         text = KettuStrings.t(
-                            "Headless server? Approve on a paired Tutti desktop or phone, or run kettu requests and kettu requests add in its terminal.",
+                            "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal.",
                         ),
                         style = KettuType.facts,
                         color = colors.ink3,
@@ -2874,7 +2874,7 @@ internal fun describeOwnRelayDiscoveryInputError(error: OwnRelayDiscoveryInputEr
         "This relay link is missing #key=.... Copy the full link printed by kettu-relay.",
     )
     OwnRelayDiscoveryInputError.KETTU_DOMAIN -> KettuStrings.t(
-        "That address belongs to Tutti's official relay. Enter your own kettu-relay address instead.",
+        "That address belongs to Kettu's official relay. Enter your own kettu-relay address instead.",
     )
     OwnRelayDiscoveryInputError.INSECURE_HTTP -> KettuStrings.t(
         "Self-hosted relay discovery requires https:// (plain http:// is only allowed for localhost).",
@@ -4259,7 +4259,7 @@ internal fun GroupAccountPairingModalContent(
         if (members.any { isLinuxServerPlatform(it.host.platform) }) {
             Text(
                 text = KettuStrings.t(
-                    "Headless server? Approve on a paired Tutti desktop or phone, or run kettu requests and kettu requests add in its terminal.",
+                    "Headless server? Approve on a paired Kettu desktop or phone, or run kettu requests and kettu requests add in its terminal.",
                 ),
                 style = KettuType.facts,
                 color = colors.ink3,
@@ -5031,7 +5031,7 @@ internal fun OwnRelayDiscoverySetupSheet(
 
             Text(
                 text = KettuStrings.t(
-                    "Paste the sharing link printed by kettu-relay (https://...#key=...). The access key is stored encrypted on this device and never sent to Tutti.",
+                    "Paste the sharing link printed by kettu-relay (https://...#key=...). The access key is stored encrypted on this device and never sent to Kettu.",
                 ),
                 style = KettuType.facts,
                 color = colors.ink2,

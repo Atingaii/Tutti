@@ -381,7 +381,7 @@ internal fun HostDiagnosticsSection(
                                     )
                                     Text(
                                         text = KettuStrings.t(
-                                            "On until Tutti restarts. The ports are also listed in debug-ports.json in the logs folder.",
+                                            "On until Kettu restarts. The ports are also listed in debug-ports.json in the logs folder.",
                                         ),
                                         style = KettuType.facts,
                                         color = colors.ink3,
@@ -445,7 +445,7 @@ internal fun HostDiagnosticsSection(
                     if (!diagnostics.debug.on) {
                         Text(
                             text = KettuStrings.tf(
-                                "Opens debugging ports on %@ for one run, so a developer can look into Tutti while it works.",
+                                "Opens debugging ports on %@ for one run, so a developer can look into Kettu while it works.",
                                 hostUi.name,
                             ),
                             style = KettuType.facts,

@@ -852,7 +852,7 @@ fun McpServerDetailScreen(
                                     ) {
                                         MarketWarningInline(
                                             text = KettuStrings.tf(
-                                                "%lld terminal config changed outside Tutti",
+                                                "%lld terminal config changed outside Kettu",
                                                 terminalState.driftedRows.size,
                                             ),
                                         )

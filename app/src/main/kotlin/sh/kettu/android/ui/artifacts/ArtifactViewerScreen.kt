@@ -6305,7 +6305,7 @@ private fun ShareBottomSheet(
                 if (cloudLocked) {
                     Text(
                         text = KettuStrings.tf(
-                            "Tutti cloud is off on %@, so pages on Tutti cannot be changed here.",
+                            "Kettu cloud is off on %@, so pages on Kettu cannot be changed here.",
                             hostUi.name,
                         ),
                         style = KettuType.facts,
@@ -6582,7 +6582,7 @@ private fun ShareBottomSheet(
                         KettuStrings.t("Connect a Cloudflare account in Settings › Sharing.")
                     } else if (!cloudEnabled) {
                         KettuStrings.tf(
-                            "Tutti cloud is off on %@. Connect a Cloudflare account in Settings › Sharing to publish.",
+                            "Kettu cloud is off on %@. Connect a Cloudflare account in Settings › Sharing to publish.",
                             hostUi.name,
                         )
                     } else {

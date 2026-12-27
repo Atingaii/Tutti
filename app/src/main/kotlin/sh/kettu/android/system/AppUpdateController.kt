@@ -669,7 +669,7 @@ class AppUpdateController internal constructor(
         if (release.sha256.isNullOrBlank()) {
             val snapshot = abortActiveDownload {
                 _state.value = AppUpdateState.Failed(
-                    message = KettuStrings.t("Missing SHA-256 checksum for this release. Try again later or download from tutti.sparkon.cn."),
+                    message = KettuStrings.t("Missing SHA-256 checksum for this release. Try again later or download from kettu.sh."),
                     release = release,
                 )
             }

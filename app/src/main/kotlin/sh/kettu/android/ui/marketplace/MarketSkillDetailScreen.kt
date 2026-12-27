@@ -510,7 +510,7 @@ fun MarketSkillDetailScreen(
                                     )
                                     Text(
                                         text = KettuStrings.tf(
-                                            "%@ use Tutti's skills when you run them yourself on %@",
+                                            "%@ use Kettu's skills when you run them yourself on %@",
                                             cliListText,
                                             hostUi.name,
                                         ),

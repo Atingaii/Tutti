@@ -1529,7 +1529,7 @@ private fun buildBeforeYouInstallRows(
                         icon = KettuIcon.Key,
                         title = KettuStrings.tf("You sign in to %@ on %@", title, hostName),
                         subtitle = KettuStrings.tf(
-                            "%@ opens in the browser there. Tutti keeps the sign-in; agents never see it.",
+                            "%@ opens in the browser there. Kettu keeps the sign-in; agents never see it.",
                             domain ?: title,
                         ),
                     ),

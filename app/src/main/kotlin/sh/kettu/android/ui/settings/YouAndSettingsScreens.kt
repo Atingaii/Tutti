@@ -3323,7 +3323,7 @@ private fun ConnectionSettingsSubScreen(
                         KettuStrings.t("The official Kettu relay needs a Kettu account. Computers on your own relay still connect without one.")
                     } else {
                         KettuStrings.tf(
-                            "The official Tutti relay needs a Tutti account. Without one this %@ reaches your computers on your local network or VPN only.",
+                            "The official Kettu relay needs a Kettu account. Without one this %@ reaches your computers on your local network or VPN only.",
                             deviceWord,
                         )
                     }
@@ -3386,7 +3386,7 @@ private fun ConnectionSettingsSubScreen(
                     }
                     val calloutBody = if (ownHostNames.isNotEmpty()) {
                         KettuStrings.tf(
-                            "Turning off the official Tutti relay only stops Tutti-operated servers. Computers using your own relay (%@) and local network / VPN connections remain unaffected.",
+                            "Turning off the official Kettu relay only stops Kettu-operated servers. Computers using your own relay (%@) and local network / VPN connections remain unaffected.",
                             ownHostNames.joinToString(", "),
                         )
                     } else {
@@ -3414,7 +3414,7 @@ private fun ConnectionSettingsSubScreen(
                         SettingsItemRow(
                             title = KettuStrings.t("Find on your own relay"),
                             subtitle = KettuStrings.t(
-                                "Save your kettu-relay link to discover online computers without a Tutti account.",
+                                "Save your kettu-relay link to discover online computers without a Kettu account.",
                             ),
                             icon = KettuIcon.Relay,
                             value = KettuStrings.t("Set up (action)"),
@@ -5041,7 +5041,7 @@ private fun SecuritySettingsSubScreen(
                 SettingsGroupSection(
                     header = if (KettuStrings.isChinese()) "敏感授权确认" else "Sensitive actions",
                     footer = KettuStrings.t(
-                        "Allowing asks for biometric verification each time, and notifications offer only Deny: to allow, open Tutti. Denying never asks.",
+                        "Allowing asks for biometric verification each time, and notifications offer only Deny: to allow, open Kettu. Denying never asks.",
                     ),
                 ) {
                     SettingsToggleRow(

@@ -2655,7 +2655,7 @@ fun ProjectWorktreeSettingsScreen(
                         )
                         Text(
                             text = KettuStrings.tf(
-                                "Runs on %@ in each new worktree, for at most 10 minutes. Kept in Tutti, never read from the repository.",
+                                "Runs on %@ in each new worktree, for at most 10 minutes. Kept in Kettu, never read from the repository.",
                                 hostState.name,
                             ),
                             style = KettuType.facts,

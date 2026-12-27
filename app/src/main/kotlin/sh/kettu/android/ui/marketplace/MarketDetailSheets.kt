@@ -1710,7 +1710,7 @@ internal fun McpTerminalActionSheet(
                         if (plan != null) {
                             Text(
                                 text = KettuStrings.tf(
-                                    "Removes %lld Tutti bridge entries and restores %lld original entries.",
+                                    "Removes %lld Kettu bridge entries and restores %lld original entries.",
                                     plan.removed.size,
                                     plan.back.size,
                                 ),

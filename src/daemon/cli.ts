@@ -1,5 +1,6 @@
 // Commands of the standalone `kettu` CLI.
 
+import { blockInspectorSignal } from '@shared/log/debug-inspector'
 import { logProcessFailures, openProcessLog } from '@shared/log/process-log'
 import { spawn } from 'node:child_process'
 import { access, lstat, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -1350,6 +1351,7 @@ function mcpBridge(args: string[], bundleDir: string): Promise<number> {
 }
 
 export async function main(argv: string[], bundleDir: string): Promise<number> {
+  blockInspectorSignal()
   const command = parseCommand(argv)
   if (command.kind === 'help') {
     out(HELP)

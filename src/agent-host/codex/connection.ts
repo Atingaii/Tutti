@@ -2269,6 +2269,7 @@ export class CodexConnection implements AgentConnection {
       threadId: sessionId,
       cwd,
       approvalPolicy: 'never',
+      approvalsReviewer: 'user',
       sandbox: 'read-only',
       ...(forkModel ? { model: forkModel } : {}),
       ...(forkServiceTier !== undefined ? { serviceTier: forkServiceTier } : {}),

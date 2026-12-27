@@ -635,8 +635,15 @@ function createScope(hostId: string): OtherScope {
     status: () => admin('remote.status'),
     pair: () => admin('remote.pair'),
     closePairing: (codeId) => done(admin('remote.closePairing', { codeId })),
-    answerPairing: (codeId, add, name) =>
-      done(admin('remote.answerPairing', { codeId, add, name })),
+    answerPairing: (codeId, add, name, attempt) =>
+      done(
+        admin('remote.answerPairing', {
+          codeId,
+          add,
+          name,
+          ...(attempt !== undefined ? { attempt } : {}),
+        }),
+      ),
     createShortCode: (link, expiresAt) => window.tutti.remote.createShortCode(link, expiresAt),
     redeemShortCode: (code) => window.tutti.remote.redeemShortCode(code),
     revokeShortCode: (code) => window.tutti.remote.revokeShortCode(code),

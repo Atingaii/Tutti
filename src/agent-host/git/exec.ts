@@ -6,6 +6,12 @@ import type { Platform } from '@shared/platform'
 import { t, tEnglish } from '../i18n'
 import { descendantsOf, processControl, type ProcessControl } from '../process-tree'
 import { findWindowsExecutable } from './executable'
+import {
+  hardenGitExec,
+  isGitExecutable,
+  NETWORK_GIT_SUBCOMMANDS,
+  parseGitInvocation,
+} from './safe-config'
 
 export type ExecFailure =
   'not-found' | 'cwd-missing' | 'timeout' | 'max-buffer' | 'killed' | 'spawn'
@@ -48,6 +54,7 @@ export interface ExecRunner {
 export const CHILD_ENV: NodeJS.ProcessEnv = {
   GIT_OPTIONAL_LOCKS: '0',
   GIT_TERMINAL_PROMPT: '0',
+  GIT_PAGER: 'cat',
   GCM_INTERACTIVE: 'never',
   GH_PROMPT_DISABLED: '1',
   GH_NO_UPDATE_NOTIFIER: '1',
@@ -63,24 +70,15 @@ const LOCAL_GIT_POOL_LIMIT = 6
 const NETWORK_GIT_POOL_LIMIT = 2
 const GH_POOL_LIMIT = 3
 
-const NETWORK_GIT_SUBCOMMANDS = new Set(['fetch', 'pull', 'push', 'ls-remote', 'clone'])
-
 type ExecPoolKind = 'local' | 'network' | 'gh'
 
 /** 按命令类别分池，防止慢速网络命令（gh / git fetch）占满槽位饿死本地 git status。 */
 function classifyExecPool(file: string, args: readonly string[]): ExecPoolKind {
   const base = file.replace(/^.*[\\/]/, '').toLowerCase()
   if (base === 'gh' || base === 'gh.exe' || base === 'glab' || base === 'glab.exe') return 'gh'
-  if (base === 'git' || base === 'git.exe') {
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i]!
-      if (arg === '-C' || arg === '-c' || arg === '--git-dir' || arg === '--work-tree') {
-        i++
-        continue
-      }
-      if (arg.startsWith('-')) continue
-      return NETWORK_GIT_SUBCOMMANDS.has(arg) ? 'network' : 'local'
-    }
+  if (isGitExecutable(file)) {
+    const { subcommand } = parseGitInvocation(args, undefined)
+    if (subcommand !== null && NETWORK_GIT_SUBCOMMANDS.has(subcommand)) return 'network'
   }
   return 'local'
 }
@@ -268,7 +266,10 @@ export function createExec(
     if (stopped) return failed('killed', 'The git service was disposed')
     if (options.signal?.aborted) return failed('killed', 'The command was aborted')
     const deadline = Date.now() + options.timeoutMs
-    const env = { ...getEnv(), ...CHILD_ENV, ...options.env }
+    const baseEnv = { ...getEnv(), ...CHILD_ENV, ...options.env }
+    const { args: execArgs, env } = isGitExecutable(file)
+      ? hardenGitExec(args, baseEnv, options.cwd, options.env)
+      : { args, env: baseEnv }
     const command = await commandPath(file, env)
     if (command === null) return failed('not-found', `${file} was not found on PATH`)
     if (stopped) return failed('killed', 'The git service was disposed')
@@ -307,7 +308,7 @@ export function createExec(
         try {
           child = execFile(
             command,
-            [...args],
+            [...execArgs],
             {
               cwd: options.cwd,
               env,

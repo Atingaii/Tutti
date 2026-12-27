@@ -689,7 +689,10 @@ export interface IpcInvokeContract {
   // progress comes as `remote:pairing` under the id.
   'remote:pair': { args: []; result: number | null }
   'remote:pair-close': { args: [codeId: number]; result: void }
-  'remote:pair-answer': { args: [codeId: number, add: boolean, name: string]; result: void }
+  'remote:pair-answer': {
+    args: [codeId: number, add: boolean, name: string, attempt?: string]
+    result: void
+  }
   // Short-lived 8-character alias for a pairing link backed by the Tutti account service.
   'remote:short-code-create': {
     args: [link: string, expiresAt: number]
@@ -1409,7 +1412,7 @@ export interface TuttiApi {
     /** Add device closed, which voids its code. */
     closePairing(codeId: number): Promise<void>
     /** Adds the device the code paired, under `name`, or rejects it. */
-    answerPairing(codeId: number, add: boolean, name: string): Promise<void>
+    answerPairing(codeId: number, add: boolean, name: string, attempt?: string): Promise<void>
     /** Mints a best-effort 8-character short code for a pairing link; null when cloud is off or unreachable. */
     createShortCode(link: string, expiresAt: number): Promise<ShortPairingCode | null>
     /** Exchanges a user-entered 8-character short code for its underlying pairing link. */

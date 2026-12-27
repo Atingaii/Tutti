@@ -11,6 +11,8 @@ import path from 'node:path'
 import { DEBUG_OFF, DEBUG_PORTS_FILE, type DebugStatus } from '@shared/debug'
 import {
   DebugPortsFile,
+  blockInspectorSignal,
+  createBlockedInspectorLogger,
   INSPECT_ENV,
   openInspector,
   removePortsFile,
@@ -221,6 +223,9 @@ async function startDebugMode(
   debug: boolean,
   onChanged?: (status: DebugStatus) => void,
 ): Promise<DebugPortsFile | null> {
+  blockInspectorSignal({
+    onSignal: debug ? undefined : createBlockedInspectorLogger((message) => log.warn(message)),
+  })
   const file = debugFile()
   if (!debug) {
     if (file) await removePortsFile(file)
@@ -425,11 +430,11 @@ async function launchDaemon(
       })
       return { codeId }
     },
-    'pair.answer': async ({ codeId, add, name }, connection) => {
+    'pair.answer': async ({ codeId, add, name, attempt }, connection) => {
       if (codeOwners.get(codeId) !== connection) {
         throw new ControlError('not_found', 'This connection opened no such code')
       }
-      starting().answerPairing(codeId, add, name)
+      starting().answerPairing(codeId, add, name, attempt)
       return null
     },
     'direct.get': async () => {
@@ -834,8 +839,9 @@ async function launchDaemon(
   const hostEnv: NodeJS.ProcessEnv = {
     ...options.env,
     ...logEnvironment(),
-    ...(options.debug || marked ? { [INSPECT_ENV]: '1' } : {}),
   }
+  if (options.debug || marked) hostEnv[INSPECT_ENV] = '1'
+  else delete hostEnv[INSPECT_ENV]
   delete hostEnv[SERVICE_ENV]
   delete hostEnv[RELAY_LINK_ENV]
   const reportShelf = new ReportShelf(reportsFolder(options.dataPath))

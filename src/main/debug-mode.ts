@@ -15,6 +15,8 @@ import {
   type DebugStatus,
 } from '@shared/debug'
 import {
+  blockInspectorSignal,
+  createBlockedInspectorLogger,
   DebugPortsFile,
   INSPECT_ENV,
   openInspector,
@@ -82,6 +84,10 @@ export function asksForDebug(data: unknown): boolean {
 export function startDebugMode(logsFolder: string): void {
   const file = join(logsFolder, DEBUG_PORTS_FILE)
   const debug = run()
+  delete process.env[INSPECT_ENV]
+  blockInspectorSignal({
+    onSignal: debug.on ? undefined : createBlockedInspectorLogger((message) => log.warn(message)),
+  })
   if (!debug.on) {
     void removePortsFile(file)
     return

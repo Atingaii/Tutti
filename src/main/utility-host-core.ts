@@ -1,6 +1,6 @@
 import type { MessagePortMain, UtilityProcess, WebContents } from 'electron'
 import type { HostResetEvent } from '@shared/ipc'
-import { isInspectorMessage } from '@shared/log/debug-inspector'
+import { INSPECT_ENV, isInspectorMessage } from '@shared/log/debug-inspector'
 import { logEnvironment } from '@shared/log/process-log'
 import { createLogger, type Logger } from './log'
 import { RestartPolicy } from './restart-policy'
@@ -414,10 +414,12 @@ export class UtilityHostCore<ToChild, FromChild extends { type: string }> {
     this.record('start')
     let child: UtilityProcess
     try {
+      const env: NodeJS.ProcessEnv = { ...process.env, ...logEnvironment() }
+      delete env[INSPECT_ENV]
       child = this.runtime.fork(this.config.modulePath, [], {
         serviceName: this.config.serviceName,
         stdio: 'pipe',
-        env: { ...process.env, ...logEnvironment(), ...this.runtime.inspectEnv() },
+        env: { ...env, ...this.runtime.inspectEnv() },
         ...(this.config.execArgv?.length ? { execArgv: this.config.execArgv } : {}),
       })
     } catch (error) {

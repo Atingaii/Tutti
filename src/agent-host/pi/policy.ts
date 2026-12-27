@@ -25,6 +25,7 @@ import {
 } from '../acp/agy-auto-policy'
 import { t } from '../i18n'
 import { SERVICE_NAME } from '../service-name'
+import { resolvePiPathCandidates } from './mapper'
 import type { PiMode } from './options'
 import type { PiPermissionGatePayload, PiPermissionRequestDetails } from './permissions'
 
@@ -301,6 +302,62 @@ function matchesCommandGrant(
   )
 }
 
+function variantPathStateSync(target: string, platform: Platform): 'exists' | 'missing' | 'error' {
+  const isWin = platform === 'win32'
+  if (isWin !== (process.platform === 'win32')) return 'missing'
+  try {
+    lstatSync(target)
+    return 'exists'
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return 'missing'
+    return 'error'
+  }
+}
+
+/**
+ * Collects every candidate path to evaluate for a file or search tool call: all canonicalized
+ * `details.locations` plus every direct and existing macOS/Unicode spelling variant derived from
+ * `payload.input` (defense in depth when callers invoke `evaluatePiPermission` directly).
+ * Returns `null` to fail closed if any supplied path is malformed or fails variant lookup.
+ */
+function collectPolicyPaths(
+  input: Record<string, unknown>,
+  locations: readonly { path: string }[],
+  cwd: string,
+  platform: Platform,
+  home: string,
+): string[] | null {
+  if (locations.length === 0) return []
+  const seen = new Set<string>()
+  const paths: string[] = []
+  const add = (candidate: string): void => {
+    if (!seen.has(candidate)) {
+      seen.add(candidate)
+      paths.push(candidate)
+    }
+  }
+  for (const loc of locations) add(loc.path)
+
+  const rawPaths: string[] = []
+  for (const key of ['path', 'file_path'] as const) {
+    if (!(key in input) || input[key] === undefined) continue
+    if (typeof input[key] !== 'string' || input[key] === '') return null
+    if (!rawPaths.includes(input[key])) rawPaths.push(input[key])
+  }
+  for (const raw of rawPaths) {
+    const candidates = resolvePiPathCandidates(raw, cwd, { homeDir: home, platform })
+    if (!candidates) return null
+    for (const candidate of candidates.primary) add(candidate)
+    for (const variant of candidates.variants) {
+      const state = variantPathStateSync(variant, platform)
+      if (state === 'error') return null
+      if (state === 'exists') add(variant)
+    }
+  }
+  return paths
+}
+
 function makeEvalContext(
   ctx: PiPolicyContext,
   details: Pick<PiPermissionRequestDetails, 'shell'>,
@@ -359,20 +416,27 @@ export function evaluatePiPermission(
   // 3. Read and search tools (`read`, `grep`, `find`, `ls`).
   const authDirs = piAuthDirs(ctx, platform, home)
   if (details.toolKind === 'read' || details.toolKind === 'search') {
-    if (details.locations.length === 0) {
+    const candidatePaths = collectPolicyPaths(
+      payload.input,
+      details.locations,
+      ctx.cwd,
+      platform,
+      home,
+    )
+    if (candidatePaths === null || candidatePaths.length === 0) {
       return { action: 'ask', risk: 'risky', sessionGrant: null }
     }
     const canonicalCwd = canonicalizePathSync(ctx.cwd, null, platform, home) ?? ctx.cwd
     const canonicalHome = canonicalizePathSync(home, null, platform, home) ?? home
     const resolvedLocations: { canonical: string }[] = []
-    for (const loc of details.locations) {
-      const normalized = normalizePath(loc.path, ctx.cwd, platform, home)
-      const canonical = canonicalizePathSync(loc.path, ctx.cwd, platform, home)
+    for (const candidatePath of candidatePaths) {
+      const normalized = normalizePath(candidatePath, ctx.cwd, platform, home)
+      const canonical = canonicalizePathSync(candidatePath, ctx.cwd, platform, home)
       if (canonical === null) {
         return { action: 'ask', risk: 'risky', sessionGrant: null }
       }
       if (
-        isSensitiveReadPath(loc.path, ctx.cwd, platform, home) ||
+        isSensitiveReadPath(candidatePath, ctx.cwd, platform, home) ||
         isSensitiveReadPath(canonical, canonicalCwd, platform, canonicalHome) ||
         isPiAuthPath(normalized, authDirs, platform) ||
         isPiAuthPath(canonical, authDirs, platform)
@@ -381,7 +445,7 @@ export function evaluatePiPermission(
           action: 'ask',
           risk: 'risky',
           reason: t('antigravity.auto.reason.sensitiveRead', {
-            target: displayTarget(loc.path, ctx.cwd, platform),
+            target: displayTarget(candidatePath, ctx.cwd, platform),
           }),
           sessionGrant: null,
         }
@@ -415,19 +479,24 @@ export function evaluatePiPermission(
 
   // 4. File edit and write tools (`write`, `edit`).
   if (details.toolKind === 'edit') {
-    if (details.locations.length === 0) {
+    const candidatePaths = collectPolicyPaths(
+      payload.input,
+      details.locations,
+      ctx.cwd,
+      platform,
+      home,
+    )
+    if (candidatePaths === null || candidatePaths.length === 0) {
       return { action: 'ask', risk: 'risky', sessionGrant: null }
     }
-    const normalizedTargets = details.locations.map((loc) => ({
-      raw: loc.path,
-      normalized: normalizePath(loc.path, ctx.cwd, platform, home),
-    }))
-    for (const target of normalizedTargets) {
-      const sensitiveWrite = isSensitiveWritePath(target.raw, ctx.cwd, platform, home)
+    const resolvedTargets: { raw: string; normalized: string; canonical: string }[] = []
+    for (const candidatePath of candidatePaths) {
+      const normalized = normalizePath(candidatePath, ctx.cwd, platform, home)
+      const sensitiveWrite = isSensitiveWritePath(candidatePath, ctx.cwd, platform, home)
       if (
-        isGitMetadataPath(target.normalized, platform) ||
+        isGitMetadataPath(normalized, platform) ||
         sensitiveWrite.sensitive ||
-        isPiAuthPath(target.normalized, authDirs, platform)
+        isPiAuthPath(normalized, authDirs, platform)
       ) {
         return {
           action: 'ask',
@@ -435,15 +504,30 @@ export function evaluatePiPermission(
           reason: t('antigravity.auto.reason.sensitiveWrite', {
             target: sensitiveWrite.sensitive
               ? sensitiveWrite.label
-              : displayTarget(target.raw, ctx.cwd, platform),
+              : displayTarget(candidatePath, ctx.cwd, platform),
           }),
           sessionGrant: null,
         }
       }
+      const canonical = canonicalizePathSync(candidatePath, ctx.cwd, platform, home)
+      if (canonical === null) {
+        return { action: 'ask', risk: 'risky', sessionGrant: null }
+      }
+      if (isGitMetadataPath(canonical, platform) || isPiAuthPath(canonical, authDirs, platform)) {
+        return {
+          action: 'ask',
+          risk: 'risky',
+          reason: t('antigravity.auto.reason.sensitiveWrite', {
+            target: displayTarget(candidatePath, ctx.cwd, platform),
+          }),
+          sessionGrant: null,
+        }
+      }
+      resolvedTargets.push({ raw: candidatePath, normalized, canonical })
     }
-    const allInWorkspaceOrTemp = normalizedTargets.every(
+    const allInWorkspaceOrTemp = resolvedTargets.every(
       (target) =>
-        isInsideWorkspace(target.normalized, ctx.cwd, ctx.additionalDirectories, platform, home) ||
+        isInsideWorkspace(target.canonical, ctx.cwd, ctx.additionalDirectories, platform, home) ||
         isInTempDir(target.raw, ctx.cwd, platform, home, ctx.tempDirs),
     )
     if (allInWorkspaceOrTemp) {
@@ -455,13 +539,13 @@ export function evaluatePiPermission(
     if (
       allowSessionGrants &&
       ctx.grants &&
-      normalizedTargets.every((target) => ctx.grants!.allowsWrite(target.normalized))
+      resolvedTargets.every((target) => ctx.grants!.allowsWrite(target.canonical))
     ) {
       return { action: 'allow', source: 'session_grant' }
     }
-    const firstOutside = normalizedTargets.find(
+    const firstOutside = resolvedTargets.find(
       (target) =>
-        !isInsideWorkspace(target.normalized, ctx.cwd, ctx.additionalDirectories, platform, home) &&
+        !isInsideWorkspace(target.canonical, ctx.cwd, ctx.additionalDirectories, platform, home) &&
         !isInTempDir(target.raw, ctx.cwd, platform, home, ctx.tempDirs),
     )!
     return {
@@ -472,7 +556,7 @@ export function evaluatePiPermission(
       }),
       sessionGrant:
         allowSessionGrants && (ctx.mode === 'accept-edits' || ctx.mode === 'auto')
-          ? writeGrantScope(firstOutside.normalized, ctx.cwd, platform, home)
+          ? writeGrantScope(firstOutside.canonical, ctx.cwd, platform, home)
           : null,
     }
   }

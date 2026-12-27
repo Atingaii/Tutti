@@ -13826,7 +13826,12 @@ ${bounded}
           : {}),
       }
     }
-    if (live.thread.session.modelWait && (next.status && next.status !== 'running' || next.waitingBackground || 'turnStartedAt' in next)) {
+    if (
+      live.thread.session.modelWait &&
+      ((next.status && next.status !== 'running') ||
+        next.waitingBackground ||
+        'turnStartedAt' in next)
+    ) {
       next = { ...next, modelWait: null }
     }
     this.emit(live, [{ op: 'session.update', changes: next }])
@@ -17553,7 +17558,10 @@ ${bounded}
       (hasTurnStreamActivity(live.thread, patches, output.effects) ||
         (hadUsagePatch && usageProgressed(usageBefore, live.thread.session.usage)))
     ) {
-      if (live.thread.session.modelWait && !patches.some((patch) => patch.op === 'session.update' && patch.changes.modelWait)) {
+      if (
+        live.thread.session.modelWait &&
+        !patches.some((patch) => patch.op === 'session.update' && patch.changes.modelWait)
+      ) {
         this.update(live, { modelWait: null })
       }
       this.noteTurnStreamActivity(live.turn)
@@ -26711,7 +26719,9 @@ ${bounded}
         modelMeta ?? { id: provider.model },
         saved === undefined && prevPid === nextPid ? prevEffortVal : null,
         provider.protocol,
-        this.deps.options?.get(live.record.agentId)?.levels[provider.model]?.choices?.map((c) => c.value),
+        this.deps.options
+          ?.get(live.record.agentId)
+          ?.levels[provider.model]?.choices?.map((c) => c.value),
       )
       const restored = supportedRememberedEffort(nextEffort ?? undefined, saved)
       if (nextEffort && restored !== null) nextEffort.value = restored
@@ -28802,10 +28812,20 @@ ${bounded}
       // A notice can temporarily suspend an owner turn. A direct steer resumes it
       // only when the opening itself was personal, never for an unattended wake.
       const opening = live.turn.entryId && live.thread.byId[live.turn.entryId]
-      if (!live.userTurn && !fromWaiting && !live.channelTurn && !live.turn.interSession &&
-          opening && opening.kind === 'user' && !opening.channel && !opening.kettu &&
-          !opening.from && !opening.approval && !opening.shown &&
-          !isExternalBotSource(live.record.bot?.sourceKind)) {
+      if (
+        !live.userTurn &&
+        !fromWaiting &&
+        !live.channelTurn &&
+        !live.turn.interSession &&
+        opening &&
+        opening.kind === 'user' &&
+        !opening.channel &&
+        !opening.kettu &&
+        !opening.from &&
+        !opening.approval &&
+        !opening.shown &&
+        !isExternalBotSource(live.record.bot?.sourceKind)
+      ) {
         live.userTurn = true
         this.deps.onUserPrompt?.(live.id)
       }

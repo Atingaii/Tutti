@@ -210,7 +210,15 @@ export class Sends {
     binding?: string,
   ): Promise<T> {
     const again = (answer: SendAnswer): T => JSON.parse(answer!) as T
-    return this.onceFor(scope, id, send, again, (result) => JSON.stringify(result), undefined, binding)
+    return this.onceFor(
+      scope,
+      id,
+      send,
+      again,
+      (result) => JSON.stringify(result),
+      undefined,
+      binding,
+    )
   }
 
   /** `once` for a send that answers nothing. */

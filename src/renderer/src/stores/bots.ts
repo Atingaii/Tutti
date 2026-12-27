@@ -1799,7 +1799,8 @@ export function botsHostClosed(hostId: string): void {
   if (connectsTo(hostId)) return
   useBotsStore.setState((state) => {
     const gone = new Set(Object.keys(state.homes).filter((id) => state.homes[id] === hostId))
-    if (gone.size === 0 && !(hostId in state.remoteChannels) && !(hostId in state.syncedAt)) return state
+    if (gone.size === 0 && !(hostId in state.remoteChannels) && !(hostId in state.syncedAt))
+      return state
     const remoteChannels = { ...state.remoteChannels }
     const syncedAt = { ...state.syncedAt }
     delete remoteChannels[hostId]

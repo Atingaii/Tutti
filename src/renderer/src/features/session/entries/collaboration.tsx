@@ -215,7 +215,9 @@ export function BotAddressReply({
             type="button"
             variant="ghost"
             size="xs"
-            onClick={() => openSession(previous.sessionId!, onHost(home, hostPath(previous.projectPath)))}
+            onClick={() =>
+              openSession(previous.sessionId!, onHost(home, hostPath(previous.projectPath)))
+            }
           >
             {t('rooms.previousWork')}
           </Button>
@@ -303,7 +305,9 @@ export function WorkRow({
           <Button
             size="xs"
             variant="ghost"
-            onClick={() => openSession(r.sessionId!, onHost(r.targetHostId, hostPath(r.projectPath)))}
+            onClick={() =>
+              openSession(r.sessionId!, onHost(r.targetHostId, hostPath(r.projectPath)))
+            }
           >
             {t('rooms.viewWork')}
           </Button>

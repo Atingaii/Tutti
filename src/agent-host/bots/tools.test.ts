@@ -453,11 +453,10 @@ describe('owner-only Bot coordination', () => {
     expect(deps.handoff).toHaveBeenLastCalledWith(
       expect.objectContaining({ botId: 'bot-123456', targetHostId: 'second' }),
     )
-    const forbidden = await tools.call(
-      { ...caller, subagent: true },
-      HANDOFF_TO_BOT,
-      { ...args, hostId: 'other' },
-    )
+    const forbidden = await tools.call({ ...caller, subagent: true }, HANDOFF_TO_BOT, {
+      ...args,
+      hostId: 'other',
+    })
     expect(forbidden.isError).toBe(true)
     expect(deps.handoff).toHaveBeenCalledTimes(2)
   })

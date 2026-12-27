@@ -1833,12 +1833,17 @@ export function botTurnState(
     | undefined,
 ) {
   // A worker may schedule a retry without knowing the provider's exact reset time.
-  const scheduledFailure = turn?.reason === 'failed' && turn.failureReason === 'usage_limit' && Number.isFinite(turn.continuesAt)
-  const continuesAt = botLimitContinueAt(scheduledFailure ? {reason: 'limit', continuesAt: turn.continuesAt} : turn)
+  const scheduledFailure =
+    turn?.reason === 'failed' &&
+    turn.failureReason === 'usage_limit' &&
+    Number.isFinite(turn.continuesAt)
+  const continuesAt = botLimitContinueAt(
+    scheduledFailure ? { reason: 'limit', continuesAt: turn.continuesAt } : turn,
+  )
   return {
     error: lastTurnError(turn),
     lastTurnEndedAt: turn?.endedAt ?? null,
-    lastTurnReason: scheduledFailure ? ('limit' as const) : turn?.reason ?? null,
+    lastTurnReason: scheduledFailure ? ('limit' as const) : (turn?.reason ?? null),
     ...(continuesAt !== null ? { lastTurnContinuesAt: continuesAt } : {}),
   }
 }

@@ -7559,7 +7559,11 @@ export class AgentHost {
     const noLevels: string[] = []
     for (const model of models) {
       const option = buildProviderEffortOption(
-        harnessOf(agentId), model, null, undefined, native?.levels[model.id]?.choices?.map((c) => c.value),
+        harnessOf(agentId),
+        model,
+        null,
+        undefined,
+        native?.levels[model.id]?.choices?.map((c) => c.value),
       )
       if (option) levels[model.id] = option
       else noLevels.push(model.id)

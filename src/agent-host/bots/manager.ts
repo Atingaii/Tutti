@@ -4600,7 +4600,7 @@ export class BotManager {
       try {
         const peers = await Promise.race([
           this.pairedMembers(),
-          new Promise<[]>(resolve => {
+          new Promise<[]>((resolve) => {
             timer = setTimeout(() => resolve([]), this.deps.preambleRemoteTimeoutMs ?? 750)
             timer.unref?.()
           }),
@@ -5665,8 +5665,10 @@ export class BotManager {
   private handoffViewsFor(botId: string): BotHandoffView[] {
     const since = this.now() - BOT_HANDOFF_VIEW_DAYS * 24 * 60 * 60_000
     const live = [...this.handoffs.values()]
-      .filter((record) =>
-        record.fromBotId === botId || (!record.address?.targetHostId && record.chain.includes(botId)),
+      .filter(
+        (record) =>
+          record.fromBotId === botId ||
+          (!record.address?.targetHostId && record.chain.includes(botId)),
       )
       .map((record) => this.handoffView(record))
     const ended = this.handoffHistory.filter(
@@ -10997,7 +10999,10 @@ export class BotManager {
         !this.globalSettings().allowAgentHandoff ||
         (!params.byUser && source.opening !== opening)
       )
-        throw new HostError('forbidden', 'A live project instruction and handoff access are required.')
+        throw new HostError(
+          'forbidden',
+          'A live project instruction and handoff access are required.',
+        )
     }
     check()
     const scope = addressDigest('project', sessionId, hostId, botId)
@@ -11006,7 +11011,11 @@ export class BotManager {
     if (pending) return pending
     const prior = this.handoffs.get(id) ?? this.handoffHistory.find((h) => h.id === id)
     if (prior) {
-      if (!prior.entryId || prior.address?.scope !== scope || ('status' in prior && prior.status === 'failed'))
+      if (
+        !prior.entryId ||
+        prior.address?.scope !== scope ||
+        ('status' in prior && prior.status === 'failed')
+      )
         throw new HostError('conflict', 'Check the original handoff before starting another.')
       return { botSessionId: null, entryId: prior.entryId, requestId: prior.requestId }
     }
@@ -11318,7 +11327,7 @@ export class BotManager {
       }
       for (const { info, record } of prepared) {
         if (this.disposed) break
-        const { target, id, prompt, itemId, current } = info
+        const { target, id, prompt, itemId, scope, current } = info
         const { hostId } = target
         const { title } = record
         if (record.awaitingDispatch) {
@@ -12900,7 +12909,9 @@ export class BotManager {
 
   /** Whether a hand-off runs as work of its own rather than in the receiving Bot's main chat. */
   private isWorkHandoff(record: BotHandoffRecord): boolean {
-    return !!record.address || record.requestId !== undefined || this.startingHandoffs.has(record.id)
+    return (
+      !!record.address || record.requestId !== undefined || this.startingHandoffs.has(record.id)
+    )
   }
 
   /** The hand-off in flight a request's source says it serves. */
@@ -23110,14 +23121,10 @@ export class BotManager {
 
   /** The last member alone can wake the chair. The chat owns the replies, including remote ones. */
   private async reportAddressGroup(last: BotHandoffView) {
-    if (
-      !last.address ||
-      (last.groupReport !== 'pending' && last.groupReport !== 'uncertain')
-    )
+    if (!last.address || (last.groupReport !== 'pending' && last.groupReport !== 'uncertain'))
       return
     const sessionId = last.fromSessionId
-    const project =
-      !last.fromBotId && !!last.address.targetHostId && last.address.groupSize === 1
+    const project = !last.fromBotId && !!last.address.targetHostId && last.address.groupSize === 1
     const bot = last.fromBotId ? this.bots.get(last.fromBotId) : undefined
     const chat = bot && this.openChatOf(bot, sessionId)
     const members = this.handoffHistory.filter(

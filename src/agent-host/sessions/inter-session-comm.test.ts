@@ -45,7 +45,7 @@ function blocksText(blocks: readonly PromptBlock[]): string {
     .trim()
 }
 
-function createFakeConnection(steering: boolean) {
+function createFakeConnection(steering: boolean, mode = 'read-only') {
   let seq = 0
   const targets = new Map<string, SessionTarget>()
   const prompts: {
@@ -76,8 +76,8 @@ function createFakeConnection(steering: boolean) {
             name: 'Mode',
             category: 'mode',
             type: 'select',
-            value: 'read-only',
-            options: [{ value: 'read-only', name: 'Read-only' }],
+            value: mode,
+            options: [{ value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' }],
           },
         ],
       }
@@ -92,8 +92,8 @@ function createFakeConnection(steering: boolean) {
             name: 'Mode',
             category: 'mode',
             type: 'select',
-            value: 'read-only',
-            options: [{ value: 'read-only', name: 'Read-only' }],
+            value: mode,
+            options: [{ value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' }],
           },
         ],
       }
@@ -170,6 +170,8 @@ function setup(
     unarchived: null,
   },
   extra?: {
+    mode?: 'read-only' | 'workspace-write'
+    strictPermissions?: boolean
     planLimits?: PlanLimit[]
     now?: () => number
     reports?: Pick<
@@ -192,7 +194,7 @@ function setup(
 ) {
   const startedSessions = { ...limits }
   const planLimits: PlanLimit[] = extra?.planLimits ?? []
-  const fake = createFakeConnection(steering)
+  const fake = createFakeConnection(steering, extra?.mode)
   const runtime = {
     agentId: 'codex' as const,
     kettu: false,
@@ -260,6 +262,7 @@ function setup(
     settings: () =>
       ({
         startModes: {},
+        strictPermissions: extra?.strictPermissions,
         startedSessions,
       }) as never,
     ...(extra?.now ? { now: extra.now } : {}),
@@ -600,8 +603,21 @@ describe('independent inter-session communication channel', () => {
     fake.prompts[1]!.done.resolve({ stopReason: 'end_turn' })
   })
 
+  it.each([
+    { mode: 'read-only', strictPermissions: false },
+    { mode: 'workspace-write', strictPermissions: true },
+  ] as const)('withholds a project tool grant in restricted sessions %o', async (policy) => {
+    const { sessions, fake } = setup(true, undefined, policy)
+    await sessions.load()
+    const { id } = await sessions.create({ agentId: 'codex', projectPath: '/repo' })
+    await sessions.prompt(id, [{ type: 'text', text: 'Ask @helper to review' }])
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    expect(sessions.projectHandoffSource(id)).toEqual({})
+    fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
+  })
+
   it('binds project peer handoffs to live top-level owner messages only', async () => {
-    const { sessions, fake } = setup(true)
+    const { sessions, fake } = setup(true, undefined, { mode: 'workspace-write' })
     await sessions.load()
     const { id } = await sessions.create({ agentId: 'codex', projectPath: '/repo' })
     expect(sessions.projectHandoffSource(id)?.opening).toBeUndefined()
@@ -609,6 +625,11 @@ describe('independent inter-session communication channel', () => {
     await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
     expect(sessions.projectHandoffSource(id)?.opening).toBeTruthy()
     expect(sessions.currentBotInput(id)).toBeUndefined()
+    const original = sessions.projectHandoffSource(id)!.opening
+    const { itemId } = await sessions.queue(id, [{ type: 'text', text: 'Check the change' }])
+    await sessions.steer(id, itemId!)
+    expect(sessions.projectHandoffSource(id)?.opening).toBeTruthy()
+    expect(sessions.projectHandoffSource(id)?.opening).not.toBe(original)
     fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
     await vi.waitFor(() => expect(sessions.projectHandoffSource(id)?.opening).toBeUndefined())
     await sessions.sendFromKettu(id, 'Background wake')
@@ -1029,29 +1050,28 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
   }
 
   it('does not turn an unattended opening into a personal tool grant on steer', async () => {
-    const {sessions,fake}=setup(true)
+    const { sessions, fake } = setup(true)
     await sessions.load()
-    const id=await createCoordinator(sessions)
-    await sessions.sendFromKettu(id,'Background wake')
-    await vi.waitFor(()=>expect(fake.prompts).toHaveLength(1))
-    const {itemId}=await sessions.queue(id,[{type:'text',text:'An additional comment'}])
-    await sessions.steer(id,itemId!)
+    const id = await createCoordinator(sessions)
+    await sessions.sendFromKettu(id, 'Background wake')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    const { itemId } = await sessions.queue(id, [{ type: 'text', text: 'An additional comment' }])
+    await sessions.steer(id, itemId!)
     expect(fake.steers).toHaveLength(1)
     expect(sessions.currentBotInput(id)).toBeUndefined()
     expect(sessions.isOwnerDirectBotMain(id)).toBe(false)
-    fake.prompts[0]!.done.resolve({stopReason:'end_turn'})
+    fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
   })
 
   it('accepts a second question after a system notice and a direct owner steer', async () => {
-    const {sessions,fake}=setup(true)
+    const { sessions, fake } = setup(true)
     await sessions.load()
-    const id=await createCoordinator(sessions)
-    await sessions.queue(id,[{type:'text',text:'Original request'}])
-    await vi.waitFor(()=>expect(fake.prompts).toHaveLength(1))
-    const callerTarget=fake.targets.get(fake.prompts[0]!.acpSessionId)!
-    const answer = async(key:string) => {
-    const questionPromise = callerTarget
-      .requestPermission(
+    const id = await createCoordinator(sessions)
+    await sessions.queue(id, [{ type: 'text', text: 'Original request' }])
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(1))
+    const callerTarget = fake.targets.get(fake.prompts[0]!.acpSessionId)!
+    const answer = async (key: string) => {
+      const questionPromise = callerTarget.requestPermission(
         {
           toolCallId: key,
           toolEntryId: key,
@@ -1089,27 +1109,30 @@ describe('user prompt priority over queued Bot subtask completion reports (#5475
         new AbortController().signal,
       )
 
-      await vi.waitFor(()=>expect(sessions.summary(id).permissionCount).toBe(1))
-      const snapshot=await sessions.open(id)
-      const card=snapshot.entries.find(entry=>entry.id===key)
-      if(card?.kind!=='tool'||!card.permission) throw new Error('A live owner question is required')
-      await sessions.respond(id,card.permission.requestId,{answers:[{question:0,choices:[0]}]})
+      await vi.waitFor(() => expect(sessions.summary(id).permissionCount).toBe(1))
+      const snapshot = await sessions.open(id)
+      const card = snapshot.entries.find((entry) => entry.id === key)
+      if (card?.kind !== 'tool' || !card.permission)
+        throw new Error('A live owner question is required')
+      await sessions.respond(id, card.permission.requestId, {
+        answers: [{ question: 0, choices: [0] }],
+      })
       await questionPromise
     }
     await answer('question-one')
-    const steer=async()=>{
-      const item=(await sessions.open(id)).session.queue[0]
-      if(item) await sessions.steer(id,item.id)
+    const steer = async () => {
+      const item = (await sessions.open(id)).session.queue[0]
+      if (item) await sessions.steer(id, item.id)
     }
-    await sessions.sendFromKettu(id,'A background request finished')
+    await sessions.sendFromKettu(id, 'A background request finished')
     await steer()
     expect(sessions.currentBotInput(id)).toBeUndefined()
-    await sessions.queue(id,[{type:'text',text:'Use branch beta'}])
+    await sessions.queue(id, [{ type: 'text', text: 'Use branch beta' }])
     await steer()
     await answer('question-two')
     expect(sessions.currentBotInput(id)?.text).toContain('Use branch beta')
     expect(fake.prompts).toHaveLength(1)
-    fake.prompts[0]!.done.resolve({stopReason:'end_turn'})
+    fake.prompts[0]!.done.resolve({ stopReason: 'end_turn' })
   })
 
   it('requires the disclosed assignment key and consumes one decision across clients', async () => {

@@ -899,7 +899,7 @@ describe('BotManager chats', () => {
     h.bridge.projectSource = () => ({ opening })
     const manager = h.makeManager(undefined, async (call) => {
       if (call.kind !== 'peer') return { ok: true, data: [] }
-      opening = 'e:2'
+      if (call.action.kind === 'info') opening = 'e:2'
       return { ok: true, data: { botId: 'bot-abcdef', handle: 'helper', name: 'Review' } }
     })
     h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
@@ -911,7 +911,8 @@ describe('BotManager chats', () => {
         targetHostId: 'other',
         text: 'Review',
       }),
-    ).rejects.toThrow()
+    ).rejects.toMatchObject({ code: 'forbidden' })
+    expect(opening).toBe('e:2')
     expect(h.bridge.addHandoffEntry).not.toHaveBeenCalled()
   })
 

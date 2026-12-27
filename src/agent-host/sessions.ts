@@ -3659,6 +3659,12 @@ export class SessionManager {
     const file = await this.deps.file.load()
     let hasListed = false
     for (const record of file.sessions) {
+      // Older workers could save a planned quota stop as a provider failure.
+      // Use the same classification as remote work updates before restoring timers.
+      const turn = record.lastTurn
+      if (turn?.reason === 'failed' && botLimitContinueAt(turn) !== null) {
+        record.lastTurn = { ...turn, reason: 'limit' }
+      }
       this.records.set(record.id, record)
       if (record.scratch === true) {
         this.deps.scratch.remember?.(record.projectPath)
@@ -3683,7 +3689,11 @@ export class SessionManager {
       for (const record of this.records.values()) {
         const at = botLimitContinueAt(record.lastTurn)
         if (at === null) continue
-        if (record.origin === 'bot_work' && this.deps.botWorkSuperseded?.(record.id)) {
+        if (
+          record.origin === 'subagent' ||
+          this.isArchived(record) ||
+          (record.origin === 'bot_work' && this.deps.botWorkSuperseded?.(record.id))
+        ) {
           this.dropContinue(record.id)
           continue
         }

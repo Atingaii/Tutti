@@ -1811,11 +1811,16 @@ export function isBotRequestWaitingLimit(
 
 /** Only a limit with a scheduled continuation can pause work. Older hosts omit the time. */
 export function botLimitContinueAt(
-  turn: { reason: string; continuesAt?: number | null } | null | undefined,
+  turn:
+    | { reason: string; failureReason?: SessionFailureReason; continuesAt?: number | null }
+    | null
+    | undefined,
 ): number | null {
-  return turn?.reason === 'limit' &&
+  return (turn?.reason === 'limit' ||
+    (turn?.reason === 'failed' && turn.failureReason === 'usage_limit')) &&
     typeof turn.continuesAt === 'number' &&
-    Number.isFinite(turn.continuesAt)
+    Number.isFinite(turn.continuesAt) &&
+    turn.continuesAt > 0
     ? turn.continuesAt
     : null
 }
@@ -1832,18 +1837,11 @@ export function botTurnState(
     | null
     | undefined,
 ) {
-  // A worker may schedule a retry without knowing the provider's exact reset time.
-  const scheduledFailure =
-    turn?.reason === 'failed' &&
-    turn.failureReason === 'usage_limit' &&
-    Number.isFinite(turn.continuesAt)
-  const continuesAt = botLimitContinueAt(
-    scheduledFailure ? { reason: 'limit', continuesAt: turn.continuesAt } : turn,
-  )
+  const continuesAt = botLimitContinueAt(turn)
   return {
     error: lastTurnError(turn),
     lastTurnEndedAt: turn?.endedAt ?? null,
-    lastTurnReason: scheduledFailure ? ('limit' as const) : (turn?.reason ?? null),
+    lastTurnReason: continuesAt !== null ? ('limit' as const) : (turn?.reason ?? null),
     ...(continuesAt !== null ? { lastTurnContinuesAt: continuesAt } : {}),
   }
 }

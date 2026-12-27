@@ -435,6 +435,22 @@ describe('routine child reports', () => {
     expect(hooks.turnEnded.mock.calls.some(([, r]) => r.stopReason === 'end_turn')).toBe(false)
   })
 
+  it('rejects an incomplete answer if a child hits the cap during the first turn', async () => {
+    const { id, fake, sessions, hooks, start, finish } = await run(0)
+    await start('fast child')
+    await vi.waitFor(() => expect(fake.prompts).toHaveLength(2))
+    finish(1)
+    await vi.waitFor(async () => {
+      const { entries } = await sessions.open(id)
+      expect(entries.some((e) => e.kind === 'notice' && e.cause === 'reports_paused')).toBe(true)
+    })
+    expect(hooks.turnEnded).not.toHaveBeenCalled()
+    finish(0, 'Missing child results')
+    await vi.waitFor(() => expect(hooks.turnEnded).toHaveBeenCalledTimes(1))
+    expect(hooks.turnEnded.mock.calls[0]![1].error).toBeTruthy()
+    expect(fake.prompts).toHaveLength(2)
+  })
+
   it('fails a waiting run if the report cap blocks the result instead of hanging', async () => {
     const { fake, hooks, start, finish, parentIdle } = await run(0)
     await start('report over budget')

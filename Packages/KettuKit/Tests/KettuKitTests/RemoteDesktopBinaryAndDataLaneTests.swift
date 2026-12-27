@@ -10,7 +10,14 @@ private final class LinkedMuxTransport: StreamMuxTransport {
   private let targetMux = Mutex<StreamMux?>(nil)
   private let sentMessages = Mutex<[DataLaneControlMessage]>([])
 
-  func attachPeer(_ mux: StreamMux) {
+  // Match the ordered read loop. Independent tasks can deliver end before the final bytes.
+  private let frames: DispatchQueue
+
+  init(frames: DispatchQueue) {
+    self.frames = frames
+  }
+
+  func attachPeer(_ mux: StreamMux?) {
     targetMux.withLock { $0 = mux }
   }
 
@@ -22,14 +29,14 @@ private final class LinkedMuxTransport: StreamMuxTransport {
     sentMessages.withLock { $0.append(message) }
     guard let peer = targetMux.withLock({ $0 }) else { throw TransportError.closed }
     let encoded = message.json
-    Task {
+    frames.async {
       peer.handleJson(encoded)
     }
   }
 
   func sendBytes(stream: UInt32, data: Data) throws {
     guard let peer = targetMux.withLock({ $0 }) else { throw TransportError.closed }
-    Task {
+    frames.async {
       peer.handleBytes(stream: stream, data: data)
     }
   }
@@ -81,8 +88,9 @@ private final class LinkedMuxTransport: StreamMuxTransport {
   }
 
   @Test func streamMuxFlowControlCreditReplenishmentAndHalfClose() async throws {
-    let clientTransport = LinkedMuxTransport()
-    let hostTransport = LinkedMuxTransport()
+    let frames = DispatchQueue(label: "Tutti.Tests.LinkedMuxTransport")
+    let clientTransport = LinkedMuxTransport(frames: frames)
+    let hostTransport = LinkedMuxTransport(frames: frames)
 
     let acceptedStreamBox = Mutex<MuxStream?>(nil)
     let hostMux = StreamMux(
@@ -103,6 +111,10 @@ private final class LinkedMuxTransport: StreamMuxTransport {
 
     clientTransport.attachPeer(hostMux)
     hostTransport.attachPeer(clientMux)
+    defer {
+      clientTransport.attachPeer(nil)
+      hostTransport.attachPeer(nil)
+    }
 
     // 1. Rejected stream throws exact HostRequestError
     await #expect(throws: HostRequestError.self) {

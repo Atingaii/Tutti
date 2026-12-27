@@ -862,11 +862,15 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
         }
         const requestsById: Record<string, BotRequest> = {}
         for (const [id, req] of Object.entries(state.requestsById)) {
-          if (
-            (state.homes[req.botId] ?? null) !== hostId ||
-            (ids.has(req.botId) && changedRequest(id))
-          )
-            requestsById[id] = req
+          const home = state.homes[req.botId] ?? null
+          if (home === hostId) {
+            if (!changedRequest(id)) continue
+            // A request can arrive before the first bot.changed, after the list took its snapshot.
+            const awaitingBot = !state.byId[req.botId] && !loading.removedBots.has(req.botId)
+            if (!ids.has(req.botId) && !awaitingBot) continue
+          }
+          requestsById[id] = req
+          if (home !== null && !byId[req.botId]) homes[req.botId] = home
         }
         for (const req of requests) requestsById[req.id] = req
         let emptyStart = state.emptyStart
@@ -1665,6 +1669,11 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
     if (botHost(request.botId) !== hostId) return
     const seen = seenFrom(hostId, request)
     set((state) => ({
+      // Keep an early peer request scoped to its known host until the Bot view arrives.
+      homes:
+        hostId !== null && state.homes[seen.botId] === undefined
+          ? { ...state.homes, [seen.botId]: hostId }
+          : state.homes,
       requestsById: { ...state.requestsById, [seen.id]: seen },
       syncedAt: { ...state.syncedAt, [hostId ?? '']: Date.now() },
     }))

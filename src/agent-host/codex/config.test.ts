@@ -17,6 +17,7 @@ import {
   SERVICE_TIER_ID,
   serviceTierParam,
   STANDARD_SERVICE_TIER,
+  sideQuestionSettings,
   suggestionSettings,
   ultrafastTier,
   type Settings,
@@ -478,5 +479,27 @@ describe('codex speed tiers config', () => {
     // Explicit empty custom levels (e.g. non-reasoning provider model) omits thought_level.
     const noEffortConfig = buildConfig(settings, MODELS, [])
     expect(noEffortConfig.find((o) => o.category === 'thought_level')).toBeUndefined()
+  })
+
+  it('forces read-only mode and default collaboration in sideQuestionSettings regardless of parent settings (#12164)', () => {
+    const modes = ['agent-full-access', 'agent', 'workspace-write', 'read-only'] as const
+    for (const parentMode of modes) {
+      const parent: Settings = {
+        mode: parentMode,
+        collaboration: 'plan',
+        model: MODELS[0]!.id,
+        effort: 'high',
+        serviceTier: 'priority',
+      }
+      const snapshot = { ...parent }
+      expect(sideQuestionSettings(parent, MODELS, {})).toEqual({
+        mode: 'read-only',
+        collaboration: 'default',
+        model: MODELS[0]!.id,
+        effort: 'high',
+        serviceTier: 'priority',
+      })
+      expect(parent).toEqual(snapshot)
+    }
   })
 })

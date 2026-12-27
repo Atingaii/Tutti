@@ -12,6 +12,7 @@ export const INTEGRATION_TESTS = [
   'src/agent-host/git/nested-repo-rebind.test.ts',
   'src/agent-host/git/operations.test.ts',
   'src/agent-host/git/push-tags.test.ts',
+  'src/agent-host/git/safe-config.test.ts',
   'src/agent-host/git/stash.test.ts',
   'src/agent-host/session-router/router.test.ts',
   'src/agent-host/acp/antigravity.test.ts',
@@ -45,6 +46,7 @@ export const INTEGRATION_TESTS = [
   'src/remote-host/ssh-install.test.ts',
   'src/remote-host/user-forwards.test.ts',
   'src/remote-host/web.test.ts',
+  'src/shared/log/debug-inspector.test.ts',
   'src/terminal-host/shell.test.ts',
 ]
 

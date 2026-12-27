@@ -3118,6 +3118,11 @@ describe('side questions', () => {
       await until(() => server.sent('turn/start').length === n)
       const side = server.sent('turn/start')[n - 1] as { threadId: string }
       expect(side.threadId).not.toBe(parent.sessionId)
+      expect(server.sent('thread/fork').at(-1)).toMatchObject({
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
+        sandbox: 'read-only',
+      })
       expect(side).toMatchObject({
         approvalPolicy: 'never',
         sandboxPolicy: { type: 'readOnly', networkAccess: false },

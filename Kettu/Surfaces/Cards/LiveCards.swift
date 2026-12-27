@@ -832,16 +832,22 @@ struct IslandWidth<Content: View>: View {
   @ViewBuilder let content: (_ isNarrow: Bool) -> Content
 
   var body: some View {
-    if #available(iOS 27.0, *) { Reader(content: content) } else { Self.fitted(content(false)) }
+    #if compiler(>=6.4)
+      if #available(iOS 27.0, *) { Reader(content: content) } else { Self.fitted(content(false)) }
+    #else
+      Self.fitted(content(false))
+    #endif
   }
 
-  @available(iOS 27.0, *)
-  private struct Reader: View {
-    let content: (Bool) -> Content
-    @Environment(\.isDynamicIslandLimitedInWidth) private var isNarrow
+  #if compiler(>=6.4)
+    @available(iOS 27.0, *)
+    private struct Reader: View {
+      let content: (Bool) -> Content
+      @Environment(\.isDynamicIslandLimitedInWidth) private var isNarrow
 
-    var body: some View { IslandWidth.fitted(content(isNarrow)) }
-  }
+      var body: some View { IslandWidth.fitted(content(isNarrow)) }
+    }
+  #endif
 
   private static func fitted(_ choices: Content) -> some View {
     IslandSlot { ViewThatFits(in: .horizontal) { choices } }

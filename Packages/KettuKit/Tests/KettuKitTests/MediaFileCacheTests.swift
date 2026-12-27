@@ -676,7 +676,10 @@ struct MediaFileCacheTests {
     let payloadV1 = Data("shared-v1".utf8)
     let payloadV2 = Data("shared-v2".utf8)
 
-    let counters = Mutex<(probes: Int, fulls: Int)>((0, 0))
+    final class Counters: Sendable {
+      let calls = Mutex<(probes: Int, fulls: Int)>((0, 0))
+    }
+    let counters = Counters()
 
     // 1. Six concurrent cold misses coalesce into a single `readFull` RPC.
     let results = try await withThrowingTaskGroup(of: MediaBytesPayload.self) { group in
@@ -686,11 +689,11 @@ struct MediaFileCacheTests {
             for: key,
             maxBytes: 1024,
             probe: {
-              counters.withLock { $0.probes += 1 }
+              counters.calls.withLock { $0.probes += 1 }
               return Self.fileRead(bytes: payloadV1, mtimeMs: 100, version: "v1", probeOnly: true)
             },
             readFull: {
-              counters.withLock { $0.fulls += 1 }
+              counters.calls.withLock { $0.fulls += 1 }
               try await Task.sleep(for: .milliseconds(30))
               return Self.fileRead(bytes: payloadV1, mtimeMs: 100, version: "v1")
             })
@@ -702,7 +705,7 @@ struct MediaFileCacheTests {
     }
     #expect(results.count == 6)
     #expect(results.allSatisfy { $0.data == payloadV1 && $0.revision == results[0].revision })
-    #expect(counters.withLock { ($0.probes, $0.fulls) } == (0, 1))
+    #expect(counters.calls.withLock { ($0.probes, $0.fulls) } == (0, 1))
 
     // 2. Partial cancellation: waiter A cancels while waiter B shares the same in-flight revalidation;
     //    waiter A receives CancellationError while waiter B completes successfully.
@@ -711,7 +714,7 @@ struct MediaFileCacheTests {
     let probeEntered = Mutex(false)
 
     let sharedProbe: @Sendable () async throws -> MediaRead = {
-      counters.withLock { $0.probes += 1 }
+      counters.calls.withLock { $0.probes += 1 }
       await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
         gate.withLock { $0 = cont }
         probeEntered.withLock { $0 = true }
@@ -719,7 +722,7 @@ struct MediaFileCacheTests {
       return Self.fileRead(bytes: payloadV2, mtimeMs: 200, version: "v2", probeOnly: true)
     }
     let sharedFull: @Sendable () async throws -> MediaRead = {
-      counters.withLock { $0.fulls += 1 }
+      counters.calls.withLock { $0.fulls += 1 }
       return Self.fileRead(bytes: payloadV2, mtimeMs: 200, version: "v2")
     }
 
@@ -751,7 +754,7 @@ struct MediaFileCacheTests {
     let bPayload = try await waiterB.value
     #expect(bPayload.data == payloadV2)
     #expect(bPayload.contentChanged)
-    #expect(counters.withLock { ($0.probes, $0.fulls) } == (1, 2))
+    #expect(counters.calls.withLock { ($0.probes, $0.fulls) } == (1, 2))
 
     // 3. Full cancellation: when the sole waiter cancels, the underlying task is cancelled and a
     //    subsequent caller starts fresh and succeeds cleanly.

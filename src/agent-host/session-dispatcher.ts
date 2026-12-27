@@ -189,6 +189,7 @@ export class SessionDispatcher {
   private readonly now: () => number
   private readonly ledgerFile: string
   private readonly dispatches = new Map<string, PersistedRemoteDispatch>()
+  private readonly notifyingReports = new Set<PersistedRemoteDispatch>()
   /** Short-lived cache of recent remote summaries to avoid create/send vs session_update races. */
   private readonly recentSummaries = new Map<
     string,
@@ -554,6 +555,23 @@ export class SessionDispatcher {
       hostId,
       sessionId,
     })
+  }
+
+  /** A settled row still owes a report while its completion card is being written. */
+  hasPendingReport(originSessionId: string): boolean {
+    for (const item of this.notifyingReports) {
+      if (item.originSessionId === originSessionId) return true
+    }
+    for (const item of this.dispatches.values()) {
+      if (
+        item.originSessionId === originSessionId &&
+        item.kind === 'agent' &&
+        item.report &&
+        !item.settled
+      )
+        return true
+    }
+    return false
   }
 
   /** 该发起会话派发的远端智能体会话，计入同时工作数上限。 */
@@ -1527,6 +1545,7 @@ export class SessionDispatcher {
     outcome: 'completed' | 'failed' | 'stopped',
   ): boolean {
     if (item.settled) return false
+    if (item.kind === 'agent' && item.report) this.notifyingReports.add(item)
     item.settled = true
     item.settledAt = this.now()
     item.status = outcome === 'failed' ? 'failed' : 'ready'
@@ -1555,69 +1574,73 @@ export class SessionDispatcher {
     errorText: string | null,
     options?: { deliverReport?: boolean; failure?: SessionEndedFailure | null },
   ): Promise<void> {
-    let excerpt: string | undefined
-    if (outcome === 'completed') {
-      const inspected = await this.inspectRemoteSession(
-        item.targetHostId,
-        item.targetSessionId,
-      ).catch(() => null)
-      if (inspected?.lastReply) {
-        excerpt = clampLine(inspected.lastReply, MAX_SUMMARY_CHARS)
+    try {
+      let excerpt: string | undefined
+      if (outcome === 'completed') {
+        const inspected = await this.inspectRemoteSession(
+          item.targetHostId,
+          item.targetSessionId,
+        ).catch(() => null)
+        if (inspected?.lastReply) {
+          excerpt = clampLine(inspected.lastReply, MAX_SUMMARY_CHARS)
+        }
       }
-    }
 
-    // 1. Write or update the origin's completion or failure card, for manual and agent dispatches.
-    if (item.kind === 'manual' || item.id.startsWith('rdisp-')) {
-      await this.deps
-        .recordDelegation({
-          sessionId: item.originSessionId,
-          delegationId: item.id,
-          phase: 'report',
-          targetHostId: item.targetHostId,
-          targetHostName: item.targetHostName,
-          targetHostPlatform: item.targetHostPlatform,
-          targetSessionId: item.targetSessionId,
-          targetProjectPath: item.targetProjectPath,
-          targetProjectName: item.targetProjectName,
-          targetAgentId: item.targetAgentId,
-          targetAgentName: item.targetAgentName,
-          targetTitle: item.targetTitle,
-          outcome,
-          ...(excerpt ? { summary: excerpt } : {}),
-          ...(errorText ? { error: clampLine(errorText, MAX_ERROR_CHARS) } : {}),
-          at: item.settledAt,
-        })
-        .catch((error: unknown) => {
-          this.deps.log('warn', `Failed to record remote dispatch report: ${String(error)}`)
-        })
-    }
+      // 1. Write or update the origin's completion or failure card, for manual and agent dispatches.
+      if (item.kind === 'manual' || item.id.startsWith('rdisp-')) {
+        await this.deps
+          .recordDelegation({
+            sessionId: item.originSessionId,
+            delegationId: item.id,
+            phase: 'report',
+            targetHostId: item.targetHostId,
+            targetHostName: item.targetHostName,
+            targetHostPlatform: item.targetHostPlatform,
+            targetSessionId: item.targetSessionId,
+            targetProjectPath: item.targetProjectPath,
+            targetProjectName: item.targetProjectName,
+            targetAgentId: item.targetAgentId,
+            targetAgentName: item.targetAgentName,
+            targetTitle: item.targetTitle,
+            outcome,
+            ...(excerpt ? { summary: excerpt } : {}),
+            ...(errorText ? { error: clampLine(errorText, MAX_ERROR_CHARS) } : {}),
+            at: item.settledAt,
+          })
+          .catch((error: unknown) => {
+            this.deps.log('warn', `Failed to record remote dispatch report: ${String(error)}`)
+          })
+      }
 
-    // 2. Wake the originating agent session with a structured report unless suppressed by stop_session.
-    if (options?.deliverReport !== false && item.kind === 'agent' && item.report) {
-      const failure = stopReason === null ? (options?.failure ?? null) : null
-      await this.deps
-        .deliverRemoteReport({
-          originSessionId: item.originSessionId,
-          targetHostId: item.targetHostId,
-          targetHostName: item.targetHostName,
-          targetSessionId: item.targetSessionId,
-          targetTitle: item.targetTitle,
-          targetAgentName: item.targetAgentName,
-          stopReason,
-          round: item.round,
-          ...(failure
-            ? {
-                failureReason: failure.reason,
-                ...(failure.retryAt !== undefined ? { retryAt: failure.retryAt } : {}),
-              }
-            : {}),
-        })
-        .catch((error: unknown) => {
-          this.deps.log(
-            'warn',
-            `Failed to deliver remote report to ${item.originSessionId}: ${String(error)}`,
-          )
-        })
+      // 2. Wake the originating agent session with a structured report unless suppressed by stop_session.
+      if (options?.deliverReport !== false && item.kind === 'agent' && item.report) {
+        const failure = stopReason === null ? (options?.failure ?? null) : null
+        await this.deps
+          .deliverRemoteReport({
+            originSessionId: item.originSessionId,
+            targetHostId: item.targetHostId,
+            targetHostName: item.targetHostName,
+            targetSessionId: item.targetSessionId,
+            targetTitle: item.targetTitle,
+            targetAgentName: item.targetAgentName,
+            stopReason,
+            round: item.round,
+            ...(failure
+              ? {
+                  failureReason: failure.reason,
+                  ...(failure.retryAt !== undefined ? { retryAt: failure.retryAt } : {}),
+                }
+              : {}),
+          })
+          .catch((error: unknown) => {
+            this.deps.log(
+              'warn',
+              `Failed to deliver remote report to ${item.originSessionId}: ${String(error)}`,
+            )
+          })
+      }
+    } finally {
+      this.notifyingReports.delete(item)
     }
   }
 

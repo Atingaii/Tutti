@@ -3632,6 +3632,7 @@ export class AgentHost {
           platform,
           this.agents.runningConfig(agentId)?.chosen ?? null,
         ),
+      remoteReportPending: (sessionId) => this.dispatcher.hasPendingReport(sessionId),
       routine: routineHooks,
       botMainScope: (botId, agentId, sessionId) =>
         this.bots?.mainSessionScope(botId, agentId, sessionId) ?? null,

@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlanLimit } from '@shared/agent-host'
-import type { PatchBatch, PendingInterSessionTask, StopReason, ThreadEntry } from '@shared/thread'
+import type {
+  ConfigOption,
+  PatchBatch,
+  PendingInterSessionTask,
+  StopReason,
+  ThreadEntry,
+} from '@shared/thread'
 import type { AgentManager } from '../agents'
 import {
   AgentRequestError,
@@ -59,6 +65,16 @@ function createFakeConnection(steering: boolean, mode = 'read-only') {
   const cancels: string[] = []
   let steerOutcome: 'injected' | 'promptRequired' = 'injected'
 
+  const modeConfig = (): ConfigOption[] => [
+    {
+      id: 'mode',
+      name: 'Mode',
+      category: 'mode',
+      type: 'select',
+      value: mode,
+      choices: [{ value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' }],
+    },
+  ]
   const connection = {
     register(acpSessionId: string, target: SessionTarget) {
       targets.set(acpSessionId, target)
@@ -70,36 +86,14 @@ function createFakeConnection(steering: boolean, mode = 'read-only') {
       seq += 1
       return {
         sessionId: `acp-${seq}`,
-        config: [
-          {
-            id: 'mode',
-            name: 'Mode',
-            category: 'mode',
-            type: 'select',
-            value: mode,
-            options: [
-              { value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' },
-            ],
-          },
-        ],
+        config: modeConfig(),
       }
     },
     reopen() {},
     async resumeSession(acpSessionId: string) {
       return {
         sessionId: acpSessionId,
-        config: [
-          {
-            id: 'mode',
-            name: 'Mode',
-            category: 'mode',
-            type: 'select',
-            value: mode,
-            options: [
-              { value: mode, name: mode === 'read-only' ? 'Read-only' : 'Workspace write' },
-            ],
-          },
-        ],
+        config: modeConfig(),
       }
     },
     prompt(

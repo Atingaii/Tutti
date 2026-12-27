@@ -714,7 +714,7 @@ import {
   type RankedHarness,
   type StartedScope,
 } from './started-mode'
-import type { RoutineSessionHooksRef, RoutineSessionStart } from './routines/hooks'
+import type { RoutineSessionHooksRef, RoutineSessionStart, RunTurnResult } from './routines/hooks'
 import type {
   PendingSessionRequest,
   StepLimit,
@@ -1447,6 +1447,7 @@ export interface SessionManagerDeps {
   settings: () => HostSettings
   /** What a routine's run hears of its session; set once the routines manager exists. */
   routine?: RoutineSessionHooksRef
+  remoteReportPending?(sessionId: string): boolean
   /** Returns the workspace-scoped permission boundary restored for one of a Bot's chats. */
   botMainScope?(botId: string, agentId: AgentId, sessionId: string): PermissionScope | null
   /** The level one of a Bot's chats runs at, which a new agent taking it over starts at too. */
@@ -2037,6 +2038,8 @@ interface Live {
   routineReadRoots: readonly string[]
   routineTurnStarted: boolean
   routineTurnEnded: boolean
+  /** Totals from earlier turns while this run waits for its requested reports. */
+  routineProgress?: Pick<RunTurnResult, 'usage' | 'changedFiles' | 'hadIssue'>
   /** Set while a Bot's message runs in this user session under `routineScope`, cleared at its end. */
   botTurn: boolean
   /** A session another session's agent or a workflow started: what its mode is held to. */
@@ -5309,6 +5312,12 @@ export class SessionManager {
   private workPending(record: SessionRecord, status: SessionStatus): boolean {
     if (!record.bot || record.origin === 'subagent') return false
     if (status !== 'ready' && status !== 'closed') return false
+    if (record.origin === 'routine' && record.routineAllowSubsessions) {
+      const live = this.live.get(record.id)
+      if (live?.routineTurnStarted && !live.routineTurnEnded && !live.startSignal?.aborted) {
+        return !!live.routineProgress || this.routineReportPending(live)
+      }
+    }
     return this.familyBusy(record.id, false)
   }
 
@@ -23751,6 +23760,7 @@ ${bounded}
     if (this.sideRuns.has(live.id) || this.sideQueues.has(live.id)) return 'side question'
     const [first] = this.workingSubagents(live)
     if (first) return first.waiting ? 'subagent waiting' : 'subagent'
+    if (live.routineProgress && !live.startSignal?.aborted) return 'routine reports'
     if (this.deps.botMainHasActiveWork?.(live.id)) return 'bot work'
     if (live.record.origin === 'bot_work' && this.deps.botWorkHasActiveRequest?.(live.id)) {
       return 'bot work'
@@ -33505,10 +33515,45 @@ ${bounded}
     live.listedTitleTimer.unref?.()
   }
 
-  /**
-   * Reports the first turn of a run's session to the routines manager; true when it was one, so
-   * the session sends no ordinary turn notification for it.
-   */
+  /** Include the gap between a child finishing and its report entering the parent's queue. */
+  private routineReportPending(live: Live): boolean {
+    if (
+      this.reportsOwed.has(live.id) ||
+      live.pendingInterSession.some((item) => this.isAutoReportItem(item)) ||
+      this.deps.remoteReportPending?.(live.id)
+    )
+      return true
+    const requested = (from?: FromSession) =>
+      from?.sessionId === live.id && !from.hostId && !from.ended && from.report !== false
+    for (const id of this.childrenByStarter.get(live.id) ?? []) {
+      const child = this.live.get(id)
+      if (!child || child.closing || child.removing) continue
+      if (
+        requested(child.first?.from) ||
+        requested(child.heldFirst?.from) ||
+        child.pendingInterSession.some((item) => requested(item.from))
+      )
+        return true
+      const turn = child.turn
+      if (!turn || turn.ended || turn.suppressReport) continue
+      const entryId = turn.reportEntryId ?? turn.entryId
+      const entry = entryId && child.thread.byId[entryId]
+      if (entry && entry.kind === 'user' && requested(entry.from)) return true
+    }
+    return false
+  }
+
+  private failPausedRoutine(live: Live | undefined): void {
+    if (!live?.routineProgress || live.turn) return
+    this.reportRun(live, {
+      stopReason: null,
+      error: { message: t('notice.reportsPaused.title') },
+      usage: null,
+      turn: null,
+    })
+  }
+
+  /** Keep the existing run clock and permissions until its last report has been processed. */
   private reportRun(
     live: Live,
     result: {
@@ -33520,7 +33565,44 @@ ${bounded}
   ): boolean {
     const hooks = this.deps.routine?.current
     if (!hooks || live.record.origin !== 'routine' || live.routineTurnEnded) return false
+    const prior = live.routineProgress
+    const usage =
+      prior?.usage && result.usage
+        ? addTokenTotals(prior.usage, result.usage)
+        : (result.usage ?? prior?.usage ?? null)
+    const changes = result.turn ? this.turnChanges(live, result.turn) : []
+    const changedFiles = prior ? [...new Set([...prior.changedFiles, ...changes])] : changes
+    const hadIssue =
+      prior?.hadIssue ||
+      (result.turn &&
+        live.record.routine?.personalFollowUp &&
+        this.turnEntries(live, result.turn).some(
+          (entry) =>
+            (entry.kind === 'tool' &&
+              (entry.status === 'failed' || (entry.execution?.exitCode ?? 0) !== 0)) ||
+            entry.kind === 'decision',
+        ))
+    if (
+      live.record.routineAllowSubsessions &&
+      result.stopReason === 'end_turn' &&
+      !result.error &&
+      !live.startSignal?.aborted &&
+      this.routineReportPending(live)
+    ) {
+      live.routineProgress = { usage, changedFiles, ...(hadIssue && { hadIssue: true }) }
+      this.refreshRelease(live)
+      return true
+    }
+    if (live.record.routineAllowSubsessions && (result.error || result.stopReason !== 'end_turn')) {
+      const pending = live.pendingInterSession.filter((item) => !this.isAutoReportItem(item))
+      if (pending.length !== live.pendingInterSession.length) {
+        live.pendingInterSession = pending
+        this.syncPendingInterSessionView(live)
+        this.persist(live)
+      }
+    }
     live.routineTurnEnded = true
+    delete live.routineProgress
     // A plain object, not an Error: a run's record is written as JSON.
     const error = result.error
       ? {
@@ -33532,17 +33614,14 @@ ${bounded}
       stopReason: result.stopReason,
       error,
       output: result.turn ? this.turnAnswer(live, result.turn) : null,
-      usage: result.usage,
-      changedFiles: result.turn ? this.turnChanges(live, result.turn) : [],
-      ...(result.turn &&
-        live.record.routine?.personalFollowUp &&
-        this.turnEntries(live, result.turn).some(
-          (entry) =>
-            (entry.kind === 'tool' &&
-              (entry.status === 'failed' || (entry.execution?.exitCode ?? 0) !== 0)) ||
-            entry.kind === 'decision',
-        ) && { hadIssue: true }),
+      usage,
+      changedFiles,
+      ...(hadIssue && { hadIssue: true }),
     })
+    if (prior) {
+      this.refreshRelease(live)
+      this.touch(live.id)
+    }
     return true
   }
 
@@ -35189,6 +35268,9 @@ ${bounded}
     const turn = live.turn
     if (!turn || turn.ended || turn.cancelRequested) {
       if (live.startSignal?.aborted && live.heldFirst) live.heldFirst = null
+      if (live.routineProgress && (!turn || turn.ended)) {
+        this.reportRun(live, { stopReason: 'cancelled', error: null, usage: null, turn: null })
+      }
       return
     }
     turn.cancelRequested = true
@@ -42667,14 +42749,22 @@ ${bounded}
     if (!this.has(sessionId) || this.isArchived(this.recordOf(sessionId))) return false
     const reportLimit = this.deps.settings().startedSessions.reports
     const rawSent = this.reportsSent.get(sessionId) ?? 0
-    if (rawSent === PAUSED && reportLimit !== null) return false
+    if (rawSent === PAUSED && reportLimit !== null) {
+      this.failPausedRoutine(this.live.get(sessionId))
+      return false
+    }
     const sent = rawSent === PAUSED ? 0 : rawSent
     // A limit lowered below what already went pauses at the next report.
     const paused = reportLimit !== null && sent >= reportLimit
     const nextSent = paused ? PAUSED : sent + 1
     this.reportsSent.set(sessionId, nextSent)
     const live = await this.revive(sessionId)
-    if (isStillValid && !isStillValid()) {
+    if (
+      (isStillValid && !isStillValid()) ||
+      (live.record.origin === 'routine' &&
+        live.record.routineAllowSubsessions &&
+        (live.startSignal?.aborted || live.routineTurnEnded))
+    ) {
       if (this.reportsSent.get(sessionId) === nextSent) {
         if (rawSent === 0) this.reportsSent.delete(sessionId)
         else this.reportsSent.set(sessionId, rawSent)
@@ -42700,6 +42790,7 @@ ${bounded}
         },
       ])
       this.touch(live.id)
+      this.failPausedRoutine(live)
       return false
     }
     const content: UserContent[] = [{ type: 'text', text }]

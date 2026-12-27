@@ -6,13 +6,13 @@ import type { AgentId, SessionProviderView, StopReason, TokenTotals } from '@sha
 import type { SessionSummary } from '@shared/agent-host'
 import type { BotSessionRef } from '@shared/bots'
 
-/** How a run's first turn ended, as the session reports it. */
+/** How a run ended, including earlier turns spent waiting on requested reports. */
 export interface RunTurnResult {
   /** null when the turn failed before a stop reason. */
   stopReason: StopReason | null
   error: { message: string; detail?: string } | null
   output: string | null // the turn's answer, up to 64 KB
-  usage: TokenTotals | null // the turn's token counts
+  usage: TokenTotals | null // the run's token counts
   changedFiles: string[]
   hadIssue?: true // the locations of its edits, relative to the project
 }
@@ -25,7 +25,7 @@ export interface RoutineSessionHooks {
   turnStarted(sessionId: string): void
   /** A permission request waits in it, or the last one was answered; `title` names the tool. */
   waiting(sessionId: string, waiting: boolean, title?: string): void
-  /** Its first turn ended. */
+  /** Its final turn ended, or it was stopped between reports. */
   turnEnded(sessionId: string, result: RunTurnResult): void
   /** The session left the index: its run keeps the record without it. */
   sessionGone(sessionId: string): void

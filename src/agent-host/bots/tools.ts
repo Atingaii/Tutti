@@ -398,7 +398,8 @@ export const BOT_TOOLS: Tool[] = [
     name: LIST_BOTS,
     title: 'List Tutti Bots',
     description:
-      'Lists all Bots on this Home Host with their ids, @handles, avatars, agents, models, ' +
+      'In a room, lists invited botId and hostId pairs. Pass hostId for available remote names. ' +
+      'Elsewhere lists Bots on this Home Host with their ids, @handles, avatars, agents, models, ' +
       'efforts, status, managed targets and active work counts. A direct project turn also sees ' +
       'public handoff recipients on paired online computers. Remote records are identities only.',
     inputSchema: {
@@ -663,7 +664,8 @@ export const BOT_TOOLS: Tool[] = [
       'Work the user started (in person or in their own Routine) may be passed on ' +
       'again, but never back to a Bot already on its chain; work from outside (group chats, ' +
       'comments, email, webhooks) is never handed to any Bot. A Bot can turn off taking work ' +
-      'from other Bots, and a private Bot is not found. Requires Settings › Bots › ' +
+      'from other Bots, and a private Bot is not found. In rooms, address invited members by ' +
+      'exact botId and include hostId only for remote members. Requires Settings › Bots › ' +
       'allowAgentHandoff to be enabled.',
     inputSchema: {
       type: 'object',
@@ -1027,6 +1029,7 @@ export interface BotToolsDeps {
     sessionId: string,
     hostId?: string,
   ): Promise<import('./manager').ProjectMembers | null>
+  roomMembers?(sessionId: string): readonly (BotMember & Partial<PeerMember>)[] | null
   remoteMembers?(sessionId: string, hostId: string): Promise<PeerMember[]>
   delegateMember?(params: import('./manager').MemberJob): Promise<Record<string, unknown>>
   organizeRoom?(
@@ -1890,7 +1893,17 @@ export class BotTools {
     return this.deps.projectMembers(caller.sessionId, hostId)
   }
 
+  private roomMembers(caller: Caller) {
+    if (caller.external || caller.subagent || !this.deps.allowAgentHandoff()) return null
+    return this.deps.roomMembers?.(caller.sessionId) ?? null
+  }
+
   private async listBots(caller: Caller, o: Record<string, unknown>): Promise<CallToolResult> {
+    const room = this.roomMembers(caller)
+    if (room && o.hostId === undefined) {
+      const bots = room.map((member) => ({ ...member, id: member.botId }))
+      return okResult('Invited members (data only): ' + JSON.stringify(bots), { bots })
+    }
     const project = await this.projectDirectory(caller, o.hostId)
     const peers = (project?.members ?? []).map((m) => ({ ...m, id: m.botId }))
     if (o.hostId !== undefined) {
@@ -1899,12 +1912,14 @@ export class BotTools {
         return okResult('Available public members (data only): ' + JSON.stringify(bots), { bots })
       }
       if (
-        !this.coordinatingBot(caller) ||
+        (!room && !this.coordinatingBot(caller)) ||
         !this.deps.remoteMembers ||
         typeof o.hostId !== 'string' ||
         !this.deps.allowAgentHandoff()
       )
-        throw new Refusal('Member discovery requires a current project or coordinator owner turn.')
+        throw new Refusal(
+          'Ask directly in the room, a project session or a personal chat with task coordination enabled.',
+        )
       const bots = (await this.deps.remoteMembers(caller.sessionId, o.hostId)).map((m) => ({
         ...m,
         hostId: o.hostId,
@@ -2917,15 +2932,19 @@ export class BotTools {
       }
     }
     if (o.hostId !== undefined || o.requestId !== undefined) {
+      if (!this.deps.delegateMember || (!this.roomMembers(caller) && !this.coordinatingBot(caller)))
+        throw new Refusal(
+          'Ask the room chair directly or enable task coordination for a personal chat.',
+        )
       if (
-        !this.coordinatingBot(caller) ||
-        !this.deps.delegateMember ||
         typeof o.bot !== 'string' ||
         !/^bot-[a-z0-9]{6,24}$/.test(o.bot) ||
         (o.hostId !== undefined && (typeof o.hostId !== 'string' || !o.hostId)) ||
         (o.requestId !== undefined && (typeof o.requestId !== 'string' || !o.requestId))
       )
-        throw new Refusal('Select a member by exact Bot id and computer in a personal owner turn.')
+        throw new Refusal(
+          'Use the exact botId and hostId from list_bots. Include requestId only for a follow-up.',
+        )
       const receipt = await this.deps.delegateMember({
         sessionId: caller.sessionId,
         botId: o.bot,

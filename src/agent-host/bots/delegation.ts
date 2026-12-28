@@ -7,7 +7,12 @@ import type {
   BotSpecialistJob,
   BotSpecialistView,
 } from '@shared/bot-delegation'
-import { delegationKey, parseDelegationChange, parseSpecialistJob } from '@shared/bot-delegation'
+import {
+  DELEGATION_LIMITS,
+  delegationKey,
+  parseDelegationChange,
+  parseSpecialistJob,
+} from '@shared/bot-delegation'
 import type { BotItemDelegation, BotItemTurn } from '@shared/bot-items'
 import {
   BOT_NAME_CHARS,
@@ -67,6 +72,7 @@ interface Home {
     id: string,
     sessionId: string,
   ): { input: BotItemTurn; scope: string; readOnly: boolean } | null
+  defaultModel(bot: Bot): BotDelegationView['automaticModel']
   model(agentId: AgentId, model: string): void
   project(botId: string, scope: BotTargetRef): Promise<void>
   constraints(bot: Bot, session: string, job: BotSpecialistJob): Promise<string[]>
@@ -175,15 +181,28 @@ export class SpecialistCoordinator {
     )
   }
 
+  private automaticModel(state: SpecialistState) {
+    const owner = state.automatic && this.home.bots.get(state.botId)
+    return owner ? this.home.defaultModel(owner) : undefined
+  }
+
+  private basis(state: SpecialistState, owner: Bot) {
+    const grant = state.automatic ? ['automatic', this.automaticModel(state)] : state.policy
+    return digest([grant, owner.grants, owner.coordination, owner.roleChangedAt])
+  }
+
   view(botId: string): BotDelegationView | undefined {
     if (!this.ledger.available || this.ledger.createdBy(botId)) return
     const state = this.ledger.read(botId)
     const { policy, revision } = state
-    const alternatives = policy
-      ? [...this.home.bots.values()]
-          .filter((b) => this.accepts(b, botId, policy.agentId, policy.model))
-          .map((b) => ({ botId: b.id, name: b.name }))
-      : []
+    const automaticModel = this.automaticModel(state)
+    const engine = policy ?? automaticModel
+    const alternatives =
+      engine && state.roles.length
+        ? [...this.home.bots.values()]
+            .filter((b) => this.accepts(b, botId, engine.agentId, engine.model))
+            .map((b) => ({ botId: b.id, name: b.name }))
+        : []
     const roles = state.roles.map(
       ({
         id,
@@ -225,7 +244,15 @@ export class SpecialistCoordinator {
         }
       },
     )
-    return { revision, policy, roles, alternatives, ...this.counts(state) }
+    return {
+      revision,
+      policy,
+      automatic: state.automatic === true,
+      automaticModel,
+      roles,
+      alternatives,
+      ...this.counts(state),
+    }
   }
 
   mayStart(job: SpecialistJob, work: BotRequest): boolean {
@@ -240,7 +267,7 @@ export class SpecialistCoordinator {
       owner.mainSessionId === job.sessionId &&
       !!owner.coordination?.enabled &&
       !owner.paused &&
-      job.basis === digest([state.policy, owner.grants, owner.coordination, owner.roleChangedAt]) &&
+      job.basis === this.basis(state, owner) &&
       job.botId === work.botId &&
       job.model === work.model &&
       work.source.sessionId === job.sessionId &&
@@ -258,9 +285,12 @@ export class SpecialistCoordinator {
     const { botId, revision } = change
     const owner = this.home.bots.get(botId)
     if (!owner || this.ledger.createdBy(botId)) refuse('This Bot cannot assign specialists.')
+    if (
+      (change.action === 'save' || change.action === 'automatic') &&
+      (!owner.coordination?.enabled || owner.paused)
+    )
+      refuse('Enable coordination on this personal Bot first.')
     if (change.action === 'save') {
-      if (!owner.coordination?.enabled || owner.paused)
-        refuse('Enable coordination on this personal Bot first.')
       this.home.model(change.policy.agentId, change.policy.model)
       for (const scope of change.policy.projects) await this.home.project(botId, scope)
     }
@@ -274,13 +304,15 @@ export class SpecialistCoordinator {
       )
         conflict('Bot settings changed during the update.')
       state.settingsRevision = state.revision + 1
-      if (change.action === 'clear') {
+      if (change.action === 'clear' || change.action === 'automatic') {
+        state.automatic = change.action === 'automatic'
         state.policy = null
         return
       }
       if (change.action === 'save') {
         if (change.policy.maxRoles < state.roles.filter((r) => r.status !== 'revoked').length)
           conflict('Revoke unused roles before lowering the role limit.')
+        state.automatic = false
         state.policy = change.policy
         return
       }
@@ -289,8 +321,12 @@ export class SpecialistCoordinator {
       if (change.action === 'pause') role.status = 'paused'
       if (change.action === 'revoke') role.status = 'revoked'
       if (change.action === 'reassign' || change.action === 'resume') {
-        const p = state.policy
-        if (!p || !current.coordination?.enabled || !permits(p, role.category, role.project))
+        const p = state.policy ?? this.automaticModel(state)
+        if (
+          !p ||
+          !current.coordination?.enabled ||
+          (state.policy && !permits(state.policy, role.category, role.project))
+        )
           refuse('Review the current delegation settings.')
         const target = change.action === 'reassign' ? change.targetBotId : role.botId
         if (!this.accepts(this.home.bots.get(target), botId, p.agentId, p.model))
@@ -361,14 +397,18 @@ export class SpecialistCoordinator {
       (job) => job.phase === 'reserved' && job.id !== jobId && this.assignments.has(job.id),
     ).length
     const { active, today } = this.counts(state)
-    if (active + reserved >= (policy?.maxConcurrent ?? 1))
+    if (
+      active + reserved >=
+      (policy?.maxConcurrent ?? (state.automatic ? DELEGATION_LIMITS.concurrent : 1))
+    )
       conflict('The current delegation concurrency limit has been reached.')
     if (action === 'continue') return
-    if (today + reserved >= (policy?.maxDaily ?? 50))
+    if (today + reserved >= (policy?.maxDaily ?? DELEGATION_LIMITS.daily))
       conflict('The current daily delegation budget has been reached.')
     if (
       action === 'create' &&
-      state.roles.filter((r) => r.status !== 'revoked').length >= (policy?.maxRoles ?? 12)
+      state.roles.filter((r) => r.status !== 'revoked').length >=
+        (policy?.maxRoles ?? DELEGATION_LIMITS.roles)
     )
       conflict('The specialist role limit has been reached.')
   }
@@ -406,9 +446,10 @@ export class SpecialistCoordinator {
     if (job.project) await this.home.project(owner, job.project)
     const constraints = await this.home.constraints(bot, session, job)
     const preset = original ? this.home.bots.get(original.botId) : undefined
-    const agentId = job.agentId ?? preset?.agentId ?? policy?.agentId ?? bot.agentId
+    const engine = policy ?? this.automaticModel(state)
+    const agentId = job.agentId ?? preset?.agentId ?? engine?.agentId ?? bot.agentId
     const model =
-      job.model ?? preset?.model ?? policy?.model ?? (agentId === bot.agentId ? bot.model : null)
+      job.model ?? preset?.model ?? engine?.model ?? (agentId === bot.agentId ? bot.model : null)
     if (!model || harnessOf(agentId) !== 'codex')
       refuse('Choose an explicit read-only Codex model for this assignment.')
     this.home.model(agentId, model)
@@ -417,13 +458,13 @@ export class SpecialistCoordinator {
     if (original && !preset && !(existing && original.creatorId === original.botId))
       conflict('The selected Bot is missing. Reassign the role before dispatch.')
     const auto =
-      policy &&
       !readOnly &&
-      permits(policy, job.category, job.project) &&
-      policy.agentId === agentId &&
-      policy.model === model
-    const tools = auto ? policy!.tools : 'none'
-    const minutes = auto ? policy!.timeLimitMinutes : 15
+      engine?.agentId === agentId &&
+      engine.model === model &&
+      (policy ? permits(policy, job.category, job.project) : state.automatic)
+    const tools = auto ? (policy?.tools ?? 'create_artifact') : 'none'
+    const minutes = auto && policy ? policy.timeLimitMinutes : 15
+    const basis = this.basis(state, bot)
     const name = (original?.responsibility ?? job.responsibility).slice(0, BOT_NAME_CHARS).trim()
     const roleMarkdown =
       'You handle one standing responsibility: ' +
@@ -507,7 +548,7 @@ export class SpecialistCoordinator {
       roleId: role.id,
       owner,
       model,
-      basis: digest([policy, bot.grants, bot.coordination, bot.roleChangedAt]),
+      basis,
       botId: worker,
       sessionId: session,
       messageId: input.messageId,
@@ -542,7 +583,7 @@ export class SpecialistCoordinator {
         live.settingsRevision !== state.settingsRevision ||
         target?.status !== 'active' ||
         target.botId !== worker ||
-        digest(live.policy) !== digest(policy)
+        this.basis(live, bot) !== basis
       )
         conflict('The owner changed the delegation before dispatch.')
       this.home.model(agentId, model)

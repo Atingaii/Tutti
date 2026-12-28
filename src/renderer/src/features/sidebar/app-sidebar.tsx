@@ -166,7 +166,7 @@ import {
 import { archiveFinishedSessions } from './archive-finished'
 import { ArchiveProjectDialog } from './archive-project'
 import { EditProjectDialog } from './edit-project'
-import { BotsGroup, HostBots } from './bot-group'
+import { BotsGroup } from './bot-group'
 import { BotWorkGroupRow } from './bot-work-group-row'
 import { HostEmpty, HostHeading, HostStateText, NeedsYouGroup } from './host-groups'
 import { useHostLabel } from './host-label'
@@ -1268,7 +1268,7 @@ function HostSection({
           />
           {open && (
             <div className="tutti-host-body">
-              <HostBots hostId={hostId} away={away} />
+              <BotsGroup hostId={hostId} away={away} nested />
               <PinnedGroup
                 projects={own}
                 allProjects={allProjects}

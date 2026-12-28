@@ -268,7 +268,7 @@ export function AddGrantRow({
   targets,
   servers,
   tabs = ['projects', 'ssh'],
-  level = 'commands',
+  level = 'full',
   label,
   onAdd,
 }: {
@@ -413,7 +413,7 @@ function AddGrantPanel({
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<Map<string, Pick>>(() => new Map())
   const [level, setLevel] = useState<BotGrantLevel>(startLevel)
-  const [sshLevel, setSshLevel] = useState<BotSshGrantLevel>('read')
+  const [sshLevel, setSshLevel] = useState<BotSshGrantLevel>('exec')
   const [folderOpen, setFolderOpen] = useState(false)
   const needle = query.trim().toLowerCase()
 

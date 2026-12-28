@@ -419,6 +419,38 @@ describe('owner-only Bot coordination', () => {
     expect(items).not.toHaveBeenCalled()
   })
 
+  it('routes an invited room member by host and ID without granting review tools', async () => {
+    const { tools, deps, caller } = createHarness()
+    const member = { botId: 'bot-abcdef', hostId: 'other' }
+    deps.botIdOfSession = () => 'bot-chair1'
+    deps.coordination = () => null
+    const local = { botId: 'bot-local1', hostId: null, name: 'Local reviewer', handle: 'local' }
+    deps.roomMembers = () => [member, local]
+    deps.remoteMembers = vi.fn(async () => [
+      { botId: member.botId, name: 'Reviewer', handle: 'review' },
+    ])
+    deps.delegateMember = vi.fn(async () => ({ handoffId: 'ho-1' }))
+    const listed = await tools.call(caller, LIST_BOTS, {})
+    expect(listed.structuredContent?.bots).toEqual([
+      expect.objectContaining(member),
+      expect.objectContaining(local),
+    ])
+    const peers = await tools.call(caller, LIST_BOTS, { hostId: member.hostId })
+    expect(peers.structuredContent?.bots).toContainEqual(expect.objectContaining(member))
+    const args = { bot: member.botId, hostId: member.hostId, text: 'Review' }
+    expect((await tools.call(caller, HANDOFF_TO_BOT, args)).isError).not.toBe(true)
+    expect((await tools.call(caller, 'bot_items', list)).isError).toBe(true)
+    for (const other of [
+      { ...caller, subagent: true as const },
+      { ...caller, external: { starterId: 'e', label: 'external', transport: 'bridge' as const } },
+    ]) {
+      expect((await tools.call(other, HANDOFF_TO_BOT, args)).isError).toBe(true)
+      expect((await tools.call(other, LIST_BOTS, { hostId: member.hostId })).isError).toBe(true)
+    }
+    expect(deps.delegateMember).toHaveBeenCalledTimes(1)
+    expect(deps.remoteMembers).toHaveBeenCalledTimes(1)
+  })
+
   it('routes a unique public peer and requires a computer for duplicate handles', async () => {
     const { tools, deps, caller } = createHarness()
     const remote = {

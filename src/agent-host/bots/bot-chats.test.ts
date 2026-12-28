@@ -768,6 +768,50 @@ describe('BotManager chats', () => {
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
   })
 
+  it('lets the chair reach only invited remote members without enabling task review', async () => {
+    let current = true
+    let asks = 0
+    h.bridge.ownerInput = (sessionId) =>
+      current ? { sessionId, messageId: 'e:1', text: 'Ask the reader.' } : undefined
+    h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
+    h.bridge.updateHandoffEntry = vi.fn()
+    const manager = h.makeManager(undefined, async (call) => {
+      if (call.kind !== 'peer') return { ok: true, data: [] }
+      const data = await manager.peer(call.action, 'first')
+      if (call.action.kind === 'ask') asks++
+      return { ok: true, data }
+    })
+    const { id: botId } = await manager.create({ name: 'Chair', handle: 'lead', agentId: 'codex' })
+    const peer = await manager.create({ name: 'Reader', handle: 'reader', agentId: 'codex' })
+    const other = await manager.create({ name: 'Other', handle: 'other', agentId: 'codex' })
+    await manager.update(botId, { coordination: { enabled: false } })
+    const target = { botId: peer.id, hostId: 'other' }
+    const local = { botId: other.id, hostId: null }
+    const { chatId } = await manager.room(botId, {
+      kind: 'create',
+      title: 'Test',
+      members: [target, local],
+    })
+    const { sessionId } = await manager.sendChat({ botId, chatId, text: 'Ask the reader.' })
+    expect(manager.coordination(sessionId)).toBeNull()
+    expect(manager.roomMembers(sessionId)).toEqual([
+      target,
+      { ...local, name: other.name, handle: other.handle },
+    ])
+    expect(await manager.remoteMembers(sessionId, 'elsewhere')).toEqual([])
+    expect(await manager.remoteMembers(sessionId, 'other')).toEqual([
+      { botId: peer.id, name: peer.name, handle: peer.handle },
+    ])
+    const job = { sessionId, ...target, text: 'Check this.' }
+    await expect(manager.delegateMember({ ...job, botId: other.id })).rejects.toThrow()
+    const receipt = await manager.delegateMember(job)
+    expect((await manager.delegateMember(job)).handoffId).toBe(receipt.handoffId)
+    current = false
+    await expect(manager.remoteMembers(sessionId, 'other')).rejects.toThrow()
+    await expect(manager.delegateMember(job)).rejects.toThrow()
+    expect(asks).toBe(1)
+  })
+
   it('scopes chair receipts to each room even when their opening entry IDs coincide', async () => {
     let asks = 0
     h.bridge.ownerInput = (sessionId) => ({ sessionId, messageId: 'e:1', text: 'Review this.' })
@@ -833,6 +877,7 @@ describe('BotManager chats', () => {
       botId: id,
       text: 'Have the reviewer discuss it.',
     })
+    await manager.update(id, { coordination: { enabled: false } })
     await expect(manager.remoteMembers(sessionId, 'other')).rejects.toThrow()
     await manager.update(id, { coordination: { enabled: true } })
     const members = await manager.remoteMembers(sessionId, 'other')
@@ -2676,6 +2721,35 @@ describe('BotManager chats', () => {
     })
   })
 
+  it('defaults personal Bot permissions without overriding explicit limits when restored', async () => {
+    const manager = h.makeManager()
+    const bot = await manager.create({ name: 'Chief', handle: 'chief', agentId: 'codex' })
+    expect(bot.coordination?.enabled).toBe(true)
+    expect(bot.chatLevel).toBe('full')
+    const chat = await manager.sendMain({ botId: bot.id, text: 'Start' })
+    expect(h.created[0]?.level).toBe('full')
+    expect(h.createdInheritAgentModes.get(chat.sessionId)).toBe(false)
+    const limited = await manager.create({
+      name: 'Read',
+      handle: 'reader',
+      agentId: 'codex',
+      chatLevel: 'read',
+    })
+    await manager.update(limited.id, { coordination: { enabled: false } })
+    await manager.dispose()
+    const file = path.join(tmpDir, 'bots', bot.id, 'bot.json')
+    const legacy = JSON.parse(await readFile(file, 'utf8'))
+    delete legacy.coordination
+    delete legacy.chatLevel
+    await writeFile(file, JSON.stringify(legacy))
+    const restored = h.makeManager()
+    expect((await restored.get(bot.id)).coordination?.enabled).toBe(true)
+    expect(await restored.get(limited.id)).toMatchObject({
+      chatLevel: 'read',
+      coordination: { enabled: false },
+    })
+  })
+
   it('passes inheritAgentMode only for unpinned personal chats and supports clearing bot.chatLevel via null', async () => {
     const manager = h.makeManager()
     const bot = await manager.create({
@@ -2684,6 +2758,9 @@ describe('BotManager chats', () => {
       agentId: 'claude-code',
       grants: [],
     })
+
+    expect(bot.chatLevel).toBe('full')
+    await manager.update(bot.id, { chatLevel: null })
 
     // 1. Personal main & user chats with unset bot.chatLevel inherit agent default start mode.
     const main = await manager.sendMain({ botId: bot.id, text: 'Personal main chat' })

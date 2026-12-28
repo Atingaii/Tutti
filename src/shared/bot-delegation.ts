@@ -51,6 +51,7 @@ export interface BotSpecialistView {
 export type BotDelegationAction =
   | { action: 'save'; policy: BotDelegationPolicy }
   | { action: 'clear' }
+  | { action: 'automatic' }
   | { action: 'pause' | 'resume' | 'revoke'; roleId: string }
   | { action: 'reassign'; roleId: string; targetBotId: string }
 
@@ -58,6 +59,9 @@ export type BotDelegationParams = { botId: string; revision: number } & BotDeleg
 
 export interface BotDelegationView {
   revision: number
+  /** Omitted by hosts without automatic delegation. A custom policy takes precedence. */
+  automatic?: boolean
+  automaticModel?: { agentId: AgentId; model: string }
   policy: BotDelegationPolicy | null
   roles: BotSpecialistView[]
   active: number
@@ -172,7 +176,8 @@ export function parseDelegationChange(value: unknown): BotDelegationParams | nul
   const size = Object.keys(value).length
   if (action === 'save' && size === 4 && isDelegationPolicy(policy))
     return { botId, revision, action, policy }
-  if (action === 'clear' && size === 3) return { botId, revision, action }
+  if ((action === 'clear' || action === 'automatic') && size === 3)
+    return { botId, revision, action }
   if (!label(roleId, 256)) return null
   if (action === 'reassign' && size === 5 && label(targetBotId, 256))
     return { botId, revision, action, roleId, targetBotId }

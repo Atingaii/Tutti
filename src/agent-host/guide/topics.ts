@@ -771,6 +771,15 @@ export const SKILL_SPECS: readonly SkillSpec[] = [
       'Routine) may be passed on again, but never back to a Bot already on its chain; work from ' +
       'outside (group chats, comments, email, webhooks) is never handed to any Bot. Private Bots ' +
       'are not listed. Who created a Bot is a record, not authority.\n' +
+      '- In a Tutti room, the chair can hand off a direct user request to invited members ' +
+      'even when task review is off. Use `list_bots` for the roster and pass a listed `hostId` ' +
+      'to look up names on that computer. Use `handoff_to_bot` with `bot` set to the exact ' +
+      '`botId`, `text`, and the matching `hostId` for remote members. Omit `requestId` on ' +
+      'a new job. Check the receipt and wait for the reply in this room. Room membership does ' +
+      'not grant project access. A room does not require a specialist.\n' +
+      '- Use `delegate_specialist` in the personal main chat for a standing responsibility ' +
+      'the owner asks for. List current assignments first. Automatic delegation uses the ' +
+      'configured Codex model and the specialist works read-only on the supplied material.\n' +
       '- Dispatch and manage sessions from a Bot main conversation: use the unified session tools ' +
       '(`list_targets`, `list_agents`, `list_sessions`, `start_session`, `get_session`, ' +
       '`read_session_history`, `send_message`, `stop_session`, `rename_session`, `archive_session`, ' +

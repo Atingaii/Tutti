@@ -58,7 +58,12 @@ import { optionsOn, useAgentOptionsStore } from '@renderer/stores/agent-options'
 import { agentName } from '@renderer/stores/agents'
 import { openBotColumn } from '@renderer/stores/bot-panel'
 import { botsOn, requestsOfBot, useBotsStore } from '@renderer/stores/bots'
-import { useHostPreferenceKey, useOtherHost, useResolvedHostLabel } from '@renderer/stores/hosts'
+import {
+  useHostPreferenceKey,
+  useOtherHost,
+  useResolvedHostLabel,
+  useWorkspaceReadOnly,
+} from '@renderer/stores/hosts'
 import {
   activeBotSessionsByBotId,
   botWorkTrees,
@@ -68,9 +73,7 @@ import {
 } from '@renderer/stores/sessions'
 import { useTasksStore } from '@renderer/stores/tasks'
 import {
-  botsGroupKey,
   closeBotManage,
-  isBotsGroupOpen,
   openBot,
   openBotEditor,
   openNewSession,
@@ -156,10 +159,8 @@ function openBotSmart(botId: string, unreadState: BotUnreadState, viewing: boole
   openBot(botId)
 }
 
-/**
- * 订阅指定主机下所有 Bot 的实时运行会话总数：返回原始数值，仅在运行数真正变化时触发重渲染。
- */
-function useHostBotsRunningCount(hostId: string | null, away: boolean): number {
+function FoldedBotStatus({ hostId, away }: { hostId: string | null; away: boolean }) {
+  const { t } = useTranslation('bots')
   const bots = useBotsStore(useShallow((s) => botsOn(s.byId, s.homes, hostId)))
   const requestsById = useBotsStore((s) => s.requestsById)
   const pendingCount = useBotsStore((s) => {
@@ -186,18 +187,57 @@ function useHostBotsRunningCount(hostId: string | null, away: boolean): number {
         activeBotSessionsByBot: activeBotSessionsByBotId(s.byId),
       }).runningSessions,
   )
-  return Math.max(sessionRunning, pendingCount)
+  const running = Math.max(sessionRunning, pendingCount)
+  const waiting = bots.filter((bot) => bot.needsYouCount > 0 || bot.pendingHostCount > 0).length
+  const unread = useSessionsStore(
+    (s) =>
+      bots.filter(
+        (bot) =>
+          bot.unread ||
+          botChats(bot).some(
+            (chat) =>
+              !chat.archived &&
+              !chat.room &&
+              chat.sessionId &&
+              s.byId[chat.sessionId]?.attention === 'unread',
+          ),
+      ).length,
+  )
+  const waitingLabel = waiting ? t('rooms.waitingCount', { count: waiting }) : ''
+  const unreadLabel = unread ? t('rooms.unreadCount', { count: unread }) : ''
+  const attention = [waitingLabel, unreadLabel].filter(Boolean).join(' · ')
+  return (
+    <>
+      {waiting > 0 && (
+        <span className="tutti-overview-badge__pill" title={attention} aria-label={attention}>
+          {formatBadgeCount(waiting)}
+        </span>
+      )}
+      {!waiting && unread > 0 && (
+        <span
+          className="size-(--status-dot-size) shrink-0 rounded-(--status-dot-radius) bg-(--status-dot-unread)"
+          title={unreadLabel}
+          aria-label={unreadLabel}
+        />
+      )}
+      {shouldShowBotsSectionRunningBadge({ open: false, runningCount: running }) && (
+        <SidebarRunningPill
+          count={running}
+          label={t('sidebar.runningCount', { count: running })}
+          tone="subtle"
+          className="tutti-bot-section-running"
+        />
+      )}
+    </>
+  )
 }
 
-/**
- * Collapsible Bots section header for single-host view: collapse toggle, running badge,
- * hover/context row-size menu, and New Bot action.
- */
 function BotsSectionHeader({
   label,
   open,
-  runningCount,
-  showSizeControl,
+  home,
+  away,
+  count,
   showAdd,
   density,
   hostId,
@@ -205,8 +245,9 @@ function BotsSectionHeader({
 }: {
   label: string
   open: boolean
-  runningCount: number
-  showSizeControl: boolean
+  home: string
+  away: boolean
+  count: number
   showAdd: boolean
   density: BotSidebarDensity
   hostId: string | null
@@ -219,14 +260,13 @@ function BotsSectionHeader({
   const [ctxMounted, setCtxMounted] = useState(false)
   const sizeMenuItems =
     sizeMounted || ctxMounted ? <BotSizeMenuItems value={density} onChange={setBotDensity} /> : null
-  const showRunningBadge = shouldShowBotsSectionRunningBadge({ open, runningCount })
-  const runningLabel = showRunningBadge ? t('sidebar.runningCount', { count: runningCount }) : ''
+  const showSizeControl = count > 0
 
   const headerButton = (
     <button
       type="button"
       data-sidebar-row=""
-      data-bots-group-toggle={botsGroupKey(hostId)}
+      data-bots-group-toggle={`bots:${home}`}
       tabIndex={-1}
       aria-expanded={open}
       onClick={onToggle}
@@ -237,17 +277,11 @@ function BotsSectionHeader({
       className="ui-as-side__label tutti-host-label tutti-side-label"
     >
       <span className="tutti-host-label__name">{label}</span>
+      {count > 0 && <span className="tutti-host-label__state tabular-nums">{count}</span>}
       <span className="tutti-side-label__arrow" aria-hidden>
         <Glyph icon={ArrowRight01Icon} size={12} />
       </span>
-      {showRunningBadge && (
-        <SidebarRunningPill
-          count={runningCount}
-          label={runningLabel}
-          tone="subtle"
-          className="tutti-bot-section-running"
-        />
-      )}
+      {!open && count > 0 && <FoldedBotStatus hostId={hostId} away={away} />}
     </button>
   )
 
@@ -312,37 +346,39 @@ function BotsSectionHeader({
   )
 }
 
-/**
- * 单主机视图下位于项目列表上方的 Bots 分区：支持折叠、对齐 Pinned 的悬停行尺寸菜单（含右键）及新建 Bot。
- */
 export function BotsGroup({
   hostId = null,
   away = false,
+  nested = false,
 }: {
   hostId?: string | null
   away?: boolean
+  nested?: boolean
 }) {
   const { t } = useTranslation('bots')
+  const home = useHostPreferenceKey(hostId)
+  const readOnly = useWorkspaceReadOnly(hostId, useOtherHost(hostId))
   const loaded = useBotsStore((s) => s.loaded)
   const botCount = useBotsStore((s) => botsOn(s.byId, s.homes, hostId).length)
-  const runningCount = useHostBotsRunningCount(hostId, away)
   const density = useViewStore((s) => s.botDensity)
-  const open = useViewStore((s) => isBotsGroupOpen(s.collapsedProjects, hostId))
-  if (!loaded || (botCount === 0 && away)) return null
+  const open = useViewStore((s) => s.openBotGroups[home] === true)
+  const canAdd = !away && !readOnly
+  if (!loaded || (!botCount && (nested || !canAdd))) return null
   const label = t('sidebar.section')
   const first = botCount === 0 && open
 
   return (
-    <section aria-label={label} className="ui-as-side__group">
+    <section aria-label={label} className={nested ? 'tutti-host-bots' : 'ui-as-side__group'}>
       <BotsSectionHeader
         label={label}
         open={open}
-        runningCount={runningCount}
-        showSizeControl={botCount > 0}
-        showAdd={!away && !first}
+        home={home}
+        away={away}
+        count={botCount}
+        showAdd={canAdd && !first}
         density={density}
         hostId={hostId}
-        onToggle={() => toggleBotsGroup(hostId)}
+        onToggle={() => toggleBotsGroup(home)}
       />
       {first ? (
         <NewBotSlot hostId={hostId} density={density} />
@@ -382,14 +418,6 @@ function NewBotSlot({ hostId, density }: { hostId: string | null; density: BotSi
       </div>
     </div>
   )
-}
-
-/** A host's Bots under its heading in the all-hosts view, with no heading of their own. */
-export function HostBots({ hostId, away }: { hostId: string | null; away: boolean }) {
-  const loaded = useBotsStore((s) => s.loaded)
-  const botCount = useBotsStore((s) => botsOn(s.byId, s.homes, hostId).length)
-  if (!loaded || botCount === 0) return null
-  return <BotList hostId={hostId} away={away} />
 }
 
 /** 单台电脑下的 Bot 列表，支持拖拽排序。 */

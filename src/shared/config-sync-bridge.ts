@@ -119,6 +119,7 @@ export interface HostSyncBotPersonaItem {
   roleMarkdown: string
   limits: Bot['limits']
   chatLevel?: Bot['chatLevel']
+  personalLevelOnly?: true
   notify?: Bot['notify']
   collab?: Bot['collab']
   showWorkInProjects?: Bot['showWorkInProjects']

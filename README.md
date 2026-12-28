@@ -75,6 +75,8 @@ In **Settings → Bots & Rooms**, choose a computer, then select **New Bot**. Wr
 
 **Use template** and **New template** open the same gallery. Search by task or browse development, quality, teamwork and writing. Preview the instructions before applying them. You can also start blank. A name, handle or avatar you customized stays in place.
 
+In the gallery, choose **New template** to write your own instructions or fill them from the current Bot. Choose **Customize** on a built-in example to save an independent copy. Find saved templates under **My templates** on that computer. Previewing or saving a template leaves the Bot draft unchanged until you apply it.
+
 Open **Rooms → New room** to choose a host Bot and invite other Bots. The host replies by default. Use `@` to give a member a task. Inviting a Bot alone never starts work.
 
 In a Bot’s settings, open **Identity and instructions → Rooms** to see the rooms it hosts or has joined. When you create a room here, that Bot is already selected as the host.

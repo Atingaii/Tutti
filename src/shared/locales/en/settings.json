@@ -5917,6 +5917,7 @@
       "showAll": "View all templates ({{count}})"
     },
     "editor": {
+      "useCurrent": "Fill from current Bot",
       "newTitle": "New template",
       "editTitle": "Edit template",
       "copyTitle": "Copy template",

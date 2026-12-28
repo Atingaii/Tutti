@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Add01Icon,
@@ -24,10 +33,16 @@ import { Skeleton } from '@renderer/components/ui/skeleton'
 import { useIsMobile } from '@renderer/hooks/use-mobile'
 import { cn } from '@renderer/lib/utils'
 import { BotAvatar } from './bot-avatar'
-import type { HostScope } from '@renderer/stores/host-scope'
+import { HostScopeContext, type HostScope } from '@renderer/stores/host-scope'
+import type { TemplateFromBot } from '../settings/role-drafts'
 import type { TemplateChoice } from './use-bot-template'
 
+const SaveBotTemplate = lazy(() =>
+  import('../settings/role-editor').then(({ SaveBotTemplate }) => ({ default: SaveBotTemplate })),
+)
+
 export interface TemplatePickerProps {
+  current?: TemplateFromBot
   scope: HostScope
   mode: 'new' | 'edit' | 'library'
   hasDraft?: boolean
@@ -44,6 +59,18 @@ type Tile = (Builtin | { kind: 'host'; role: MarketRoleItem }) & {
   keywords: string
 }
 type Filter = 'all' | Tile['group']
+
+function hostTile(role: MarketRoleItem): Tile {
+  return {
+    kind: 'host',
+    key: role.origin + ':' + role.name,
+    role,
+    group: role.origin,
+    title: role.title,
+    description: role.description || role.name,
+    keywords: [role.name, role.pluginId].join(' '),
+  }
+}
 
 function Portrait({ tile, large = false }: { tile: Tile; large?: boolean }) {
   const size = large ? 'size-11' : 'size-8'
@@ -65,6 +92,7 @@ function Portrait({ tile, large = false }: { tile: Tile; large?: boolean }) {
 export default function TemplateGallery({
   scope,
   mode,
+  current,
   hasDraft,
   disabled,
   onPick,
@@ -77,12 +105,15 @@ export default function TemplateGallery({
   const loading = useMarketplaceStore((s) => s.commandsAndRolesLoading)
   const [filter, setFilter] = useState<Filter>('all')
   const [query, setQuery] = useState('')
+  const [creating, setCreating] = useState<TemplateChoice | null>(null)
+  const [justSaved, setJustSaved] = useState('')
   const [choice, setChoice] = useState<Tile | 'blank' | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const back = useRef<HTMLButtonElement>(null)
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const library = mode === 'library'
+  const canCreate = !library && data?.roleEditing && !error
   const detail = compact && choice !== null
   const tiles = useMemo(() => {
     const entries: Tile[] = BOT_EXAMPLES.map((spec) => ({
@@ -96,17 +127,7 @@ export default function TemplateGallery({
       keywords: spec.id + ' ' + spec.defaultHandle + ' ' + t(`gallery.${spec.group}`),
     }))
     if (data?.roleEditing) {
-      for (const role of data.roles) {
-        entries.push({
-          kind: 'host',
-          key: role.origin + ':' + role.name,
-          role,
-          group: role.origin,
-          title: role.title,
-          description: role.description || role.name,
-          keywords: [role.name, role.pluginId].join(' '),
-        })
-      }
+      for (const role of data.roles) entries.push(hostTile(role))
     }
     return entries
   }, [t, data])
@@ -117,13 +138,21 @@ export default function TemplateGallery({
       (!needle ||
         [tile.title, tile.description, tile.keywords].join(' ').toLowerCase().includes(needle)),
   )
+  if (justSaved && filter === 'user') {
+    const index = matches.findIndex(
+      (m) => m.kind === 'host' && m.role.name.split(':').pop() === justSaved,
+    )
+    if (index > 0) matches.unshift(...matches.splice(index, 1))
+  }
   const first = matches[0]
   // Filter changes can preview bundled examples, but must never fetch personal instructions.
   const active = choice ?? (first?.kind === 'example' && !compact ? first : null)
-  const groups: Filter[] = ['all', ...BOT_EXAMPLE_GROUPS]
-  for (const origin of ['user', 'plugin'] as const) {
-    if (tiles.some((item) => item.group === origin) || filter === origin) groups.push(origin)
-  }
+  const categories: Filter[] = ['all', ...BOT_EXAMPLE_GROUPS]
+  const collections: Filter[] = []
+  if (data?.roleEditing || filter === 'user') collections.push('user')
+  if (tiles.some((tile) => tile.group === 'plugin') || filter === 'plugin')
+    collections.push('plugin')
+
   function change(group: Filter, value: string) {
     setChoice(null)
     setFilter(group)
@@ -175,7 +204,7 @@ export default function TemplateGallery({
         hasDraft ? select('blank', event.currentTarget) : onPick({ kind: 'blank' })
       }
     >
-      <Icon icon={Add01Icon} size={15} />
+      {library && <Icon icon={Add01Icon} size={15} />}
       {library ? t('settings:roles.actions.blank') : t('create.blank')}
     </Button>
   )
@@ -219,26 +248,32 @@ export default function TemplateGallery({
           aria-label={t('gallery.filter')}
           className="flex min-w-0 basis-full flex-wrap items-center gap-1"
         >
-          {groups.map((group) => (
-            <Button
-              type="button"
-              key={group}
-              size="sm"
-              variant="ghost"
-              aria-pressed={filter === group}
-              className="shrink-0 rounded-full px-1.5 text-secondary aria-pressed:bg-control-on-tint aria-pressed:text-link sm:px-2.75"
-              onClick={() => change(group, query)}
-            >
-              {t(`gallery.${group}`)}
-              {(group === 'all' || group === 'user' || group === 'plugin') && (
-                <span className="text-caption tabular-nums">
-                  {group === 'all'
-                    ? tiles.length
-                    : tiles.filter((tile) => tile.group === group).length}
-                </span>
-              )}
-            </Button>
-          ))}
+          {[categories, collections].map((groups) =>
+            groups.length ? (
+              <div key={groups[0]} className="flex max-w-full flex-wrap items-center gap-1">
+                {groups.map((group) => (
+                  <Button
+                    type="button"
+                    key={group}
+                    size="sm"
+                    variant="ghost"
+                    aria-pressed={filter === group}
+                    className="shrink-0 rounded-full px-1.5 text-secondary aria-pressed:bg-control-on-tint aria-pressed:text-link sm:px-2.75"
+                    onClick={() => change(group, query)}
+                  >
+                    {t(`gallery.${group}`)}
+                    {(group === 'all' || group === 'user' || group === 'plugin') && (
+                      <span className="text-caption tabular-nums">
+                        {group === 'all'
+                          ? tiles.length
+                          : tiles.filter((tile) => tile.group === group).length}
+                      </span>
+                    )}
+                  </Button>
+                ))}
+              </div>
+            ) : null,
+          )}
         </div>
       </header>
       {detail && (
@@ -304,16 +339,46 @@ export default function TemplateGallery({
                 />
               )}
             </div>
-            {!loading && matches.length === 0 && (
-              <Empty>
-                <EmptyTitle>{t('gallery.none')}</EmptyTitle>
-                <Button type="button" size="sm" variant="outline" onClick={() => change('all', '')}>
-                  {t('gallery.clear')}
-                </Button>
-              </Empty>
-            )}
+            {!loading &&
+              matches.length === 0 &&
+              (filter === 'user' && !needle && !error ? (
+                <Empty>
+                  <EmptyTitle>{t('gallery.noPersonal')}</EmptyTitle>
+                  <p className="text-small text-secondary text-pretty">
+                    {t('gallery.personalHint')}
+                  </p>
+                </Empty>
+              ) : (
+                <Empty>
+                  <EmptyTitle>{t('gallery.none')}</EmptyTitle>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => change('all', '')}
+                  >
+                    {t('gallery.clear')}
+                  </Button>
+                </Empty>
+              ))}
           </div>
-          {mode !== 'edit' && <div className="border-t border-border px-3 py-2.5">{blank}</div>}
+          {(mode !== 'edit' || canCreate) && (
+            <div className="flex flex-wrap items-center justify-between gap-1 border-t border-border px-3 py-2.5">
+              {canCreate && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => setCreating({ kind: 'blank' })}
+                >
+                  <Icon icon={Add01Icon} size={15} />
+                  {t('settings:roles.actions.new')}
+                </Button>
+              )}
+              {mode !== 'edit' && blank}
+            </div>
+          )}
         </div>
         {(!compact || detail) && (
           <section
@@ -328,6 +393,7 @@ export default function TemplateGallery({
                 mode={mode}
                 disabled={disabled}
                 onPick={onPick}
+                customize={canCreate ? setCreating : undefined}
                 hasDraft={hasDraft}
                 reload={reload}
                 roles={data?.roleEditing ? data.roles : []}
@@ -338,12 +404,44 @@ export default function TemplateGallery({
           </section>
         )}
       </div>
+      {creating && (
+        <HostScopeContext value={scope}>
+          <Suspense
+            fallback={
+              <span
+                role="status"
+                className="absolute inset-0 grid place-items-center bg-card text-small text-secondary"
+              >
+                {t('create.readingTemplate')}
+              </span>
+            }
+          >
+            <SaveBotTemplate
+              roles={data?.roles ?? []}
+              current={current}
+              source={creating}
+              close={() => setCreating(null)}
+              onSaved={(slug) => {
+                setJustSaved(slug)
+                change('user', '')
+                // Only preview the revision just created. Applying it to the Bot is still explicit.
+                const refreshed = useMarketplaceStore.getState().commandsAndRoles
+                const saved = refreshed?.roles.find(
+                  (role) => role.origin === 'user' && role.name.split(':').pop() === slug,
+                )
+                if (!compact && refreshed?.roleEditing && saved?.version) setChoice(hostTile(saved))
+              }}
+            />
+          </Suspense>
+        </HostScopeContext>
+      )}
     </>
   )
 }
 
 function Preview({
   tile,
+  customize,
   roles,
   mode,
   hasDraft,
@@ -353,6 +451,7 @@ function Preview({
   reload,
 }: TemplatePickerProps & {
   tile: Tile | 'blank'
+  customize?: (choice: TemplateChoice) => void
   roles: MarketRoleItem[]
   reload: () => void
 }) {
@@ -420,12 +519,24 @@ function Preview({
           <>
             <div className="flex items-center gap-3">
               <Portrait tile={tile} large />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="text-hint text-secondary wrap-anywhere">
                   {role?.pluginId ?? t(`gallery.${tile.group}`)}
                 </div>
                 <h3 className="text-subheading font-semibold wrap-anywhere">{tile.title}</h3>
               </div>
+              {customize && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="shrink-0 px-1.5 text-link"
+                  disabled={!!(disabled || stale || failure || !choice)}
+                  onClick={() => choice && customize(choice)}
+                >
+                  {role ? t('gallery.duplicate') : t('gallery.customize')}
+                </Button>
+              )}
             </div>
             <div className="mt-4 border-t border-border pt-4">
               {stale || failure ? (

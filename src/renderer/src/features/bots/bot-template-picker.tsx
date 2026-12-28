@@ -14,7 +14,14 @@ import type { useBotTemplate } from './use-bot-template'
 import TemplateGallery, { type TemplatePickerProps } from './template-gallery'
 
 /** New Bots, room invitations, the Bot editor and Settings use the same catalog on this computer. */
-export function TemplatePicker({ scope, mode, hasDraft, disabled, onPick }: TemplatePickerProps) {
+export function TemplatePicker({
+  scope,
+  mode,
+  current,
+  hasDraft,
+  disabled,
+  onPick,
+}: TemplatePickerProps) {
   const { t } = useTranslation(['bots', 'settings'])
   const [open, setOpen] = useState(false)
   const library = mode === 'library'
@@ -45,6 +52,7 @@ export function TemplatePicker({ scope, mode, hasDraft, disabled, onPick }: Temp
         <TemplateGallery
           scope={scope}
           mode={mode}
+          current={current}
           hasDraft={hasDraft}
           disabled={disabled}
           onPick={(choice) => {
@@ -63,7 +71,9 @@ export function BotTemplatePicker({
   disabled,
   picker,
   existing = false,
+  current,
 }: {
+  current: TemplatePickerProps['current']
   home: string | null
   disabled?: boolean
   picker: ReturnType<typeof useBotTemplate>
@@ -74,6 +84,7 @@ export function BotTemplatePicker({
       key={home}
       scope={home === null ? LOCAL_SCOPE : hostScope(home)}
       mode={existing ? 'edit' : 'new'}
+      current={current}
       hasDraft={picker.hasDraft}
       onPick={picker.choose}
       disabled={disabled || picker.loading}

@@ -5838,6 +5838,7 @@
       "showAll": "查看全部模板（{{count}}）"
     },
     "editor": {
+      "useCurrent": "填入当前 Bot 的职责",
       "newTitle": "新建模板",
       "editTitle": "编辑模板",
       "copyTitle": "复制模板",

@@ -863,7 +863,7 @@ function BotIdentity({
 }
 
 const SaveBotTemplate = lazy(() =>
-  import('../settings/role-library').then(({ SaveBotTemplate }) => ({ default: SaveBotTemplate })),
+  import('../settings/role-editor').then(({ SaveBotTemplate }) => ({ default: SaveBotTemplate })),
 )
 
 function SaveTemplateButton({ bot, home }: { bot: BotView; home: string | null }) {
@@ -904,9 +904,7 @@ function SaveTemplateButton({ bot, home }: { bot: BotView; home: string | null }
             }
           >
             <SaveBotTemplate
-              name={bot.name}
-              handle={bot.handle}
-              body={source.body}
+              source={{ kind: 'bot', name: bot.name, handle: bot.handle, body: source.body }}
               roles={source.roles}
               close={() => setSource(null)}
             />
@@ -1001,7 +999,13 @@ function RoleSection({
             description: facts,
             actions: editing ? (
               <>
-                <BotTemplatePicker home={home} picker={picker} existing disabled={saving} />
+                <BotTemplatePicker
+                  home={home}
+                  picker={picker}
+                  existing
+                  disabled={saving}
+                  current={{ name: bot.name, handle: bot.handle, body: role }}
+                />
                 <span className="kbs-instructions__confirm">
                   {(roleConflict || preview) && (
                     <SetButton

@@ -471,7 +471,12 @@ export default function NewBotPage({
                 <h2>{t('create.role')}</h2>
               </span>
               <span className="k-head-actions">
-                <BotTemplatePicker home={home} disabled={saving} picker={picker} />
+                <BotTemplatePicker
+                  home={home}
+                  disabled={saving}
+                  picker={picker}
+                  current={{ name, handle: shownHandle, body: role }}
+                />
               </span>
             </header>
             <BotTemplateNotice picker={picker} />

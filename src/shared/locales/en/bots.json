@@ -687,6 +687,10 @@
     "packsHint": "Installed avatar packs stack here."
   },
   "gallery": {
+    "noPersonal": "No personal templates yet",
+    "personalHint": "Start a new template or customize an example. Your templates are saved on this computer.",
+    "customize": "Customize",
+    "duplicate": "Duplicate",
     "title": "Choose a template",
     "help": "Browse templates and preview the instructions before using one.",
     "search": "Search templates",
@@ -696,7 +700,7 @@
     "quality": "Quality",
     "team": "Teamwork",
     "writing": "Writing",
-    "user": "Mine",
+    "user": "My templates",
     "plugin": "Plugins",
     "back": "Templates",
     "none": "No matching templates",

@@ -679,6 +679,10 @@
     "packsHint": "已安装的头像包会直接叠加显示在这里。"
   },
   "gallery": {
+    "noPersonal": "还没有自己的模板",
+    "personalHint": "可以新建模板，也可以自定义已有示例。模板保存在这台电脑上。",
+    "customize": "自定义",
+    "duplicate": "另存副本",
     "title": "选择模板",
     "help": "浏览模板，预览职责后再使用。",
     "search": "搜索模板",
@@ -688,7 +692,7 @@
     "quality": "质量",
     "team": "协作",
     "writing": "写作",
-    "user": "我的",
+    "user": "我的模板",
     "plugin": "插件",
     "back": "返回模板列表",
     "none": "没有匹配的模板",

@@ -1,4 +1,3 @@
-import { referencedHostMentions, rebaseHostMentions } from '@shared/host-mentions'
 // 输入框提示词暂存与草稿箱（Prompt Stash）交互 Hook：
 // 绑定当前 Composer 的暂存、一键恢复（含非空自动互换，绝不自动发送）、单条删除、清空、
 // 活跃输入框桥接注册（供右侧悬浮抽屉调用）以及 `Alt+Shift+S` 快速暂存事件。
@@ -6,6 +5,7 @@ import { referencedHostMentions, rebaseHostMentions } from '@shared/host-mention
 import { useCallback, useEffect, useEffectEvent, useId, useRef } from 'react'
 import { Archive02Icon, ArrowTurnBackwardIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import { rebaseHostMentions, referencedHostMentions } from '@shared/host-mentions'
 import { referencedModelMentions } from '@shared/model-mentions'
 import { ATTACHMENT_LIMIT } from '@shared/attachments'
 import { i18n } from '@renderer/lib/i18n'
@@ -167,6 +167,16 @@ export function usePromptStash({
       const current = readCurrentSnapshot()
       if (current === 'blocked') return
 
+      // Check every destination before removing the entry or swapping a typed draft out.
+      const item = usePromptStashStore.getState().items.find((entry) => entry.id === id)
+      if (!item) return
+      const perspective = currentHostPerspective(hostId)
+      const refs = item.hostMentions ?? []
+      const rebound = rebaseHostMentions(item.text, refs, perspective, perspective)
+      if (rebound.refs.length !== refs.length) {
+        toast(t('stash.unresolvedComputer'), undefined, { tone: 'warning' })
+        return
+      }
       const hadCurrent = hasStashableContent(current)
       let restored: StashedPrompt | null
       let swapped = false
@@ -199,13 +209,6 @@ export function usePromptStash({
       setDraftQuotes(box.draft, restored.quotes)
       setDraftMentions(box.draft, restored.mentions)
       setDraftModelMentions(box.draft, restored.modelMentions ?? [])
-      const perspective = currentHostPerspective(hostId)
-      const rebound = rebaseHostMentions(
-        restored.text,
-        restored.hostMentions ?? [],
-        perspective,
-        perspective,
-      )
       setDraftHostMentions(box.draft, rebound.refs)
       setDraftArtifactAttachments(box.draft, restored.artifacts)
       setDraftBrowserAnnotations(box.draft, restored.browserAnnotations)

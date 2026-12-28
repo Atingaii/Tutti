@@ -498,6 +498,7 @@
     "crossHostSkipped_other": "{{count}} items from another computer couldn’t move; original draft stashed",
     "crossHostKeptInOrigin_one": "1 item from another computer couldn’t move and stayed in the previous draft",
     "crossHostKeptInOrigin_other": "{{count}} items from another computer couldn’t move and stayed in the previous draft",
+    "unresolvedComputer": "A mentioned computer is unavailable. Your draft is still in the stash. Try again after reconnecting.",
     "skippedOtherHost_one": "{{count}} attachment from another computer wasn’t restored",
     "skippedOtherHost_other": "{{count}} attachments from another computer weren’t restored",
     "delete": "Delete",

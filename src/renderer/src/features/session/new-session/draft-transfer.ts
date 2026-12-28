@@ -470,6 +470,15 @@ export function transferNewSessionDraft(
         currentHostPerspective(fromHostId),
         currentHostPerspective(toHostId),
       )
+  const unresolved = from.hostMentions.length - moved.refs.length
+  if (unresolved > 0) {
+    // Losing a target could change which computer receives the task. Keep the entire draft.
+    return {
+      ...noOp,
+      keptInOriginForOtherHost: true,
+      skippedOtherHostCount: skippedOtherHostCount + unresolved,
+    }
+  }
   const incomingStashView = toStashInput({
     text: moved.text,
     hostMentions: moved.refs,

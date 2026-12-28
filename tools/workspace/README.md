@@ -395,6 +395,20 @@ a forwarding relay. Verify the checksum through a trusted channel before restori
    Keep the old primary fenced until the new data has been reconciled. Account changes
    since the last transferred snapshot may require manual recovery.
 
+## Update the Web client
+
+For a Web-only update, use the verified `web-workspace` output for the revision on `main`.
+Check that the client still works with the deployed services and daemon. Stage the new static
+files in a separate release directory. Keep the signed installer, daemon archives, update
+feeds and native downloads unchanged. Retain the previous hashed assets for open tabs.
+Replace each changed file and its compression variants together. Never overwrite a file in
+place if the staging directory shares hard links with the live site.
+
+Switch the web root atomically. Compare the decoded public HTML and referenced scripts with
+the verified build, including the sign-in page and a lazy-loaded feature. Check both fresh
+and cached responses, then follow the checks below. If a check fails, restore the previous
+root and verify the public site again.
+
 ## After deployment
 
 1. Check the active release path for each live origin, including any migration origin. Verify the

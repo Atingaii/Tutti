@@ -46,11 +46,13 @@ import {
   BOT_TASK_CONTROL_STATES,
   BOT_WORKSPACE_READ_MAX_BYTES,
   DEFAULT_BOT_LIMITS,
+  DEFAULT_PERSONAL_BOT_ACCESS,
   authorizedHostsFromLegacy,
   botHandoffTitle,
   checkBotExtraFolderSafety,
   inferBotFolderPlatform,
   isBotAuthorizedHost,
+  isBotCreatedBy,
   normalizeBotAvatar,
   isBotFolderAccess,
   isBotGrantLevel,
@@ -206,8 +208,8 @@ export interface StoredBot {
   roleSnapshot: BotRoleSnapshot
   /** Saved before chats existed: its earlier topics are still to become chats. */
   legacyTopics?: true
-  /** 旧版强制设限时期写入的 bot.json，加载后需迁移为默认无限制并回写标记。 */
-  legacyLimits?: true
+  /** Persist upgraded limits or personal defaults once, without touching ROLE.md. */
+  needsConfigUpgrade?: true
 }
 
 /** Lifecycle phase of an active @Bot handoff tracked across main turns and dispatched work. */
@@ -1370,7 +1372,7 @@ const LEGACY_BOT_KEYS = [
 ] as const
 
 /** A Bot as written to bot.json, without the fields grants replaced, its main chat in step. */
-function storedBot(bot: Bot): Bot & { limitsVersion: number } {
+function storedBot(bot: Bot) {
   const copy = { ...bot, limitsVersion: BOT_LIMITS_VERSION } as Bot & {
     limitsVersion: number
   } & Partial<Record<(typeof LEGACY_BOT_KEYS)[number], unknown>>
@@ -1382,7 +1384,8 @@ function storedBot(bot: Bot): Bot & { limitsVersion: number } {
   if (def && def.sessionId !== null) copy.defaultChatId = def.id
   else if (bot.defaultChatId) copy.defaultChatId = bot.defaultChatId
   else delete copy.defaultChatId
-  return copy
+  // Omission is the old default. Null records an explicit choice to follow the agent.
+  return { ...copy, chatLevel: copy.chatLevel ?? null }
 }
 
 function parseRequest(raw: unknown): BotRequest | null {
@@ -2396,21 +2399,27 @@ export class BotStorage {
       try {
         const raw: unknown = JSON.parse(jsonText)
         const parsed = parseBotJson(raw)
-        if (!parsed) {
+        if (!parsed || parsed.id !== entry) {
           this.log('warn', `Skipping malformed bot config in ${entry}`)
           continue
         }
+        const config = raw as Record<string, unknown>
+        // Only a local, unconfigured owner profile can take the new default. A moved
+        // definition, an agent proposal or a malformed level is never a permission grant.
+        const upgradeAccess =
+          config.chatLevel === undefined &&
+          config.specialistOf === undefined &&
+          (config.createdBy === undefined ||
+            (isBotCreatedBy(config.createdBy) && config.createdBy.kind === 'user'))
         const roleSnapshot = await this.readRole(entry)
         result.push({
-          bot: parsed,
+          bot: upgradeAccess ? { ...parsed, ...DEFAULT_PERSONAL_BOT_ACCESS } : parsed,
           roleMarkdown: roleSnapshot.markdown,
           roleSnapshot,
-          ...(Array.isArray((raw as { chats?: unknown }).chats)
-            ? {}
-            : { legacyTopics: true as const }),
-          ...((raw as { limitsVersion?: unknown }).limitsVersion === BOT_LIMITS_VERSION
-            ? {}
-            : { legacyLimits: true as const }),
+          ...(Array.isArray(config.chats) ? {} : { legacyTopics: true as const }),
+          ...(upgradeAccess || config.limitsVersion !== BOT_LIMITS_VERSION
+            ? { needsConfigUpgrade: true as const }
+            : {}),
         })
       } catch (error) {
         this.log('warn', `Could not read bot ${entry}: ${(error as Error).message}`)

@@ -22,6 +22,16 @@ export function isRoomChat(chat: BotChat): chat is RoomChat {
   return !!chat.room && !chat.archived
 }
 
+export function canInviteBot(bot: BotView, chairId: string, hostId: string | null) {
+  const policy = normalizeBotCollab(bot.collab)
+  return (
+    (policy.private
+      ? hostId === null && policy.exceptions.includes(chairId)
+      : policy.acceptHandoffs) &&
+    (!bot.specialistOf || (bot.specialistOf === chairId && hostId === null))
+  )
+}
+
 export function useMembers(chairId: string) {
   const byId = useBotsStore((s) => (chairId ? s.byId : null))
   const homes = useBotsStore((s) => (chairId ? s.homes : null))
@@ -35,12 +45,7 @@ export function useMembers(chairId: string) {
       const hostId = toBotPerspectiveHostId(homes[bot.id] ?? null, home, self)
       if (hostId === undefined) continue
       const member = { hostId, botId: bot.id }
-      const policy = normalizeBotCollab(bot.collab)
-      const allowed =
-        (policy.private
-          ? hostId === null && policy.exceptions.includes(chairId)
-          : policy.acceptHandoffs) &&
-        (!bot.specialistOf || (bot.specialistOf === chairId && hostId === null))
+      const allowed = canInviteBot(bot, chairId, hostId)
       members.set(memberKey(member), { member, bot, allowed })
     }
     return members

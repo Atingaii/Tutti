@@ -39,6 +39,7 @@ import { BotAvatar } from './bot-avatar'
 import { openBotChat } from './open-bot-chat'
 import { WorkRow } from '../session/entries/collaboration'
 import {
+  canInviteBot,
   changeRoom,
   clientHost,
   enterRoom,
@@ -65,7 +66,7 @@ export function RoomFaces({
   const homes = useBotsStore((s) => s.homes)
   const roster = [{ hostId: null, botId: bot.id }, ...chat.room.members]
   return (
-    <span className="flex shrink-0 items-center -space-x-1">
+    <span className="flex shrink-0 items-center -space-x-1 @max-sm/room-row:[&>span~span]:hidden">
       {roster.slice(0, 4).map((member) => {
         const target = byId[member.botId]
         const known =
@@ -110,11 +111,13 @@ export function RoomEditor({
   close,
   target,
   preferredHostId,
+  preferredChairId,
   from,
 }: {
   close: () => void
   target?: RoomTarget
   preferredHostId?: string | null
+  preferredChairId?: string
   from?: { bot: BotView; origin: BotOrigin; title: string; itemId?: string }
 }) {
   const { t } = useTranslation('bots')
@@ -125,6 +128,7 @@ export function RoomEditor({
   const [chairId, setChair] = useState(() => {
     if (target) return target.bot.id
     if (from) return from.bot.id
+    if (preferredChairId) return preferredChairId
     const candidates = chairs.filter(
       (b) => !b.paused && (preferredHostId === undefined || botHost(b.id) === preferredHostId),
     )
@@ -139,10 +143,13 @@ export function RoomEditor({
   const [query, setQuery] = useState('')
   const [title, setTitle] = useState(target?.chat.title ?? from?.title.slice(0, 120) ?? '')
   const [error, setError] = useState('')
+  const [reviewMembers, setReviewMembers] = useState(false)
   const [busy, setBusy] = useState(false)
   const home = chairId ? botHost(chairId) : (preferredHostId ?? null)
   const other = useOtherHost(home)
   const away = !!home && (!other || isAway(other.connection))
+  const paused = !target && chair?.paused
+  const canSave = Boolean(title.trim() && !busy && chair && !away && !paused)
   const selected = new Set(members.map(memberKey))
   const all = [
     ...members,
@@ -163,12 +170,33 @@ export function RoomEditor({
   })
   const toggle = (member: BotMember) => {
     const key = memberKey(member)
+    setError('')
+    setReviewMembers(false)
     setMembers(
       selected.has(key) ? members.filter((m) => memberKey(m) !== key) : [...members, member],
     )
   }
+  const changeChair = (id: string) => {
+    if (id === chairId) return
+    const nextHome = botHost(id)
+    const self = useHostsStore.getState().status?.self.hostId
+    // Member addresses and private invitations are relative to the chair.
+    const guests = members.filter((m) => m.botId !== id)
+    const next = guests.flatMap((m) => {
+      const bot = choices.get(memberKey(m))?.bot
+      if (!bot || bot.paused) return []
+      const hostId = toBotPerspectiveHostId(clientHost(m.hostId, home), nextHome, self)
+      if (hostId === undefined || !canInviteBot(bot, id, hostId)) return []
+      return [{ botId: bot.id, hostId }]
+    })
+    setChair(id)
+    setMembers(next)
+    setQuery('')
+    setReviewMembers(next.length < guests.length)
+    setError('')
+  }
   const save = async () => {
-    if (!title.trim() || busy || !chair || away) return
+    if (!canSave || !chair) return
     setBusy(true)
     setError('')
     try {
@@ -301,14 +329,7 @@ export function RoomEditor({
                   <DropdownMenuItem
                     key={b.id}
                     disabled={b.paused}
-                    onClick={() => {
-                      if (b.id !== chairId) {
-                        setChair(b.id)
-                        setMembers([])
-                        setQuery('')
-                        setError('')
-                      }
-                    }}
+                    onClick={() => changeChair(b.id)}
                   >
                     <Face bot={b} />
                     <span className="truncate">
@@ -392,16 +413,22 @@ export function RoomEditor({
               </p>
             )}
           </div>
-          {(error || away) && (
+          {reviewMembers && (
+            <p role="status" className="text-small text-secondary">
+              {t('rooms.reviewMembers')}
+            </p>
+          )}
+          {(error || away || paused || (chairId && !chair)) && (
             <p role="alert" className="text-small text-destructive">
-              {error || t('rooms.offline')}
+              {error ||
+                t(!chair ? 'rooms.missingBot' : away ? 'rooms.offline' : 'rooms.chairPaused')}
             </p>
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={busy} onClick={close}>
               {t('rooms.cancel')}
             </Button>
-            <Button type="submit" disabled={!title.trim() || busy || !chair || away}>
+            <Button type="submit" disabled={!canSave}>
               {t(target ? 'rooms.save' : 'rooms.create')}
             </Button>
           </DialogFooter>

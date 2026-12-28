@@ -128,7 +128,7 @@ type PageView =
       botId?: string
     }
   // Bot workbench and create/edit configuration screens.
-  | { kind: 'rooms'; preferredHostId?: string | null }
+  | { kind: 'rooms'; preferredHostId?: string | null; memberBotId?: string }
   | { kind: 'bot'; botId: string; roomId?: string }
   | {
       kind: 'bot-edit'
@@ -2373,10 +2373,10 @@ export function openRooms(): void {
   openRoomsForHost()
 }
 
-/** The room list spans computers. Only preselect the chair when coming from a computer's settings. */
-export function openRoomsForHost(preferredHostId?: string | null): void {
+/** One computer can supply the default chair even when the list spans all computers. */
+export function openRoomsForHost(preferredHostId?: string | null, memberBotId?: string): void {
   useViewStore.setState((s) => ({
-    main: { kind: 'rooms', preferredHostId },
+    main: { kind: 'rooms', preferredHostId, memberBotId },
     botManage: null,
     settings: { ...s.settings, open: false },
   }))

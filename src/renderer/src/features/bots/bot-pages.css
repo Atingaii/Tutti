@@ -658,11 +658,11 @@
 .kbs-home > svg {
   flex: none;
 }
-/* The separator and the provenance stay together and never wrap to a line of their own: a long
-   session title ellipsizes in what is left of the facts line. */
+/* Let the creation note wrap as a unit before truncating a long session title. */
 .kbs-provenance-part {
   display: inline-flex;
-  flex: 1 1 0%;
+  flex: 1 1 auto;
+  max-width: 100%;
   align-items: center;
   gap: calc(6px * var(--spacing-scale));
   min-width: 0;
@@ -5171,6 +5171,22 @@ button.kbs-crumb:hover {
   align-items: center;
   gap: var(--space-2);
   margin-left: auto;
+}
+@container kbs-settings (max-width: 480px) {
+  .kbs-provenance-part {
+    flex-basis: 100%;
+  }
+  .kbs-provenance-part > .kbn-ident__dot {
+    display: none;
+  }
+  .kbs-ident .kbn-ident {
+    flex-wrap: wrap;
+    row-gap: var(--space-3);
+  }
+  .kbs-ident__acts {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
 }
 .kbs-callout {
   display: flex;

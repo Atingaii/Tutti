@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Add01Icon, MoreHorizontalIcon, PinIcon, UserGroupIcon } from '@hugeicons/core-free-icons'
 import { useShallow } from 'zustand/react/shallow'
 import { botChats } from '@shared/bots'
+import { toBotPerspectiveHostId } from '@shared/bot-session-mentions'
 import { limitSidebarRows } from '@shared/sidebar-drafts'
 import { css as generalCss } from '@renderer/components/affect/settings-general'
 import {
@@ -36,8 +37,9 @@ import { compactAgo, fullTime } from '@renderer/lib/format'
 import { botHost, errorMessage } from '@renderer/lib/host'
 import { usePersistentStyles } from '@renderer/lib/persistent-styles'
 import { useBotsStore } from '@renderer/stores/bots'
-import { isAway, useOtherHost, useResolvedHostLabel } from '@renderer/stores/hosts'
+import { isAway, useHostsStore, useOtherHost, useResolvedHostLabel } from '@renderer/stores/hosts'
 import { useSessionsStore } from '@renderer/stores/sessions'
+import { openRoomsForHost } from '@renderer/stores/view'
 import { RoomEditor, RoomFaces, type RoomTarget } from './room-controls'
 import { changeRoom, enterRoom, isRoomChat, useRoomActivity } from './room-model'
 
@@ -70,6 +72,7 @@ function RoomRow({ bot, chat, edit }: RoomTarget & { edit: () => void }) {
     latest && latest.updatedAt >= (summary?.lastTurn?.endedAt ?? 0)
       ? latest.summary || latest.title
       : summary?.lastTurn?.summary
+  const details = [t('rooms.hostedBy', { name: bot.name }), label].filter(Boolean).join(' · ')
   const change = async (action: 'pinned' | 'archived' | 'delete') => {
     if (busy) return
     setBusy(true)
@@ -91,15 +94,17 @@ function RoomRow({ bot, chat, edit }: RoomTarget & { edit: () => void }) {
   }
   return (
     <div
-      className="group flex min-w-0 items-center gap-1 rounded-lg pe-2 hover:bg-(--bg-hover)"
+      className="group @container/room-row flex min-w-0 items-center gap-1 rounded-lg pe-2 hover:bg-(--bg-hover)"
       role="listitem"
     >
       <button
         type="button"
         onClick={() => enterRoom(bot.id, chat.id)}
-        className="focus-ring flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-start"
+        className="focus-ring grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-lg p-3 text-start"
       >
-        <RoomFaces bot={bot} chat={chat} />
+        <span className="row-span-2 flex @max-sm/room-row:row-span-1">
+          <RoomFaces bot={bot} chat={chat} />
+        </span>
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-center gap-1.5 text-ui font-medium">
             {unread && (
@@ -119,15 +124,20 @@ function RoomRow({ bot, chat, edit }: RoomTarget & { edit: () => void }) {
           <span className="truncate text-small text-secondary">
             {line || t('rooms.noMessages')}
           </span>
-          <span className="truncate text-hint text-tertiary">
-            {bot.name} · {label} · {chat.room.members.length + 1}
-          </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1 text-hint text-tertiary">
           <time title={fullTime(at)} dateTime={new Date(at).toISOString()}>
             {compactAgo(at)}
           </time>
           {status && <span className={waiting ? 'text-warning' : 'text-secondary'}>{status}</span>}
+        </span>
+        <span className="col-span-2 flex min-w-0 gap-1 text-hint text-tertiary @max-sm/room-row:col-span-3">
+          <span className="truncate" title={details}>
+            {details}
+          </span>
+          <span className="shrink-0">
+            · {t('rooms.size', { count: chat.room.members.length + 1 })}
+          </span>
         </span>
       </button>
       <DropdownMenu>
@@ -193,25 +203,51 @@ function RoomRow({ bot, chat, edit }: RoomTarget & { edit: () => void }) {
   )
 }
 
-export default function RoomsPage({ preferredHostId }: { preferredHostId?: string | null }) {
+export default function RoomsPage({
+  preferredHostId,
+  memberBotId,
+}: {
+  preferredHostId?: string | null
+  memberBotId?: string
+}) {
   usePersistentStyles(ROOM_STYLES)
   const { t } = useTranslation('bots')
   const { t: ts } = useTranslation('sidebar')
   const byId = useBotsStore((s) => s.byId)
+  const homes = useBotsStore((s) => s.homes)
+  const self = useHostsStore((s) => s.status?.self.hostId)
+  const member =
+    memberBotId && (homes[memberBotId] ?? null) === preferredHostId ? byId[memberBotId] : undefined
+  const memberHome = memberBotId ? (preferredHostId ?? null) : null
+  const memberHost = useOtherHost(memberHome)
+  const memberLabel = useResolvedHostLabel(memberHome)
+  const memberAway = !!memberHome && (!memberHost || isAway(memberHost.connection))
   const loaded = useBotsStore((s) => s.loaded)
   const error = useBotsStore((s) => s.error)
   const [editing, setEditing] = useState<RoomTarget | 'new' | null>(null)
   const [query, setQuery] = useState('')
   const [archive, setArchive] = useState(false)
   const [all, setAll] = useState(false)
+  // A member's host is relative to the chair, and a copied Bot can have the same id elsewhere.
   const rooms = useMemo(
     () =>
-      Object.values(byId).flatMap((bot) =>
-        botChats(bot)
+      Object.values(byId).flatMap((bot) => {
+        const home = homes[bot.id] ?? null
+        return botChats(bot)
           .filter(isRoomChat)
-          .map((chat) => ({ bot, chat })),
-      ),
-    [byId],
+          .flatMap((chat) => {
+            const participants = chat.room.members.flatMap((m) => {
+              const peer = byId[m.botId]
+              return peer && toBotPerspectiveHostId(homes[m.botId] ?? null, home, self) === m.hostId
+                ? [peer]
+                : []
+            })
+            if (memberBotId && (!member || (bot !== member && !participants.includes(member))))
+              return []
+            return [{ bot, chat, participants }]
+          })
+      }),
+    [byId, homes, self, member, memberBotId],
   )
   const updated = useSessionsStore(
     useShallow((s) =>
@@ -229,14 +265,14 @@ export default function RoomsPage({ preferredHostId }: { preferredHostId?: strin
       ),
     }))
     .filter(
-      ({ bot, chat }) =>
+      ({ bot, chat, participants }) =>
         chat.room.archived === archive &&
         (!needle ||
           [
             chat.title,
             bot.name,
-            bot.handle,
-            ...chat.room.members.flatMap((m) => [byId[m.botId]?.name, byId[m.botId]?.handle]),
+            '@' + bot.handle,
+            ...participants.flatMap((m) => [m.name, '@' + m.handle]),
           ]
             .join(' ')
             .toLowerCase()
@@ -245,7 +281,8 @@ export default function RoomsPage({ preferredHostId }: { preferredHostId?: strin
     .sort((a, b) => Number(b.chat.room.pinned) - Number(a.chat.room.pinned) || b.at - a.at)
   const { rows, hidden } = limitSidebarRows(matches, all, (r) => r.chat.room.pinned)
   const hasBots = Object.values(byId).some((bot) => !bot.specialistOf && !bot.paused)
-  const add = (
+  const canHost = !memberBotId || (member && !member.specialistOf && !member.paused && !memberAway)
+  const add = canHost && (
     <Button size="sm" onClick={() => setEditing('new')}>
       <Glyph icon={Add01Icon} size={14} />
       {t(hasBots ? 'rooms.new' : 'rooms.createChair')}
@@ -256,9 +293,33 @@ export default function RoomsPage({ preferredHostId }: { preferredHostId?: strin
       <div aria-hidden className="k-drag app-region-drag" />
       <section className="ui-as-page k-rpage">
         <header className="k-rpage__head">
-          <h1 className="ui-as-page-title">{t('rooms.title')}</h1>
+          <h1 className="ui-as-page-title min-w-0 truncate" title={member?.name}>
+            {member ? t('rooms.memberScope', { name: member.name }) : t('rooms.title')}
+          </h1>
           {rooms.length > 0 && add}
         </header>
+        {memberBotId && loaded && (
+          <div className="mt-2 flex min-w-0 items-center justify-between gap-2 text-small text-secondary">
+            {member ? (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate" title={memberLabel}>
+                  @{member.handle}
+                  {memberLabel && ' · ' + memberLabel}
+                </span>
+                {(memberAway || member.paused) && (
+                  <span className="shrink-0">
+                    {t(memberAway ? 'rooms.offline' : 'rooms.paused')}
+                  </span>
+                )}
+              </span>
+            ) : (
+              <span>{t('rooms.missingBot')}</span>
+            )}
+            <Button variant="quiet" size="sm" onClick={() => openRoomsForHost(preferredHostId)}>
+              {t('rooms.all')}
+            </Button>
+          </div>
+        )}
         {error && (
           <p role="alert" className="text-small text-destructive">
             {error}
@@ -266,14 +327,16 @@ export default function RoomsPage({ preferredHostId }: { preferredHostId?: strin
         )}
         {!loaded && !error ? (
           <Skeleton className="h-16 w-full rounded-lg" />
-        ) : rooms.length === 0 ? (
+        ) : memberBotId && !member ? null : rooms.length === 0 ? (
           <Empty>
             <EmptyHeader>
               <EmptyMedia variant="icon">
                 <Glyph icon={UserGroupIcon} size={20} />
               </EmptyMedia>
-              <EmptyTitle>{t('rooms.empty')}</EmptyTitle>
-              <EmptyDescription>{t(hasBots ? 'rooms.hint' : 'rooms.noBots')}</EmptyDescription>
+              <EmptyTitle>{t(memberBotId ? 'rooms.noneForBot' : 'rooms.empty')}</EmptyTitle>
+              {add && (
+                <EmptyDescription>{t(hasBots ? 'rooms.hint' : 'rooms.noBots')}</EmptyDescription>
+              )}
             </EmptyHeader>
             {add}
           </Empty>
@@ -317,7 +380,13 @@ export default function RoomsPage({ preferredHostId }: { preferredHostId?: strin
               <Empty>
                 <EmptyHeader>
                   <EmptyDescription>
-                    {t(archive && !needle ? 'rooms.archivedEmpty' : 'rooms.none')}
+                    {t(
+                      needle
+                        ? 'rooms.none'
+                        : archive
+                          ? 'rooms.archivedEmpty'
+                          : 'rooms.onlyArchived',
+                    )}
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
@@ -332,6 +401,7 @@ export default function RoomsPage({ preferredHostId }: { preferredHostId?: strin
         {editing && (
           <RoomEditor
             preferredHostId={preferredHostId}
+            preferredChairId={member?.id}
             target={editing === 'new' ? undefined : editing}
             close={() => setEditing(null)}
           />

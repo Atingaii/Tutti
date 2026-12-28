@@ -33,6 +33,7 @@ import {
   SlidersHorizontalIcon,
   SparklesIcon,
   SquareLock01Icon,
+  UserGroupIcon,
   Wrench01Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
@@ -110,6 +111,7 @@ import {
   closeBotManage,
   openMarketplace,
   openNewSession,
+  openRoomsForHost,
   openRoutine,
   openSession,
   type BotManagePage,
@@ -679,7 +681,15 @@ const ROLE_COMPONENTS = {
   ),
 }
 
-function BotIdentity({ bot, homeName }: { bot: BotView; homeName: string }) {
+function BotIdentity({
+  bot,
+  homeName,
+  onRooms,
+}: {
+  bot: BotView
+  homeName: string
+  onRooms?: () => void
+}) {
   const { t, i18n } = useTranslation('bots')
   const save = useSave(bot.id)
   const botsById = useBotsStore((s) => s.byId)
@@ -829,6 +839,14 @@ function BotIdentity({ bot, homeName }: { bot: BotView; homeName: string }) {
         </div>
         <div className="kbs-ident__acts">
           <SetButton
+            icon={<Icon icon={UserGroupIcon} size={14} />}
+            aria-label={t('rooms.forBot', { name: bot.name })}
+            disabled={!onRooms}
+            onClick={onRooms}
+          >
+            {t('rooms.title')}
+          </SetButton>
+          <SetButton
             variant={bot.paused ? 'primary' : 'secondary'}
             onClick={() =>
               void setPaused(bot.id, !bot.paused).catch((error: unknown) =>
@@ -970,7 +988,11 @@ function RoleSection({
 
   return (
     <>
-      <BotIdentity bot={bot} homeName={homeName} />
+      <BotIdentity
+        bot={bot}
+        homeName={homeName}
+        onRooms={editing ? undefined : () => openRoomsForHost(home, bot.id)}
+      />
       <section aria-label="ROLE.md" className="k-group kbs-instructions">
         <GroupLabel
           group={{

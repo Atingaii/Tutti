@@ -75,6 +75,8 @@ In **Settings → Bots & Rooms**, choose a computer, then select **New Bot**. Wr
 
 Open **Rooms → New room** to choose a host Bot and invite other Bots. The host replies by default. Use `@` to give a member a task. Inviting a Bot alone never starts work.
 
+In a Bot’s settings, open **Identity and instructions → Rooms** to see the rooms it hosts or has joined. When you create a room here, that Bot is already selected as the host.
+
 To reuse a Bot’s instructions, choose **Save as template** in its settings. Templates stay on the selected computer and are also available to sessions and workflows. You can copy a plugin’s read-only template to edit it.
 
 ## Ask a Bot to check a delivery

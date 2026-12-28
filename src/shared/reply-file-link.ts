@@ -427,12 +427,13 @@ export function classifyReplyProjectRef(
     return null
   }
 
-  // Inline code: match known/ignored files, absolute in-project files, or files with extensions
-  // inside ignored folders, while never turning folder names into file chips.
+  // An absolute path may already have a chip before the index arrives. Keep it as a folder
+  // chip when its type becomes known, while leaving bare directory names as inline code.
   if (!link) {
     const knownFile = matchKnownFile()
     if (knownFile !== null) return { kind: 'file', path: knownFile }
-    if (matchKnownFolder() !== null) return null
+    const folder = matchKnownFolder()
+    if (folder !== null) return ref.absolute ? { kind: 'folder', path: folder } : null
     if (ref.absolute) return { kind: 'file', path: ref.path }
     if (insideIgnored && HAS_EXTENSION.test(ref.path)) {
       return { kind: 'file', path: ref.path }

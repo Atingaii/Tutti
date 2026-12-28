@@ -385,16 +385,39 @@ describe('classifyReplyProjectRef', () => {
       path: '新月报.xlsx',
     })
 
-    // Folders stay plain inline code when not written as Markdown links.
+    // A bare folder name stays plain inline code.
     const folderInline = parseReplyFileRef('reports', MAC_ROOT, false, 'darwin')!
     expect(classifyReplyProjectRef(folderInline, index, undefined, false)).toBeNull()
-    const absFolderInline = parseReplyFileRef(
-      '/Users/dev/project/reports',
-      MAC_ROOT,
-      false,
-      'darwin',
-    )!
-    expect(classifyReplyProjectRef(absFolderInline, index, undefined, false)).toBeNull()
+  })
+
+  it('keeps in-project absolute paths clickable when the folder index arrives (#13344)', () => {
+    for (const [root, platform] of [
+      [MAC_ROOT, 'darwin'],
+      [WIN_ROOT, 'win32'],
+      ['/home/dev/project', 'linux'],
+    ] as const) {
+      const path = 'reports'
+      const ref = parseReplyFileRef(root + '/reports', root, false, platform)!
+      expect(classifyReplyProjectRef(ref, undefined, undefined, false)).toEqual({
+        kind: 'file',
+        path,
+      })
+      const reads = { '': { status: 'read' as const, files: [], folders: [path] } }
+      const index = makeIndex({ knownFolders: new Set([path]) })
+      const folder = { kind: 'folder', path }
+      expect(classifyReplyProjectRef(ref, undefined, reads, false)).toEqual(folder)
+      expect(classifyReplyProjectRef(ref, index, undefined, false)).toEqual(folder)
+      expect(parseReplyFileRef(root + '-other/reports', root, false, platform)).toBeNull()
+      const nested = parseReplyFileRef('reports/drafts', root, false, platform)!
+      expect(
+        classifyReplyProjectRef(
+          nested,
+          makeIndex({ knownFolders: new Set(['reports/drafts']) }),
+          undefined,
+          false,
+        ),
+      ).toBeNull()
+    }
   })
 
   it('distinguishes folder links from file links and never classifies line targets as folders', () => {

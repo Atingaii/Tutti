@@ -59,8 +59,8 @@ export function replyCardMarkdown(card: ReplyCard): string {
 /** A reply with its cards as plain Markdown; the text itself when it holds none. */
 export function withoutReplyCards(markdown: string, visualNotice?: string): string {
   if (!mayHoldReplyCards(markdown)) return markdown
-  const newline = markdown.includes('\r\n') ? '\r\n' : '\n'
-  const lines = joinCodeNotes(markdown).split(/\r?\n/)
+  const newline = markdown.match(/\r\n?|\n/)?.[0] ?? '\n'
+  const lines = joinCodeNotes(markdown).split(/\r\n?|\n/)
   for (const fence of replyCardFences(lines).reverse()) {
     if (!fence.closed) continue
     const name = replyCardName(fence.meta)

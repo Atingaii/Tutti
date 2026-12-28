@@ -33,7 +33,7 @@ export interface FileRef {
   line: number | null
   /** Inclusive end line when the reference names a range such as `a.ts:10-20` or `a.ts#L10-L20`. */
   endLine?: number | null
-  /** Whether this reference targets a folder (Markdown links only). */
+  /** Whether this reference targets a folder. */
   folder?: boolean
   /** Added workspace root when the target lives outside the panel's primary `projectPath`. */
   root?: string

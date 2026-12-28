@@ -44,7 +44,7 @@ function draftSaidAfter(state: ThreadState, entryId: string, reference: string):
   const reply = state.byId[entryId]
   if (said === null || reply?.kind !== 'agent') return null
   // Older prompts name no draft. They can only identify the sole draft of a reply.
-  const drafts = replyCardFences(reply.markdown.split('\n')).filter(
+  const drafts = replyCardFences(reply.markdown.split(/\r\n?|\n/)).filter(
     (fence) => fence.closed && replyCardName(fence.meta) === 'draft',
   )
   return drafts.length === 1 ? said : null
@@ -86,21 +86,26 @@ function answered(card: ReplyCard, said: string, t: TFunction<'session'>): strin
   switch (card.type) {
     case 'choice': {
       if (!isManyChoice(card)) return names.find((name) => name === said) ?? null
-      const parts = new Set([said, ...said.split(/\s*[、,，;；\n]\s*/)])
+      const parts = new Set([said, ...said.split(/\s*[、,，;；\r\n]\s*/)])
       const picked = names.filter((name) => parts.has(name))
       return picked.length > 0 ? picked.join(t('cards.listSeparator')) : null
     }
     case 'ask': {
-      const lines = said.split('\n')
-      const answers = readQuestions(card).map(({ text }) =>
-        lines.find((line) => line.startsWith(`${text} `))?.slice(text.length + 1),
-      )
-      return answers.length > 0 && answers.every((answer) => answer !== undefined)
-        ? answers.join(' · ')
-        : null
+      // Adapted from https://github.com/KettuAI/Kettu/commit/be0fcbe1df1f48d76a05095162ba6e2a7bbb6a27
+      // A repeated question needs its own line. Advance the cursor only forwards.
+      const lines = said.split(/\r\n?|\n/)
+      let next = 0
+      const answers: string[] = []
+      for (const { text } of readQuestions(card)) {
+        const prefix = `${text} `
+        while (next < lines.length && !lines[next]!.startsWith(prefix)) next++
+        if (next === lines.length) return null
+        answers.push(lines[next++]!.slice(prefix.length))
+      }
+      return answers.length ? answers.join(' · ') : null
     }
     case 'form': {
-      const lines = said.split('\n')
+      const lines = said.split(/\r\n?|\n/)
       const values = readFields(card).map(({ name }) => {
         const line = lines.find((one) => one.startsWith(`- ${name}: `))
         return line && `${name} ${line.slice(name.length + 4)}`

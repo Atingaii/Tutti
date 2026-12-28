@@ -96,8 +96,8 @@ const ROW_WITHOUT_OUTER_PIPE = /^ {0,3}[^\s|>].*(?<!\\)\|/
 
 /** Repairs a code card's nested fence and joins a table written just below a card. */
 export function joinCodeNotes(markdown: string, live = false): string {
-  const newline = markdown.includes('\r\n') ? '\r\n' : '\n'
-  const lines = markdown.split(/\r?\n/)
+  const newline = markdown.match(/\r\n?|\n/)?.[0] ?? '\n'
+  const lines = markdown.split(/\r\n?|\n/)
   let changed = false
   for (const fence of replyCardFences(lines).reverse()) {
     if (!fence.closed) continue

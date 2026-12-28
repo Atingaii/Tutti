@@ -30,12 +30,7 @@ export function useUserCommandsRolesRows(): RowDef[] {
       setting: 'agents.user-roles',
       group,
       layout: 'block',
-      render: (text) => (
-        <RowShell>
-          <RowLine text={text} />
-          <RolesFolderControl />
-        </RowShell>
-      ),
+      render: (text) => <RolesFolderControl text={text} />,
     },
   ]
 }

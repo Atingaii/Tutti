@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Project } from '@shared/agent-host'
+import type { MarketRoleItem } from '@shared/marketplace'
 import { DRAFT_BROWSER_PREFIX } from '@shared/browser'
 import {
   applyManualFloatingBoardChange,
@@ -76,6 +77,9 @@ import { useSettingsStore } from '@renderer/stores/settings-store'
 import { settingsParent } from './settings-parent'
 import { type SettingsPart, type SettingsSection } from '@shared/settings-catalog'
 
+/** A host-local reference. Keep the instructions and tool choices out of navigation history. */
+export type BotRoleTemplate = Pick<MarketRoleItem, 'name' | 'version'>
+
 /** Pre-filled New Bot draft opened from "Edit first" on a create_bot proposal card. */
 export interface BotPrefillDraft {
   name: string
@@ -130,6 +134,7 @@ type PageView =
       kind: 'bot-edit'
       botId: string | null
       example?: BotExampleId
+      template?: BotRoleTemplate
       prefill?: BotPrefillDraft
       /** The host a new Bot is made on, null being this computer. */
       hostId?: string | null
@@ -1001,7 +1006,8 @@ useViewStore.subscribe((state, previous) => {
 useSettingsStore.subscribe((state, previous) => {
   if (
     previous.loaded &&
-    state.settings.general.defaultAgent !== previous.settings.general.defaultAgent
+    (state.settings.general.defaultAgent !== previous.settings.general.defaultAgent ||
+      state.settings.general.defaultAgentUnset !== previous.settings.general.defaultAgentUnset)
   ) {
     resetDraftAgent(null)
   }
@@ -1017,7 +1023,8 @@ useSettingsStore.subscribe((state, previous) => {
   }
   if (
     previous.loaded &&
-    state.settings.general.defaultAgent !== previous.settings.general.defaultAgent
+    (state.settings.general.defaultAgent !== previous.settings.general.defaultAgent ||
+      state.settings.general.defaultAgentUnset !== previous.settings.general.defaultAgentUnset)
   ) {
     resetNewSessionDefaultAgent(null)
   }
@@ -2426,11 +2433,13 @@ export function openBotEditor(
   {
     replace = false,
     example,
+    template,
     prefill,
     hostId = null,
   }: {
     replace?: boolean
     example?: BotExampleId
+    template?: BotRoleTemplate
     prefill?: BotPrefillDraft
     hostId?: string | null
   } = {},
@@ -2445,6 +2454,7 @@ export function openBotEditor(
         kind: 'bot-edit',
         botId,
         ...(example ? { example } : {}),
+        ...(template ? { template } : {}),
         ...(prefill ? { prefill } : {}),
         ...(botId === null && hostId !== null ? { hostId } : {}),
       },
@@ -3086,6 +3096,7 @@ export function chooseNewSessionHost(hostId: string | null, projectPath: string 
  */
 // Tutti keeps separate sections for hosts and devices. Preserve those destinations.
 function settingsPlace(section: SettingsPart, item: string | null) {
+  if (section === 'roles') return { section: 'bots' as const, item: null, row: 'user-roles' }
   return { section, item }
 }
 export function openSettings(section: SettingsPart | null = null): void {
@@ -4426,6 +4437,14 @@ export function viewKey(view: HistoryView): string {
     case 'bot':
       return view.roomId ? `room:${view.botId}:${view.roomId}` : `bot:${view.botId}`
     case 'bot-edit':
+      if (view.template) {
+        return JSON.stringify([
+          'bot-template',
+          view.hostId,
+          view.template.name,
+          view.template.version,
+        ])
+      }
       return `bot-edit:${view.botId ?? view.example ?? 'new'}${view.hostId ? `@${view.hostId}` : ''}`
     case 'artifacts':
       return view.deleted ? 'artifacts:deleted' : 'artifacts'

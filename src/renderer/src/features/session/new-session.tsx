@@ -137,7 +137,7 @@ import {
 } from '@renderer/stores/projects'
 import { hostOfSession, sessionTitle, useSessionsStore } from '@renderer/stores/sessions'
 import { useSettingsStore } from '@renderer/stores/settings'
-import { loadKettuRoles, useKettuRoles } from '@renderer/stores/tutti-roles'
+import { loadKettuRoles, useKettuRoles, useKettuRolesStore } from '@renderer/stores/tutti-roles'
 import { useHostWorkflows, useWorkflowsStore } from '@renderer/stores/workflows'
 import { useTasksStore } from '@renderer/stores/tasks'
 import {
@@ -236,7 +236,14 @@ import {
   startValues,
   type NoAgentReason,
 } from './new-session/start-options'
-import { applyRole, suggestedAgent, toggleRole, useRoleChoice } from './new-session/role-choice'
+import {
+  applyRole,
+  resolveRole,
+  roleChoice,
+  suggestedAgent,
+  toggleRole,
+  useRoleChoice,
+} from './new-session/role-choice'
 import { useStartConfig } from './new-session/use-start-config'
 import { openTask } from './new-session/open-task'
 import {
@@ -778,8 +785,22 @@ function DraftComposer({
   const libraryPendingApproval =
     selection?.kind === 'library' &&
     workflows.entries.some((e) => e.id === selection.workflowId && !usableWorkflow(e))
+  // The role chosen for the next session, which a workflow's steps replace with their own.
+  const roles = useKettuRoles(hostId)
+  useEffect(() => {
+    void loadKettuRoles(hostId)
+  }, [hostId])
+  const rolesLoaded = useKettuRolesStore((s) => s.byHost[hostId ?? ''] !== undefined)
+  const roleSelection = useRoleChoice((s) => (s.selection?.draft === draftKey ? s.selection : null))
+  const remembered =
+    !parent && hostDefault.remembered?.agentId === resolvedDefaultAgent
+      ? hostDefault.remembered?.role
+      : null
+  const requestedRole = roleSelection ? roleSelection.role : remembered
+  const role = workflowMode ? null : resolveRole(roles, requestedRole)
   const canSend =
     !submitting &&
+    (workflowMode || !requestedRole || rolesLoaded) &&
     (workflowMode
       ? aiGenerateMode
         ? !!agentId && !!taskProject && holdsMessage && !held
@@ -857,17 +878,11 @@ function DraftComposer({
   const displayProvider = draftProvider !== undefined ? draftProvider : defaultProviderView
   const providerArg: SessionProviderView | null | undefined =
     draftProvider !== undefined ? draftProvider : (defaultProviderView ?? undefined)
-  // The role chosen for the next session, which a workflow's steps replace with their own.
-  const roles = useKettuRoles(hostId)
-  useEffect(() => {
-    void loadKettuRoles(hostId)
-  }, [hostId])
-  const roleRef = useRoleChoice((s) => s.ref)
-  const role = workflowMode ? null : (roles.find((r) => r.ref === roleRef) ?? null)
   const roleAgents = useMemo(() => (onAgents ?? []).filter(canStart), [onAgents])
   useEffect(() => {
-    if (role) applyRole(role, agentId, roleAgents, hostId, config)
-  }, [role, agentId, roleAgents, hostId, config])
+    // Restoring a role must not override a model or effort the user chose after that role.
+    if (role && roleSelection) applyRole(role, agentId, roleAgents, hostId, config)
+  }, [role, roleSelection, agentId, roleAgents, hostId, config])
   const model = config?.find((o): o is SelectOption => o.category === 'model' && isSelect(o))
   // A provider draft must never be sent to a prewarmed official session.
   const [providerEfforts, setProviderEfforts] = useState<Record<string, string>>({})
@@ -1410,7 +1425,12 @@ function DraftComposer({
         role?.ref ?? null,
         hostId,
         paneId,
-        { draft: draftKey, text: baseText, ...(projectOwner ? { projectOwner } : {}) },
+        {
+          draft: draftKey,
+          text: baseText,
+          ...(projectOwner ? { projectOwner } : {}),
+          ...(!parent && !workflowMode ? { rememberRole: role ? roleChoice(role) : null } : {}),
+        },
         providerArg,
       )
       if (aiGenerateMode) await request
@@ -1464,8 +1484,9 @@ function DraftComposer({
 
   // The role's suggested agent, when this computer has it, is the tray's agent; the user may change it.
   const chooseRole = (picked: TuttiRole, suggested: AgentId | null) => {
-    toggleRole(picked.ref)
-    if (useRoleChoice.getState().ref !== null && suggested && paneId) {
+    const next = role?.ref === picked.ref ? null : picked
+    toggleRole(draftKey, next)
+    if (next && suggested && paneId) {
       choosePaneAgent(paneId, suggested)
     }
     requestAnimationFrame(() => editor.current?.focus())
@@ -1974,7 +1995,12 @@ function DraftComposer({
             />
           )
         )}
-        {agentId && role && (
+        {!workflowMode && rolesLoaded && requestedRole && !role && (
+          <p role="status" className="px-2.75 text-xs text-secondary">
+            {t('newSession.role.unavailable')}
+          </p>
+        )}
+        {agentId && role && roleSelection && (
           <RoleNotices role={role} agentId={agentId} agents={roleAgents} hostId={hostId} />
         )}
         {agentId && <StartNotices agentId={agentId} hostId={hostId} />}

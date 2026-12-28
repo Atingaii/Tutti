@@ -236,7 +236,7 @@ function settle(card: Draft): void {
   }
   const numbered = (row: string[], i: number) =>
     new RegExp(`^${i + 1}[.、)]\\s*\\S`).test(row[0] ?? '')
-  if (rows.length > 1 && rows.every(numbered)) {
+  if (card.type !== 'gallery' && rows.length > 1 && rows.every(numbered)) {
     for (const row of rows) row[0] = row[0]!.replace(/^\d+[.、)]\s*/, '')
   }
   const marked = (names: readonly string[]): number =>

@@ -33,6 +33,8 @@ import { parseDiscoveryEvent } from '@shared/remote/discovery'
 import {
   applyListEdit,
   DEFAULT_SETTINGS,
+  rememberedSession,
+  type LastUsedSession,
   normalizeNewSessionWorkspace,
   type NewSessionWorkspace,
   type SettingsFile,
@@ -317,6 +319,7 @@ export function cachedHostSettingsStateOf(hostId: string | null): {
 
 /** Reactive read of a target host's configured `defaultAgent` and whether it is disabled. */
 export function useHostDefaultAgent(hostId: string | null): {
+  remembered: LastUsedSession | null
   defaultAgent: AgentId | null
   loaded: boolean
   disabled: boolean
@@ -324,8 +327,10 @@ export function useHostDefaultAgent(hostId: string | null): {
   const scope = hostId === null ? LOCAL_SCOPE : hostScope(hostId)
   return scope.useSettingsStore(
     useShallow((s) => {
-      const defaultAgent = s.settings.general.defaultAgent
+      const remembered = s.loaded ? rememberedSession(s.settings.general) : null
+      const defaultAgent = s.settings.general.defaultAgent ?? remembered?.agentId ?? null
       return {
+        remembered,
         defaultAgent,
         loaded: s.loaded,
         disabled: defaultAgent !== null && s.settings.disabledAgents.includes(defaultAgent),
@@ -604,7 +609,8 @@ function createScope(hostId: string): OtherScope {
     if (
       previous.part &&
       next.part &&
-      previous.part.general.defaultAgent !== next.part.general.defaultAgent
+      (previous.part.general.defaultAgent !== next.part.general.defaultAgent ||
+        previous.part.general.defaultAgentUnset !== next.part.general.defaultAgentUnset)
     ) {
       resetDraftAgent(hostId)
     }

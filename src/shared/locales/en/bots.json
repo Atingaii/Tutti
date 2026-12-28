@@ -971,14 +971,14 @@
     "livesOn": "Lives on {{host}}",
     "chooseHome": "Home computer",
     "role": "Role",
-    "fromExample": "Start from an example",
+    "fromExample": "Use template",
     "blank": "Start blank",
-    "exampleNote": "An example fills in the role, suggested resources, and any untouched name or avatar; your own edits stay.",
+    "exampleNote": "Built-in examples also suggest work limits. Templates grant no access.",
     "rolePlaceholder": "For the agents: what it handles, what it leaves alone, and how it hands work back.",
     "roleSummary": "The first sentence is its summary",
     "roleEvery": "Every session it opens starts with it",
     "resources": "Resources",
-    "resourcesNote": "It can only touch what is listed here; for anything else it asks you in the chat first.",
+    "resourcesNote": "Bots can use the resources you grant here. They will ask before using anything else.",
     "space": "Workspace",
     "spaceOwn": "Its workspace",
     "spaceNamed": "{{name}}’s workspace",
@@ -992,7 +992,18 @@
     "create": "Create",
     "missingName": "Give it a name first",
     "badHandle": "A handle uses lowercase letters, digits, - and _",
-    "noAgent": "No agent on this computer can run a Bot"
+    "noAgent": "No agent on this computer can run a Bot",
+    "examples": "Built-in examples",
+    "roleTemplates": "Role templates on this computer",
+    "readingTemplate": "Loading template…",
+    "retryTemplates": "Could not load templates. Retry",
+    "copiedTemplate": "Copied instructions from “{{name}}”. You can edit them here and set access separately.",
+    "replacePrompt": "Replace your edited instructions?",
+    "replace": "Replace",
+    "templateChanged": "The template changed or was removed. Choose it again.",
+    "templateTooLong": "Shorten the template to {{max}} characters or fewer before using it.",
+    "showAll": "View all Bots ({{count}})",
+    "showLess": "Show less"
   },
   "delegation": {
     "title": "Specialist delegation",
@@ -1272,7 +1283,7 @@
     "title": "{{name}}'s settings",
     "tocLabel": "Settings sections",
     "sections": {
-      "role": "Role",
+      "role": "Identity and role",
       "model": "Model",
       "access": "Access",
       "callers": "Who can call it",
@@ -1282,7 +1293,7 @@
       "lifecycle": "Pause or delete"
     },
     "sectionSubs": {
-      "role": "Every job {{name}} starts begins with this.",
+      "role": "Choose a name, avatar and instructions for {{name}}.",
       "model": "Default engine and chat level for new chats; each chat can switch in its tray.",
       "access": "Only what’s listed here can be touched; for anything else {{name}} asks first.",
       "callers": "Control who, which channels, webhooks, routines, and Bots can reach {{name}}.",
@@ -1323,7 +1334,7 @@
     "missing": "This Bot is gone.",
     "name": "Name",
     "handle": "Handle",
-    "roleFoot": "The Bot can't change its role itself; it can only propose a change in a chat, written once you confirm it.",
+    "roleFoot": "Bots can suggest changes to their instructions. You decide whether to apply them.",
     "projectsAndComputers": "Projects and computers",
     "projectSidebar": "Project sidebar",
     "showWorkInProjects": "Show work sessions in project list by default",
@@ -1576,7 +1587,10 @@
     "webhookProjectNewHint": "Without one, it works in {{name}}'s workspace.",
     "webhookNewNote": "Calls reach {{home}} through Tutti's servers, so it must be signed in to a Tutti account.",
     "runRoutine": "Run now",
-    "toggleRoutine": "Enable {{name}}"
+    "toggleRoutine": "Enable {{name}}",
+    "templateNote": "Only the instructions change. Name, model and access stay the same.",
+    "templatePreview": "Previewing instructions from “{{name}}”. Save to apply them.",
+    "saveRole": "Save role"
   },
   "picker": {
     "label": "Agent and model: {{agent}}, {{model}}",

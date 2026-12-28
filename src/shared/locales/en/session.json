@@ -316,6 +316,7 @@
       "allowBotMcp": "Always allowed for this Bot",
       "rejectOnce": "Denied",
       "rejectAlways": "Always denied",
+      "allowedByTask": "Allowed by the task",
       "allowedByRoutine": "Allowed by the routine",
       "deniedOutsideScope": "Denied automatically: outside what it may do",
       "allowedWithinBot": "Allowed within {{name}}'s level",
@@ -1509,7 +1510,8 @@
       }
     },
     "role": {
-      "group": "Roles",
+      "group": "Role templates",
+      "unavailable": "The selected role is unavailable on this computer. This session will start without a role.",
       "agents": "Agents",
       "yours": "Yours",
       "anyAgent": "Any agent",

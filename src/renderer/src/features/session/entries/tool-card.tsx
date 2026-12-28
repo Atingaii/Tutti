@@ -11,6 +11,7 @@ import { TurnDots } from '../turn-dots'
 import { useEntry, useEntryAnimation } from '../use-thread'
 import { revealWaiting } from './helpers'
 import { PermissionEntry } from './permission-card'
+import { needsPermissionCard } from './permission-result'
 import { AnsweredAsk, OptionQuestionCard, QuestionCard } from './question-card'
 import { workflowCardOf } from './workflow-tools'
 import { StepCard } from './tool-call'
@@ -148,7 +149,7 @@ export const ToolCard = memo(function ToolCard({
   if (workflowCardOf(entry)) {
     return (
       <>
-        {result && (typeof result !== 'object' || result.by !== 'routine') && (
+        {needsPermissionCard(result) && (
           <PermissionEntry
             ref={null}
             sessionId={sessionId}
@@ -215,7 +216,7 @@ export const ToolCard = memo(function ToolCard({
   }
   // A request waiting for the user, and once answered its folded card over the call: one element
   // throughout, so the card folds where it stands.
-  if (permission || (result && (typeof result !== 'object' || result.by !== 'routine'))) {
+  if (permission || needsPermissionCard(result)) {
     return (
       <PermissionEntry
         ref={ref}

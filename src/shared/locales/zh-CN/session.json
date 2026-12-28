@@ -298,6 +298,7 @@
       "allowBotMcp": "已对此 Bot 始终允许",
       "rejectOnce": "已拒绝",
       "rejectAlways": "已始终拒绝",
+      "allowedByTask": "由任务自动允许",
       "allowedByRoutine": "由定时任务允许",
       "deniedOutsideScope": "超出可自动处理的范围，已自动拒绝",
       "allowedWithinBot": "在 {{name}} 的级别内允许",
@@ -1443,7 +1444,8 @@
       }
     },
     "role": {
-      "group": "角色",
+      "group": "角色模板",
+      "unavailable": "这台电脑上找不到所选角色。本次会话将不使用角色。",
       "agents": "智能体",
       "yours": "你的",
       "anyAgent": "任意智能体",

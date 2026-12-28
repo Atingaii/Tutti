@@ -131,6 +131,8 @@ import { isPrivateEntry, usesChannel } from './channel-view'
 import { DeleteBotDialog } from './delete-bot-dialog'
 import { AddGrantRow, GrantRow, GrantsCard, LevelMenu } from './grant-rows'
 import { RoleEditor } from './new-bot-page'
+import { BotTemplateMenu, BotTemplateNotice } from './bot-template-menu'
+import { useBotTemplate } from './use-bot-template'
 import {
   NewWebhookPage,
   WebhookPage,
@@ -429,7 +431,12 @@ export default function BotSettings({
               subtitle={t('manage.sectionSubs.role', { name: bot.name })}
               first
             >
-              <RoleSection bot={bot} homeName={homeName} />
+              <RoleSection
+                key={JSON.stringify([bot.id, home])}
+                bot={bot}
+                homeName={homeName}
+                home={home ?? botHost(bot.id)}
+              />
             </SettingsAnchorSection>
 
             <SettingsAnchorSection
@@ -831,13 +838,36 @@ function BotIdentity({ bot, homeName }: { bot: BotView; homeName: string }) {
   )
 }
 
-function RoleSection({ bot, homeName }: { bot: BotView; homeName: string }) {
+function RoleSection({
+  bot,
+  homeName,
+  home,
+}: {
+  bot: BotView
+  homeName: string
+  home: string | null
+}) {
   const { t } = useTranslation('bots')
   const save = useSave(bot.id)
   const currentRole = bot.roleMarkdown ?? ''
   const [editing, setEditing] = useState(false)
   const [role, setRole] = useState(currentRole)
   const [roleConflict, setRoleConflict] = useState(false)
+  const [preview, setPreview] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const picker = useBotTemplate({
+    home,
+    hasDraft: Boolean(role.trim()),
+    onTemplate(source) {
+      setRole(source.body)
+      setPreview(true)
+    },
+    onExample(id) {
+      if (!id) return
+      setRole(t(`examples.${id}.role`))
+      setPreview(true)
+    },
+  })
   const baseRoleHashRef = useRef<string | undefined>(bot.roleHash)
   const savingRoleRef = useRef<Promise<boolean> | null>(null)
 
@@ -847,6 +877,7 @@ function RoleSection({ bot, homeName }: { bot: BotView; homeName: string }) {
       return true
     }
     if (savingRoleRef.current) return savingRoleRef.current
+    setSaving(true)
     const expectedRoleHash = baseRoleHashRef.current
     const pending = save({
       roleMarkdown: role,
@@ -863,6 +894,7 @@ function RoleSection({ bot, homeName }: { bot: BotView; homeName: string }) {
         return true
       })
       .finally(() => {
+        setSaving(false)
         if (savingRoleRef.current === pending) savingRoleRef.current = null
       })
     savingRoleRef.current = pending
@@ -882,13 +914,17 @@ function RoleSection({ bot, homeName }: { bot: BotView; homeName: string }) {
         <GroupLabel
           group={{
             id: 'role-doc',
-            label: 'ROLE.md',
+            label: t('create.role'),
             description: facts,
             actions: editing ? (
               <>
-                {roleConflict && (
+                <BotTemplateMenu home={home} picker={picker} existing disabled={saving} />
+                {(roleConflict || preview) && (
                   <SetButton
+                    disabled={saving || picker.loading}
                     onClick={() => {
+                      picker.reset()
+                      setPreview(false)
                       setRole(currentRole)
                       baseRoleHashRef.current = bot.roleHash
                       setRoleConflict(false)
@@ -900,13 +936,18 @@ function RoleSection({ bot, homeName }: { bot: BotView; homeName: string }) {
                 )}
                 <SetButton
                   variant="primary"
+                  disabled={saving || picker.loading || Boolean(picker.replace)}
                   onClick={() => {
                     void saveRole().then((ok) => {
-                      if (ok) setEditing(false)
+                      if (ok) {
+                        picker.reset()
+                        setPreview(false)
+                        setEditing(false)
+                      }
                     })
                   }}
                 >
-                  {t('manage.roleDone')}
+                  {t(preview ? 'manage.saveRole' : 'manage.roleDone')}
                 </SetButton>
               </>
             ) : (
@@ -925,14 +966,28 @@ function RoleSection({ bot, homeName }: { bot: BotView; homeName: string }) {
           }}
         />
         {editing ? (
-          <RoleEditor
-            value={role}
-            onChange={setRole}
-            onBlur={() => {
-              void saveRole()
-            }}
-            foot={[t('create.roleSummary'), t('manage.roleMarkdown')]}
-          />
+          <>
+            <BotTemplateNotice picker={picker} existing />
+            <RoleEditor
+              value={role}
+              readOnly={saving || picker.loading}
+              onChange={(text) => {
+                setRole(text)
+                picker.reset()
+              }}
+              onBlur={(event) => {
+                // An imported role stays a preview until the user explicitly saves it.
+                if (
+                  preview ||
+                  event.relatedTarget?.closest('.k-head-actions')?.closest('section') ===
+                    event.currentTarget.closest('section')
+                )
+                  return
+                void saveRole()
+              }}
+              foot={[t('create.roleSummary'), t('manage.roleMarkdown')]}
+            />
+          </>
         ) : (
           <RowGroup>
             <div className="k-row">

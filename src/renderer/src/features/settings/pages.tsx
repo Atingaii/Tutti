@@ -1,7 +1,6 @@
 import {
   BotIcon,
   LayoutLeftIcon,
-  UserGroupIcon,
   Download04Icon,
   ComputerTerminal01Icon,
   HardDriveIcon,
@@ -342,17 +341,6 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
       ]),
     ],
   }
-  const rolesPage: SectionDef = {
-    id: 'roles',
-    title: t('sections.roles'),
-    description: t('pages.roles', onHost),
-    icon: UserGroupIcon,
-    rows: under(
-      group('roles', t('sections.roles'), { unlabeled: true }),
-      take(agents, ['user-roles']),
-    ),
-  }
-
   const workflowsPage: SectionDef = {
     id: 'workflows',
     title: t('sections.workflows'),
@@ -367,11 +355,18 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     description: t('pages.bots', onHost),
     icon: BotIcon,
     rows: [
-      ...agents.rows.filter((r) => r.id.startsWith('bots-')),
       ...under(
-        group('work', t('bots.groups.work')),
-        take(conversation, ['auto-archive-finished-bot-work']),
+        group('manage', t('agents.bots.manage.name'), { unlabeled: true }),
+        take(agents, ['bots-manage']),
       ),
+      ...under(
+        group('roles', t('sections.roles'), { unlabeled: true }),
+        take(agents, ['user-roles']),
+      ),
+      ...under(group('work', t('bots.groups.work')), [
+        ...take(agents, ['bots-max-concurrent', 'bots-allow-handoff']),
+        ...take(conversation, ['auto-archive-finished-bot-work']),
+      ]),
     ],
   }
 
@@ -478,7 +473,6 @@ export function useSettingsSections(client: ClientParts): SectionDef[][] {
     [
       agentsPage,
       harnesses,
-      rolesPage,
       providers,
       memory,
       workflowsPage,

@@ -8,7 +8,6 @@ import {
   Edit02Icon,
   FolderOpenIcon,
   LaptopIcon,
-  MagicWand01Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
@@ -45,6 +44,7 @@ import {
   openNewSession,
   useViewStore,
   type BotPrefillDraft,
+  type BotRoleTemplate,
 } from '@renderer/stores/view'
 import { AgentModelPicker, type AgentChoice } from './agent-model-picker'
 import {
@@ -53,6 +53,8 @@ import {
   type PendingPackAvatarSelection,
 } from './avatar-picker'
 import { BotAvatar } from './bot-avatar'
+import { BotTemplateMenu, BotTemplateNotice } from './bot-template-menu'
+import { useBotTemplate } from './use-bot-template'
 import { BotSettingsStyles } from './bot-settings-styles'
 import {
   mergeGrants,
@@ -74,6 +76,7 @@ function exampleLevel(id: BotExampleId | null | undefined): BotGrantLevel {
 
 export default function NewBotPage({
   example,
+  template,
   prefill = null,
   hostId: home = null,
   invitation,
@@ -84,6 +87,7 @@ export default function NewBotPage({
     created: (botId: string) => void
   }
   example?: BotExampleId | null
+  template?: BotRoleTemplate
   /** Draft fields filled in when opened from "Edit first" on a create_bot proposal card. */
   prefill?: BotPrefillDraft | null
   /** The host a new Bot is made on, null being this computer. */
@@ -117,6 +121,24 @@ export default function NewBotPage({
   const [role, setRole] = useState(
     prefill ? prefill.roleMarkdown : start ? t(`examples.${start.id}.role`) : '',
   )
+  const [roleEdited, markRoleEdited] = useState(Boolean(prefill?.roleMarkdown))
+  const picker = useBotTemplate({
+    home,
+    initial: template,
+    hasDraft: roleEdited && Boolean(role.trim()),
+    onTemplate(source) {
+      if (!nameTouched) {
+        setName(source.title.length <= BOT_NAME_CHARS ? source.title : '')
+        if (!handleTouched) setHandle(slugifyBotHandle(source.slug))
+      }
+      setRole(source.body)
+      markRoleEdited(false)
+    },
+    onExample(id) {
+      applyExample(id)
+      markRoleEdited(false)
+    },
+  })
   const [limits, setLimits] = useState<BotLimits>(
     prefill?.limits ?? start?.limits ?? DEFAULT_BOT_LIMITS,
   )
@@ -151,16 +173,20 @@ export default function NewBotPage({
   const sshGrants = grants.flatMap((grant, index) =>
     grant.kind === 'ssh' ? [{ grant, index }] : [],
   )
-  const problem = !name.trim()
-    ? t('create.missingName')
-    : !handleOk
-      ? t('create.badHandle')
-      : !choice
-        ? t('create.noAgent')
-        : null
+  const problem = picker.loading
+    ? t('create.readingTemplate')
+    : picker.replace
+      ? t('create.replacePrompt')
+      : !name.trim()
+        ? t('create.missingName')
+        : !handleOk
+          ? t('create.badHandle')
+          : !choice
+            ? t('create.noAgent')
+            : null
 
   // An example fills the role, suggested limits and any untouched name, handle or avatar.
-  const applyExample = (id: BotExampleId | null) => {
+  function applyExample(id: BotExampleId | null) {
     const spec = id ? BOT_EXAMPLES.find((e) => e.id === id) : undefined
     const nextIdentity = resolveExampleIdentity(
       {
@@ -413,36 +439,18 @@ export default function NewBotPage({
                 </h2>
               </span>
               <span className="k-head-actions">
-                <Dropdown
-                  align="end"
-                  items={[
-                    ...BOT_EXAMPLES.map((spec) => ({
-                      label: t(`examples.${spec.id}.name`),
-                      description: t(`examples.${spec.id}.description`),
-                      onSelect: () => applyExample(spec.id),
-                    })),
-                    { label: t('create.blank'), divider: true, onSelect: () => applyExample(null) },
-                  ]}
-                  footer={<p className="kbn-menu-note">{t('create.exampleNote')}</p>}
-                  trigger={({ open, toggle }) => (
-                    <button
-                      type="button"
-                      className="kbn-quiet"
-                      aria-haspopup="menu"
-                      aria-expanded={open}
-                      onClick={toggle}
-                    >
-                      <Icon icon={MagicWand01Icon} size={14} />
-                      {t('create.fromExample')}
-                      <Icon icon={ArrowDown01Icon} size={12} />
-                    </button>
-                  )}
-                />
+                <BotTemplateMenu home={home} disabled={saving} picker={picker} />
               </span>
             </header>
+            <BotTemplateNotice picker={picker} />
             <RoleEditor
               value={role}
-              onChange={setRole}
+              readOnly={picker.loading}
+              onChange={(text) => {
+                setRole(text)
+                markRoleEdited(true)
+                picker.reset()
+              }}
               foot={[t('create.roleSummary'), t('create.roleEvery')]}
             />
           </section>
@@ -552,13 +560,15 @@ function ResourceGroup({
 /** A role's text on a card, with what it is for along its foot. */
 export function RoleEditor({
   value,
+  readOnly,
   onChange,
   onBlur,
   foot,
 }: {
   value: string
+  readOnly?: boolean
   onChange: (value: string) => void
-  onBlur?: () => void
+  onBlur?: React.FocusEventHandler<HTMLTextAreaElement>
   foot: [string, string]
 }) {
   const { t } = useTranslation('bots')
@@ -567,6 +577,7 @@ export function RoleEditor({
       <textarea
         className="kbn-role__text"
         value={value}
+        readOnly={readOnly}
         rows={6}
         maxLength={BOT_ROLE_CHARS}
         spellCheck={false}

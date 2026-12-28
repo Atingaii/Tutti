@@ -1,12 +1,13 @@
 import { create } from 'zustand'
 import type { AgentStatus, TuttiRole } from '@shared/agent-host'
 import { harnessOf } from '@shared/agents'
+import type { SessionRoleChoice } from '@shared/settings'
 import type { AgentId, ConfigOption } from '@shared/thread'
 import { isSelect } from '@renderer/features/session/composer/options'
+import { errorMessage } from '@renderer/lib/host'
+import { hostScope, LOCAL_SCOPE } from '@renderer/stores/host-scope'
+import { useWorkspaceStore } from '@renderer/stores/workspace'
 import { setOption } from './prepared'
-
-// The role New session starts the next session as, by its reference. It lasts until that session
-// starts or the user picks it again to drop it; what it suggests is applied to the tray once.
 
 /** A suggestion of the role that the tray could not take, and what it starts with instead. */
 export interface RoleNotice {
@@ -16,30 +17,88 @@ export interface RoleNotice {
 }
 
 interface RoleChoiceStore {
-  ref: string | null
+  /** A null role overrides the remembered one for this draft and computer. */
+  selection: { draft: string; role: SessionRoleChoice | null } | null
   /** What of the role's suggestions was applied for this agent already. */
   applied: { key: string; model: boolean; effort: boolean } | null
   notices: RoleNotice[]
 }
 
 export const useRoleChoice = create<RoleChoiceStore>(() => ({
-  ref: null,
+  selection: null,
   applied: null,
   notices: [],
 }))
 
-/** Picks the role, or drops it when it is the one chosen. */
-export function toggleRole(ref: string): void {
-  useRoleChoice.setState((s) => ({
-    ref: s.ref === ref ? null : ref,
-    applied: null,
-    notices: [],
-  }))
+export function roleChoice(role: TuttiRole): SessionRoleChoice {
+  return { ref: role.ref, pluginId: role.origin.kind === 'plugin' ? role.origin.id : null }
 }
 
-/** The session started; the next one starts with no role. */
-export function roleStarted(): void {
-  useRoleChoice.setState({ ref: null, applied: null, notices: [] })
+export function resolveRole(
+  roles: TuttiRole[],
+  choice?: SessionRoleChoice | null,
+): TuttiRole | null {
+  if (!choice) return null
+  return (
+    roles.find(
+      (role) => role.ref === choice.ref && roleChoice(role).pluginId === choice.pluginId,
+    ) ?? null
+  )
+}
+
+export function toggleRole(draft: string, role: TuttiRole | null): void {
+  useRoleChoice.setState({
+    selection: { draft, role: role ? roleChoice(role) : null },
+    applied: null,
+    notices: [],
+  })
+}
+
+let submitted = 0
+const remembered = new WeakMap<object, number>()
+
+/** Apply only after a successful start. Replies from two panes can arrive in either order. */
+export function trackSessionChoice(
+  draft: string,
+  hostId: string | null,
+  agentId: AgentId,
+  ref: string | null,
+  role: SessionRoleChoice | null | undefined,
+): () => void {
+  const { selection } = useRoleChoice.getState()
+  const primary = useWorkspaceStore.getState().historyScope?.primary
+  const store =
+    role === undefined ? null : (hostId === null ? LOCAL_SCOPE : hostScope(hostId)).useSettingsStore
+  const optedIn = store?.getState().settings.general.defaultAgentUnset === 'last'
+  const order = ++submitted
+  return () => {
+    if (primary !== useWorkspaceStore.getState().historyScope?.primary) return
+    if (
+      selection?.draft === draft &&
+      (selection.role?.ref ?? null) === ref &&
+      selection === useRoleChoice.getState().selection
+    ) {
+      useRoleChoice.setState({ selection: null, applied: null, notices: [] })
+    }
+    if (!store || !optedIn || role === undefined || order < (remembered.get(store) ?? 0)) return
+    const {
+      settings: { general },
+      loaded,
+      update,
+    } = store.getState()
+    if (!loaded || general.defaultAgent !== null || general.defaultAgentUnset !== 'last') return
+    remembered.set(store, order)
+    const saved = general.lastUsedSession
+    if (
+      saved?.agentId === agentId &&
+      saved.role?.ref === role?.ref &&
+      saved.role?.pluginId === role?.pluginId
+    )
+      return
+    void update({ general: { lastUsedSession: { agentId, role } } }).catch((error: unknown) =>
+      console.warn(`Could not remember the session choice: ${errorMessage(error)}`),
+    )
+  }
 }
 
 /** The agent a role suggests among the host's: by its id, or the first of the harness named. */

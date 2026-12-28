@@ -99,7 +99,12 @@ https://github.com/KettuAI/Kettu/compare/99d56daa6ee4b95e3397f98008198e5e4474fcc
 Routine scope checks also use the host path resolution rules from Kettu.
 https://github.com/KettuAI/Kettu/blob/de26a8ed6805a9f0a8889ffd99323527972c3bbe/src/agent-host/routines/scope.ts
 
-The independent workspace relay service is based on KettuAI/relay v0.1.8
-and retains its own AGPL-3.0 license and notices. The build in
+Selected session, plan, approval and reply card updates were adapted for
+Tutti on 2026-12-28 from Kettu v0.1.112 by Amigoer and contributors.
+https://github.com/KettuAI/Kettu/compare/de26a8ed6805a9f0a8889ffd99323527972c3bbe...b72a0ba6428f646149afeeb6341175d8a4e7a7e1
+
+The independent workspace relay service is based on KettuAI/relay v0.1.10
+with Tutti's dual-origin settings from its v0.1.8 adapter. It retains its
+own AGPL-3.0 license and notices. The build in
 tools/workspace/relay-bridge produces its corresponding source archive.
-https://github.com/KettuAI/relay/tree/v0.1.8
+https://github.com/KettuAI/relay/tree/v0.1.10

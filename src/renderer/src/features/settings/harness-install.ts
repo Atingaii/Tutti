@@ -58,6 +58,7 @@ export function addDefaultAgents(
   if (
     harnesses.length > 0 &&
     settings.getState().settings.general.defaultAgent === null &&
+    settings.getState().settings.general.defaultAgentUnset !== 'last' &&
     usableAgents(order, byId).length === 0
   ) {
     patch.general = { defaultAgent: harnesses[0]! }

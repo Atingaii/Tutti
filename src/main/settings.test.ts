@@ -67,6 +67,45 @@ const save = (value: unknown): Promise<void> =>
   writeFile(join(dir, 'settings.json'), typeof value === 'string' ? value : JSON.stringify(value))
 
 describe('settings persistence', () => {
+  it('keeps the last ordinary session choice on its own host, including an explicit plain session', async () => {
+    const store = await SettingsStore.load(dir)
+    const choice = { agentId: 'codex', role: { ref: 'lead', pluginId: 'author/team' } } as const
+    const general = { defaultAgentUnset: 'last', lastUsedSession: choice } as const
+    store.update({ general })
+    await store.flush({ throwOnError: true })
+    const loaded = (await SettingsStore.load(dir)).get()
+    expect(loaded.general).toMatchObject(general)
+    expect(hostSettingsPart(loaded).general).toMatchObject(general)
+    const portable = extractPortableSettings(loaded)
+    expect(Object.keys(portable)).not.toContain('general.lastUsedSession')
+    expect(Object.keys(portable)).not.toContain('general.defaultAgentUnset')
+    const another = hostSettingsPart(DEFAULT_SETTINGS)
+    delete another.general.defaultAgentUnset
+    delete another.general.lastUsedSession
+    const older = withHostSettings(loaded, another)
+    expect(older.general.lastUsedSession).toBeUndefined()
+    expect(older.general.defaultAgentUnset).toBeUndefined()
+    const plain = { agentId: 'codex', role: null } as const
+    store.update({ general: { lastUsedSession: plain } })
+    await store.flush({ throwOnError: true })
+    expect((await SettingsStore.load(dir)).get().general.lastUsedSession).toEqual(plain)
+  })
+
+  it('rejects malformed role selections and extra template data in the host settings', () => {
+    for (const role of [
+      'lead',
+      { ref: '', pluginId: null },
+      { ref: 'lead', pluginId: '' },
+      { ref: 'lead', pluginId: null, body: 'private instructions' },
+      { ref: 'a\nb', pluginId: null },
+    ]) {
+      expect(() =>
+        validateSettingsPatch({ general: { lastUsedSession: { agentId: 'codex', role } } }),
+      ).toThrow()
+    }
+    expect(() => validateSettingsPatch({ general: { defaultAgentUnset: 'automatic' } })).toThrow()
+  })
+
   it('leaves a file that could not be read in place and refuses a strict flush', async () => {
     const folder = join(dir, 'settings.json')
     await mkdir(folder)

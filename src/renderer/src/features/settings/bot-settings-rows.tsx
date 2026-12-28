@@ -4,39 +4,31 @@ import {
   parseBotMaxConcurrent,
   resolveBotMaxConcurrentCommit,
 } from '@shared/settings-draft-input'
-// Inline controls for Settings > Agents > Bots.
 
-import { type ReactNode } from 'react'
-import { Add01Icon, PlugSocketIcon } from '@hugeicons/core-free-icons'
+import { type ReactNode, useState } from 'react'
+import { Add01Icon, PlugSocketIcon, UserGroupIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import { marketplaceBrowsing } from '@renderer/lib/product'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { sortedBots, useBotsStore } from '@renderer/stores/bots'
 import { useHostScope } from '@renderer/stores/host-scope'
-import { closeSettings, openBot, openBotEditor, openMarketplace } from '@renderer/stores/view'
+import { openBotManage, openBotEditor, openMarketplace, openRooms } from '@renderer/stores/view'
 import { ControlError, SetButton, SetInput, SettingSwitch } from './controls'
 import { BlockLine } from './rows'
 import { useApply } from './use-apply'
 import { useBlurCommitDraft } from './use-blur-commit-draft'
 
-/** Entry row inside Settings > Agents > Bots so users can create, open, or extend Bots even when none exist yet. */
 export function BotManageRow({ text }: { text: ReactNode }) {
   const { t } = useTranslation('bots')
   const { hostId } = useHostScope()
-  const byId = useBotsStore((s) => s.byId)
-  const bots = hostId === null ? sortedBots(byId) : []
+  const [expanded, setExpanded] = useState(false)
+  const bots = useBotsStore(
+    useShallow((s) => sortedBots(s.byId).filter((bot) => (s.homes[bot.id] ?? null) === hostId)),
+  )
 
-  if (hostId !== null) {
-    return (
-      <div className="k-bots-manage">
-        <BlockLine text={text} />
-      </div>
-    )
-  }
-
-  const quickBots = bots.slice(0, 3)
-
+  const quickBots = expanded ? bots : bots.slice(0, 3)
   return (
     <div className="k-bots-manage">
       <BlockLine text={text}>
@@ -44,20 +36,18 @@ export function BotManageRow({ text }: { text: ReactNode }) {
           <SetButton
             variant="secondary"
             icon={<Icon icon={PlugSocketIcon} size={14} />}
-            onClick={() => {
-              closeSettings()
-              openMarketplace({ tab: 'plugins' })
-            }}
+            onClick={() => openMarketplace({ tab: 'plugins', hostId })}
           >
             {t('channels.managePlugins')}
           </SetButton>
         )}
+        <SetButton icon={<Icon icon={UserGroupIcon} size={14} />} onClick={openRooms}>
+          {t('rooms.title')}
+        </SetButton>
         <SetButton
+          variant="primary"
           icon={<Icon icon={Add01Icon} size={14} />}
-          onClick={() => {
-            closeSettings()
-            openBotEditor(null)
-          }}
+          onClick={() => openBotEditor(null, { hostId })}
         >
           {t('newBot')}
         </SetButton>
@@ -71,14 +61,21 @@ export function BotManageRow({ text }: { text: ReactNode }) {
               variant="secondary"
               className="k-bots-manage__bot"
               icon={<BotAvatar avatar={bot.avatar} name={bot.name} botId={bot.id} size={14} />}
-              onClick={() => {
-                closeSettings()
-                openBot(bot.id)
-              }}
+              onClick={() => openBotManage(bot.id)}
             >
               {bot.name}
             </SetButton>
           ))}
+          {bots.length > 3 && (
+            <SetButton
+              variant="ghost"
+              size="sm"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? t('create.showLess') : t('create.showAll', { count: bots.length })}
+            </SetButton>
+          )}
         </div>
       )}
     </div>

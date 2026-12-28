@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { HostParams } from '@shared/agent-host'
+import type { SessionRoleChoice } from '@shared/settings'
 import type { AgentId, SessionProviderView, UserContent } from '@shared/thread'
 import type { OptionValues } from '@renderer/stores/agent-options'
 import { findPane, type Layout } from '@renderer/features/split/layout'
@@ -18,6 +19,8 @@ export function clonePendingWorktree(
 }
 
 export interface SubmittedNewSessionDraft {
+  /** Only ordinary sessions carry this. A null role explicitly starts a plain session. */
+  rememberRole?: SessionRoleChoice | null
   projectOwner?: string
   /** 提交首条消息时对应的新建会话草稿键。 */
   draft: string

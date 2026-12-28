@@ -28,14 +28,14 @@
     "system-permissions": "系统权限",
     "project-config": "项目配置授权",
     "workflows": "工作流",
-    "bots": "Bots",
+    "bots": "Bots 与房间",
     "devtools": "开发工具",
     "permissions": "权限",
     "storage": "存储",
     "accountComputers": "账号与电脑",
     "incoming": "访问本机",
     "workspaceSync": "同步",
-    "roles": "角色",
+    "roles": "角色模板",
     "layout": "布局",
     "updates": "更新"
   },
@@ -71,7 +71,8 @@
     },
     "defaultAgent": {
       "name": "默认智能体",
-      "description": "新建会话时默认使用的智能体。",
+      "description": "选择“上次使用的”可沿用这台电脑上最近一次普通会话的智能体和角色。",
+      "last": "上次使用的",
       "askEachTime": "每次询问"
     },
     "newSessionList": {
@@ -354,7 +355,7 @@
     },
     "autoArchiveFinishedBotWork": {
       "name": "自动归档已完成的 Bot 工作会话",
-      "description": "默认关闭。关闭后已完成的 Bot 工作会话会保留在侧栏并标记为已完成，由你手动单项归档或一键归档已完成。",
+      "description": "关闭时，已完成的会话会留在侧栏，直到你手动归档。",
       "keywords": "归档 自动归档 Bot 工作会话 已完成 侧栏 保留 手动 archive auto archive bot work finished"
     },
     "autoArchiveFinishedSessions": {
@@ -1612,13 +1613,13 @@
     "commandsAndRoles": {
       "commandsName": "自定义命令",
       "commandsDescription": "来自本机 Tutti 命令文件夹的 Markdown 斜杠命令。插件提供的命令展示在对应插件的市场详情页中。",
-      "rolesName": "自定义角色",
-      "rolesDescription": "在所选电脑上创建和管理角色。新建会话时可选用，插件角色可复制后编辑。",
+      "rolesName": "角色模板",
+      "rolesDescription": "把常用职责存为模板，新建 Bot、会话或工作流时可以复用。",
       "keywords": "命令 角色 斜杠 提示词 markdown 文件夹 自定义 commands roles",
       "commandsCount_one": "{{count}} 条命令",
       "commandsCount_other": "{{count}} 条命令",
-      "rolesCount_one": "{{count}} 个角色",
-      "rolesCount_other": "{{count}} 个角色",
+      "rolesCount_one": "{{count}} 个模板",
+      "rolesCount_other": "{{count}} 个模板",
       "none": "文件夹中还没有内容",
       "show": "展开列表",
       "hide": "收起列表",
@@ -2316,20 +2317,20 @@
     "bots": {
       "group": "这台电脑上的 Bot",
       "note": "可选防跑飞限额对这台电脑上所有 Bot 共同生效。",
-      "keywords": "bot bots 协调 派发 并发 交接",
+      "keywords": "bot bots 房间 成员 职责 角色 协作 并发 交接 rooms",
       "unlimited": "无限制",
       "invalid": "留空表示无限制，或填 {{min}} 到 {{max}} 之间的整数。",
       "manage": {
-        "name": "管理 Bots",
-        "description": "创建常驻 Bot 统筹项目，并接入 Telegram、飞书、GitHub 与定时任务。"
+        "name": "管理 Bot",
+        "description": "修改 Bot 的职责和权限，或管理房间成员。"
       },
       "maxConcurrent": {
         "name": "同时工作的 Bot 会话",
-        "description": "这台电脑上所有 Bot 合起来最多同时运行多少个工作会话（留空表示无限制）。"
+        "description": "限制这台电脑上所有 Bot 同时执行的任务数。留空表示不限制。"
       },
       "allowHandoff": {
-        "name": "智能体能把活交接给 Bot",
-        "description": "允许普通会话里的智能体调用 handoff_to_bot 把任务委派给你的 Bot。"
+        "name": "允许普通会话委派任务",
+        "description": "开启后，会话中的智能体可以把任务交给 Bot 处理。"
       }
     },
     "signOutShared": {
@@ -2667,8 +2668,8 @@
     "project-config_web": "{{host}} 上各项目目录的项目级配置、技能、Hook 与 MCP 服务器授权决定，可随时切换允许或重置。",
     "workflows": "智能体能不能发起工作流、步骤怎么跑，以及 Auto 能选哪些智能体。",
     "workflows_web": "{{host}} 上的智能体能不能发起工作流、步骤怎么跑，以及 Auto 能选哪些智能体。",
-    "bots": "这台电脑上的 Bot，以及它们开的工作会话。",
-    "bots_web": "{{host}} 上的 Bot，以及它们开的工作会话。",
+    "bots": "给 Bot 分配职责，邀请多个 Bot 在房间里协作。",
+    "bots_web": "在 {{host}} 上配置 Bot，邀请多个 Bot 在房间里协作。",
     "devtools": "智能体用到的 Git、工作树、终端和 SSH 服务器。",
     "devtools_web": "{{host}} 上智能体用到的 Git、工作树、终端和 SSH 服务器。",
     "permissions": "Tutti 和智能体在这台电脑上能做什么，以及哪些不用先问就能用。",
@@ -2682,7 +2683,6 @@
     "harnessesWorkspace": "在所选电脑上安装或更新程序，不影响其他电脑。",
     "hostsWorkspace": "账号同步显示偏好。用一次性命令添加 Linux 电脑，项目和会话保留在原电脑上。",
     "layout": "调整侧边栏和顶栏，选择显示哪些页面和按钮。",
-    "roles": "查看这台电脑上的角色，配置角色使用的技能和 MCP 工具。",
     "updates": "管理客户端版本和自动检查更新。",
     "workspaceUpdates": "查看网页客户端与账号下各台电脑的工作区更新。重启工作区前，请先核对运行中的任务。",
     "accountData": "显示偏好随账号同步。可单独开启全局记忆同步，项目和会话保留在原电脑上。",
@@ -5754,7 +5754,7 @@
   },
   "bots": {
     "groups": {
-      "work": "工作会话"
+      "work": "工作与交接"
     }
   },
   "accountScope": {
@@ -5791,22 +5791,21 @@
       "copyHint": "新副本仅保留这台电脑已启用的依赖。请在保存前检查工具和角色说明。",
       "copy": "复制",
       "saveCopy": "保存副本",
-      "changed": "角色内容或来源已变化，请重新打开后再试。",
+      "changed": "模板已修改或移除，请重新选择。",
       "discard": "放弃未保存的修改？",
       "continue": "继续编辑",
       "abandon": "放弃修改",
       "locked": "标识用于在工作流中引用角色。要使用新标识，请复制角色。",
       "tools": "使用的工具",
-      "newHint": "用模板开始，或从头新建。",
-      "loading": "正在读取角色…",
-      "search": "搜索角色",
+      "loading": "正在读取模板…",
+      "search": "搜索角色模板",
       "searchTools": "搜索已启用的工具",
       "noResult": "没有匹配的内容"
     },
-    "keywords": "角色 role roles 身份 提示词 模板 自定义",
+    "keywords": "角色 职责 提示词 模板 自定义 bot room role roles",
     "groups": {
-      "custom": "自定义角色",
-      "plugins": "来自插件的角色"
+      "custom": "我的模板",
+      "plugins": "插件模板"
     },
     "custom": {
       "description": "保存在所选电脑的 marketplace/roles 目录。新建会话时可直接选用。",
@@ -5814,7 +5813,7 @@
       "templates": "常用模板："
     },
     "plugins": {
-      "description": "由已安装的市场插件提供的只读角色。点击「复制为自定义」即可基于它创建可编辑副本。",
+      "description": "插件模板只读，复制后即可编辑。",
       "empty": "当前没有来自已安装插件的角色。"
     },
     "followCurrent": "跟随当前会话模型",
@@ -5822,28 +5821,33 @@
     "needsMcp": "MCP：{{items}}",
     "actions": {
       "openFolder": "打开文件夹",
-      "new": "新建角色",
+      "new": "新建模板",
       "edit": "编辑",
       "copyAsCustom": "复制为自定义",
-      "deleteAria": "删除角色 {{title}}"
+      "deleteAria": "删除模板「{{title}}」",
+      "createBot": "用模板新建 Bot",
+      "createBotAria": "用「{{title}}」新建 Bot",
+      "more": "模板「{{title}}」的更多操作",
+      "blank": "从空白模板开始",
+      "showAll": "查看全部模板（{{count}}）"
     },
     "editor": {
-      "newTitle": "新建角色",
-      "editTitle": "编辑角色",
-      "copyTitle": "复制为自定义角色",
-      "subtitle": "将以带 YAML frontmatter 的 Markdown 文件保存至 marketplace/roles/。",
-      "copySubtitle": "已从插件「{{plugin}}」预填内容，保存后将创建独立的自定义角色。",
-      "titleLabel": "角色名称",
+      "newTitle": "新建角色模板",
+      "editTitle": "编辑角色模板",
+      "copyTitle": "复制角色模板",
+      "subtitle": "新建或编辑 Bot 时可以复制模板的职责。之后更改模板不会影响已有 Bot。",
+      "copySubtitle": "根据插件「{{plugin}}」创建独立模板。",
+      "titleLabel": "模板名称",
       "titlePlaceholder": "例如：代码审查员",
-      "titleRequired": "请填写角色名称。",
-      "slugLabel": "标识（slug）",
+      "titleRequired": "请填写模板名称。",
+      "slugLabel": "模板标识",
       "slugPlaceholder": "例如：code-reviewer",
       "slugHint": "保存路径：marketplace/roles/{{file}}",
-      "slugRequired": "请填写角色标识（slug）。",
-      "slugInvalid": "仅支持 1–64 位字母、数字、点、下划线或连字符，且不能包含“..”。",
-      "slugExists": "已存在同名 slug 的自定义角色。",
-      "descriptionLabel": "简介",
-      "descriptionPlaceholder": "一句话说明该角色的用途（显示在角色菜单中）",
+      "slugRequired": "请在“更多设置”里填写模板标识。",
+      "slugInvalid": "请在“更多设置”里填写有效标识。可使用 1–64 个英文字母、数字、点、下划线或连字符，不能包含连续的点。",
+      "slugExists": "该模板标识已被使用，请在“更多设置”里修改。",
+      "descriptionLabel": "简介（可选）",
+      "descriptionPlaceholder": "用一句话概括这份模板的用途",
       "agentLabel": "推荐智能体",
       "followSession": "跟随当前会话",
       "modelLabel": "推荐模型",
@@ -5856,25 +5860,27 @@
       "mcpLabel": "依赖 MCP（可选）",
       "mcpPlaceholder": "多个以逗号分隔，例如 github, linear",
       "needsHint": "逗号分隔；启用或切换至该角色前会校验依赖是否已安装。",
-      "instructionsLabel": "角色说明（系统提示词）",
-      "instructionsPlaceholder": "填写角色的职责定位、审查标准、输出格式与注意事项…",
-      "instructionsRequired": "请填写角色说明（系统提示词）。",
+      "instructionsLabel": "职责说明",
+      "instructionsPlaceholder": "说明要负责的工作、限制和交付方式…",
+      "instructionsRequired": "请填写职责说明。",
       "byteCount": "{{used}} / {{limit}} KiB",
       "tooLarge": "角色文件大小超过 32 KiB 上限。",
       "previewTitle": "Markdown frontmatter 实时预览",
-      "save": "保存角色",
+      "save": "保存模板",
       "saving": "保存中…",
-      "delete": "删除角色"
+      "delete": "删除角色",
+      "advanced": "更多设置",
+      "advancedHint": "标识用于引用模板。推荐模型和工具供会话与工作流使用，Bot 的模型和权限单独设置。"
     },
     "deleteConfirm": {
-      "title": "删除角色「{{title}}」？",
-      "description": "将从本机移除该角色的 Markdown 文件。正在使用此角色的已有会话仍保留当前角色名，直到你手动切换或退出。",
+      "title": "删除模板「{{title}}」？",
+      "description": "将从所选电脑移除此模板。已复制职责的 Bot 不受影响，引用此模板的工作流需要重新选择。",
       "confirm": "删除"
     },
     "toast": {
-      "created": "已创建角色",
-      "updated": "已保存角色",
-      "deleted": "已删除角色"
+      "created": "已创建模板",
+      "updated": "已保存模板",
+      "deleted": "已删除模板"
     },
     "templates": {
       "reviewer": {

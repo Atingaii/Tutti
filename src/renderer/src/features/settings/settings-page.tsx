@@ -217,9 +217,11 @@ function SettingsLayout({
       ? 'hosts'
       : isWorkspace && shown === 'sharing'
         ? 'artifacts'
-        : shown === 'git'
-          ? 'devtools'
-          : (shown ?? 'general')
+        : shown === 'roles'
+          ? 'bots'
+          : shown === 'git'
+            ? 'devtools'
+            : (shown ?? 'general')
   const parentOf = (id: SettingsPart) => {
     const parent = settingsParent(id)
     return parent && sections.some((section) => section.id === parent) ? parent : null

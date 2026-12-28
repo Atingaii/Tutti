@@ -246,7 +246,6 @@ function Chip({
   tone: Tone
 }) {
   const { t } = useTranslation('session')
-  const reduceMotion = useReducedMotion()
   const noHover = useNoHover()
   const phone = usePhoneWindow()
   // Desktop keeps hover previews (plus instant click-to-open); touch devices and web phone use click-only Popover.
@@ -346,18 +345,7 @@ function Chip({
       {text && (
         // The step's text hides once the bar enters compact tiers, leaving the ring and count.
         <span className="ks-chip__text ks-plan-chip__text">
-          <AnimatePresence initial={false} mode="popLayout">
-            <motion.span
-              key={text}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: EASE_OUT_QUART }}
-              className="block truncate"
-            >
-              {text}
-            </motion.span>
-          </AnimatePresence>
+          <span className="block truncate">{text}</span>
         </span>
       )}
       <span aria-hidden className="ks-chip__dim ks-plan-chip__count tabular">

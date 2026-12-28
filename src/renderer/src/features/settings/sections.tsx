@@ -30,6 +30,7 @@ import {
   CODE_SIZES,
   DEFAULT_BROWSER_PROXY,
   DEFAULT_SETTINGS,
+  defaultAgentPatch,
   MAX_SESSION_TITLE_CONSTRAINTS_CHARS,
   NEW_SESSION_LISTS,
   NEW_SESSION_WORKSPACES,
@@ -183,7 +184,8 @@ export function Language() {
 export function DefaultAgent() {
   const { t } = useTranslation('settings')
   const { hostId, useAgentsStore: useScopedAgentsStore } = useHostScope()
-  const value = useSettings().general.defaultAgent
+  const { general } = useSettings()
+  const value = general.defaultAgent ?? general.defaultAgentUnset ?? 'ask'
   // The fake agent is a development tool, not a choice for everyday use.
   const agents = useScopedAgentsStore(
     useShallow((s) => usableAgents(s.order, s.byId).filter((a) => a.id !== 'fake-agent')),
@@ -191,6 +193,9 @@ export function DefaultAgent() {
   const [apply, error] = useApply()
   const options = [
     { value: 'ask', label: t('general.defaultAgent.askEachTime') },
+    ...(general.defaultAgentUnset !== undefined
+      ? [{ value: 'last', label: t('general.defaultAgent.last') }]
+      : []),
     ...agents.map((agent) => {
       const reason = harnessReason(agent)
       const off = agent.disabled === true
@@ -208,10 +213,10 @@ export function DefaultAgent() {
       <ControlError error={error} />
       <SettingSelect
         label={t('general.defaultAgent.name')}
-        value={value ?? 'ask'}
+        value={value}
         options={options}
         onChange={(v) => {
-          apply({ general: { defaultAgent: v === 'ask' ? null : (v as AgentId) } })
+          apply(defaultAgentPatch(v === 'ask' ? null : (v as AgentId | 'last'), general))
           if (hostId !== null) resetNewSessionDefaultAgent(hostId)
         }}
       />

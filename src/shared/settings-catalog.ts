@@ -18,6 +18,7 @@ import { PLUGIN_SETTING_CHARS } from './plugins'
 import { replyCardEntries } from './settings-catalog-reply-cards'
 import {
   APP_ICONS,
+  defaultAgentPatch,
   AUTO_EXPAND_DEPTHS,
   AUTO_EXPAND_TOOLS,
   checkCustomProxyUrl,
@@ -71,7 +72,6 @@ export const SETTINGS_SECTIONS = [
   'remote',
   'agents',
   'harnesses',
-  'roles',
   'providers',
   'memory',
   'workflows',
@@ -97,6 +97,7 @@ export const SETTINGS_PARTS = {
   sync: 'account',
   sharing: 'artifacts',
   archived: 'storage',
+  roles: 'bots',
   git: 'devtools',
   terminal: 'devtools',
   'ssh-servers': 'devtools',
@@ -561,12 +562,14 @@ const ENTRIES = {
     kind: 'choice',
     options: (ctx) => [
       { value: null, label: { key: 'general.defaultAgent.askEachTime' } },
+      { value: 'last', label: { key: 'general.defaultAgent.last' } },
       ...ctx.agents
         .filter((agent) => agent.id !== 'fake-agent')
         .map((agent) => ({ value: agent.id, label: { text: agent.name } })),
     ],
-    get: (file) => file.general.defaultAgent,
-    patch: (value) => ({ general: { defaultAgent: value as AgentId | null } }),
+    get: (file) =>
+      file.general.defaultAgent ?? (file.general.defaultAgentUnset === 'last' ? 'last' : null),
+    patch: (value, file) => defaultAgentPatch(value as 'last' | AgentId | null, file.general),
   },
   'general.new-session-list': {
     section: 'conversation',
@@ -2341,12 +2344,12 @@ const ENTRIES = {
     kind: 'info',
   },
   'agents.user-roles': {
-    section: 'roles',
+    section: 'bots',
     row: 'user-roles',
-    group: 'agents.groups.commandsAndRoles',
+    group: 'sections.roles',
     name: 'agents.commandsAndRoles.rolesName',
     description: 'agents.commandsAndRoles.rolesDescription',
-    keywords: 'agents.commandsAndRoles.keywords',
+    keywords: 'roles.keywords',
     part: 'host',
     kind: 'info',
   },

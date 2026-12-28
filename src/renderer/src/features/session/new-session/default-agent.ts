@@ -1,3 +1,4 @@
+import { rememberedSession } from '@shared/settings'
 import type { AgentId } from '@shared/thread'
 import { agentsOn, usableAgents, type AgentsStore } from '@renderer/stores/agents'
 import { cachedHostSettingsStateOf } from '@renderer/stores/host-scope'
@@ -55,7 +56,8 @@ export function readHostDefaultAgent(
   agentsState: Pick<AgentsStore, 'loaded' | 'order' | 'byId' | 'hosts'>,
 ): AgentId | null {
   const { settings, loaded } = cachedHostSettingsStateOf(hostId)
-  const defaultAgent = settings.general.defaultAgent
+  const defaultAgent =
+    settings.general.defaultAgent ?? rememberedSession(settings.general)?.agentId ?? null
   return resolveHostDefaultAgent(hostId, agentsState, {
     defaultAgent,
     loaded,

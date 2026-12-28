@@ -964,14 +964,14 @@
     "livesOn": "住在 {{host}}",
     "chooseHome": "主电脑",
     "role": "职责",
-    "fromExample": "从示例开始",
+    "fromExample": "选择模板",
     "blank": "从空白开始",
-    "exampleNote": "套用会填好职责与建议资源，未手动改过的名字和头像也会同步切换；你改过的会保留。",
-    "rolePlaceholder": "写给智能体看：它管什么、不管什么、做完怎么交付。",
+    "exampleNote": "示例包含建议的工作限制。选择模板不会授予权限。",
+    "rolePlaceholder": "描述这个 Bot 负责什么、有哪些限制，以及如何交付结果。",
     "roleSummary": "第一句会当作简介",
-    "roleEvery": "它开的每段会话开头都会带上",
+    "roleEvery": "每次新对话都会使用这份职责说明",
     "resources": "资源",
-    "resourcesNote": "只有这里列出的，它才能动；缺了会先在对话里问你。",
+    "resourcesNote": "Bot 只能使用已授权的资源。需要其他权限时，它会先询问你。",
     "space": "工作区",
     "spaceOwn": "它的工作区",
     "spaceNamed": "{{name}} 的工作区",
@@ -985,7 +985,18 @@
     "create": "创建",
     "missingName": "先起个名字",
     "badHandle": "代号只能用小写字母、数字、- 和 _",
-    "noAgent": "这台电脑上没有能跑 Bot 的智能体"
+    "noAgent": "这台电脑上没有能跑 Bot 的智能体",
+    "examples": "内置示例",
+    "roleTemplates": "这台电脑上的角色模板",
+    "readingTemplate": "正在读取模板…",
+    "retryTemplates": "未能读取模板，重试",
+    "copiedTemplate": "已从「{{name}}」复制职责，可直接修改。权限需单独设置。",
+    "replacePrompt": "替换已填写的职责？",
+    "replace": "替换",
+    "templateChanged": "模板已修改或移除，请重新选择。",
+    "templateTooLong": "模板超过 {{max}} 个字符，请先缩短职责说明。",
+    "showAll": "查看全部 Bot（{{count}}）",
+    "showLess": "收起"
   },
   "delegation": {
     "title": "专员委派",
@@ -1265,7 +1276,7 @@
     "title": "{{name}} 的设置",
     "tocLabel": "设置目录",
     "sections": {
-      "role": "角色",
+      "role": "身份与职责",
       "model": "模型与默认权限",
       "access": "授权",
       "callers": "谁能叫它",
@@ -1275,7 +1286,7 @@
       "lifecycle": "暂停与删除"
     },
     "sectionSubs": {
-      "role": "{{name}} 接的每件活都会从这里的身份与职责开始。",
+      "role": "设置 {{name}} 的名称、头像和工作职责。",
       "model": "新对话默认使用的引擎与权限级别，单个对话可在托盘中随时切换。",
       "access": "只有这里列出的内容 {{name}} 才能动，超出范围会先来问你。",
       "callers": "控制哪些人、外部渠道、Webhook、定时任务和其他 Bot 能叫 {{name}}。",
@@ -1316,7 +1327,7 @@
     "missing": "这个 Bot 已经不在了。",
     "name": "名字",
     "handle": "代号",
-    "roleFoot": "Bot 自己改不了职责，只能在对话里提议，你点了才写入。",
+    "roleFoot": "Bot 可以在对话中建议修改职责，由你决定是否采纳。",
     "projectsAndComputers": "项目和电脑",
     "projectSidebar": "项目侧边栏",
     "showWorkInProjects": "默认在项目列表展示工作会话",
@@ -1569,7 +1580,10 @@
     "webhookProjectNewHint": "不选就在 {{name}} 的工作区里做。",
     "webhookNewNote": "调用经 Tutti 的服务器转到 {{home}}，所以要登录 Tutti 账号。",
     "runRoutine": "立即运行",
-    "toggleRoutine": "启用「{{name}}」"
+    "toggleRoutine": "启用「{{name}}」",
+    "templateNote": "只替换职责，不会更改名称、模型或权限。",
+    "templatePreview": "正在预览「{{name}}」的职责，保存后生效。",
+    "saveRole": "保存职责"
   },
   "picker": {
     "label": "智能体和模型：{{agent}}，{{model}}",

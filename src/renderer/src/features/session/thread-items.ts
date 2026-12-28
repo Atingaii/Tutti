@@ -1,5 +1,6 @@
 import {
   diffPathOf,
+  isKettuDividerEvent,
   isMemoryStep,
   toolContentItems,
   type ThreadEntry,
@@ -7,6 +8,7 @@ import {
 } from '@shared/thread'
 import { isArtifactWrite } from './entries/artifact-writes'
 import { isQuietSwarmTool } from './entries/agy-tools'
+import { needsPermissionCard } from './entries/permission-result'
 import { drawingOfEntry } from './entries/row-pictures'
 import { workflowCardOf } from './entries/workflow-tools'
 import { FOLDED_LINES, FOLD_OVER } from './markdown/code-meta'
@@ -83,7 +85,12 @@ export function withoutHidden(
 
 function charOf(entry: ThreadEntry | undefined): string {
   if (!entry) return 'o'
-  if (entry.kind === 'user') return entry.approval ? 'v' : entry.steered ? 's' : 'u'
+  if (entry.kind === 'user') {
+    if (entry.approval) return 'v'
+    if (entry.steered) return 's'
+    const event = entry.from?.event
+    return event && isKettuDividerEvent(event) ? 'o' : 'u'
+  }
   if (entry.kind === 'agent') return 'a'
   if (entry.kind === 'turn_end') return entry.stopReason === 'end_turn' ? 'e' : 'E'
   if (entry.kind === 'thought') return 'h'
@@ -101,10 +108,7 @@ function charOf(entry: ThreadEntry | undefined): string {
   }
   if (entry.permission) return 'w'
   if (entry.drawingOf !== undefined) return 'x'
-  // An answered request keeps its folded card, so it stands on its own as the request did; a
-  // routine's own answer is the routine's, and folds as work.
-  const result = entry.permissionResult
-  if (result && (typeof result !== 'object' || result.by !== 'routine')) return 'r'
+  if (needsPermissionCard(entry.permissionResult)) return 'r'
   // A call of Tutti's workflow tools that ended is a card of its own, like a question.
   if (workflowCardOf(entry)) return 'o'
   // A write to an artifact that succeeded is its card; a failed one stays a step.
@@ -613,7 +617,7 @@ export function replyKeys(items: Item[]): (string | null)[] {
 }
 
 /**
- * One footer per turn with a message, a turn running from a user message to the next. It takes
+ * One footer per round with a message. Each new user message starts a fresh set of rounds. It takes
  * the place of the turn's end marker, or closes a turn from history that has none; the turn still
  * running gets its footer when it ends. Its messages are the answer, those after the turn's last
  * work, or all of them when the turn ended on work.
@@ -626,7 +630,15 @@ function replyFooters(
   const replacing = new Map<number, Item>()
   const after = new Map<number, Item>()
   const skipped = new Set<number>()
+  // A background continuation can end several times before the next user prompt.
+  // Only the latest completed reply owns the accumulated changes for that prompt.
+  let turnTools: string[] = []
+  let previous: Extract<Item, { type: 'reply' }> | undefined
   for (const [start, end] of turnsOf(signature)) {
+    if (signature[start] === 'u') {
+      turnTools = []
+      previous = undefined
+    }
     const latest = end === signature.length
     const messageIds: string[] = []
     const answerIds: string[] = []
@@ -646,15 +658,19 @@ function replyFooters(
         else if (char === 'e') skipped.add(i)
       } else if (isTool(char)) toolIds.push(order[i]!)
     }
-    if (messageIds.length === 0 || (latest && live && endAt === -1)) continue
-    const footer: Item = {
+    if (latest && live && endAt === -1) continue
+    for (const id of toolIds) turnTools.push(id)
+    if (messageIds.length === 0) continue
+    if (previous) previous.toolIds = []
+    const footer: Extract<Item, { type: 'reply' }> = {
       key: `reply:${order[start]}`,
       type: 'reply',
       agentIds: answerIds.length > 0 ? answerIds : messageIds,
       endId: endAt === -1 ? null : order[endAt]!,
       latest,
-      toolIds,
+      toolIds: turnTools,
     }
+    previous = footer
     if (endAt === -1) after.set(end - 1, footer)
     else replacing.set(endAt, footer)
   }

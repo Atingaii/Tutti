@@ -28,14 +28,14 @@
     "system-permissions": "System permissions",
     "project-config": "Project config",
     "workflows": "Workflows",
-    "bots": "Bots",
+    "bots": "Bots & Rooms",
     "devtools": "Developer tools",
     "permissions": "Permissions",
     "storage": "Storage",
     "accountComputers": "Account & computers",
     "incoming": "Access to this computer",
     "workspaceSync": "Sync",
-    "roles": "Roles",
+    "roles": "Role templates",
     "layout": "Layout",
     "updates": "Updates"
   },
@@ -72,7 +72,8 @@
     },
     "defaultAgent": {
       "name": "Default agent",
-      "description": "Which agent New session starts with.",
+      "description": "Last used remembers the agent and role from your last regular session on this computer.",
+      "last": "Last used",
       "askEachTime": "Ask each time"
     },
     "newSessionList": {
@@ -355,7 +356,7 @@
     },
     "autoArchiveFinishedBotWork": {
       "name": "Auto-archive finished Bot work sessions",
-      "description": "Off by default. Keep finished Bot work sessions in the sidebar until you archive them manually or use Archive finished sessions.",
+      "description": "When off, completed sessions stay in the sidebar until you archive them.",
       "keywords": "archive auto archive bot work finished sidebar keep manual"
     },
     "autoArchiveFinishedSessions": {
@@ -1617,13 +1618,13 @@
     "commandsAndRoles": {
       "commandsName": "Your commands",
       "commandsDescription": "Markdown slash commands from your Tutti commands folder. Commands provided by plugins appear on each plugin's Marketplace page.",
-      "rolesName": "Your roles",
-      "rolesDescription": "Create and manage roles on the selected computer. Choose a role for a new session, or copy a plugin role to edit it.",
+      "rolesName": "Role templates",
+      "rolesDescription": "Reuse instructions for new Bots, sessions and workflows.",
       "keywords": "commands roles slash prompt markdown folder custom",
       "commandsCount_one": "{{count}} command",
       "commandsCount_other": "{{count}} commands",
-      "rolesCount_one": "{{count}} role",
-      "rolesCount_other": "{{count}} roles",
+      "rolesCount_one": "{{count}} template",
+      "rolesCount_other": "{{count}} templates",
       "none": "None in your folder yet",
       "show": "Show list",
       "hide": "Hide list",
@@ -2329,20 +2330,20 @@
     "bots": {
       "group": "Bots on this computer",
       "note": "Optional guardrails apply across every Bot on this computer.",
-      "keywords": "bot bots coordinator dispatch concurrent handoff",
+      "keywords": "bot bots rooms members role coordinator collaboration dispatch concurrent handoff",
       "unlimited": "Unlimited",
       "invalid": "Leave empty for unlimited, or enter a whole number from {{min}} to {{max}}.",
       "manage": {
-        "name": "Your Bots",
-        "description": "Create persistent Bots to coordinate projects and connect Telegram, Feishu, GitHub or Routines."
+        "name": "Manage Bots",
+        "description": "Edit roles, access and room members."
       },
       "maxConcurrent": {
         "name": "Bot sessions working at once",
-        "description": "Optional cap on active work sessions across all Bots on this computer at the same time (leave empty for unlimited)."
+        "description": "Limit concurrent work sessions across Bots on this computer. Leave blank for no limit."
       },
       "allowHandoff": {
-        "name": "Agents can hand off to Bots",
-        "description": "Allow regular sessions to call handoff_to_bot to delegate work to your Bots."
+        "name": "Allow delegation from regular sessions",
+        "description": "Agents in regular sessions can ask your Bots to take on tasks."
       }
     },
     "signOutShared": {
@@ -2683,8 +2684,8 @@
     "project-config_web": "Your allow or skip decisions for project-level settings, skills, hooks, and MCP servers on {{host}}. Switch to allow or reset any time.",
     "workflows": "Whether agents may start workflows, how their steps run, and which agents Auto may pick.",
     "workflows_web": "Whether agents on {{host}} may start workflows, how their steps run, and which agents Auto may pick.",
-    "bots": "The Bots on this computer and the work sessions they start.",
-    "bots_web": "The Bots on {{host}} and the work sessions they start.",
+    "bots": "Give each Bot a role and invite Bots to work together in a room.",
+    "bots_web": "Set up Bots on {{host}} and invite them to work together in a room.",
     "devtools": "The Git, worktrees, terminal and SSH servers agents work with.",
     "devtools_web": "The Git, worktrees, terminal and SSH servers agents work with on {{host}}.",
     "permissions": "What Tutti and its agents may do on this computer, and what they may use without asking.",
@@ -2698,7 +2699,6 @@
     "harnessesWorkspace": "Install and update programs on the selected computer. Other computers are unaffected.",
     "hostsWorkspace": "Your account syncs display preferences. Add Linux computers with a one-time command. Projects and sessions stay on their original computer.",
     "layout": "Arrange the sidebar and toolbar, and choose which buttons to show.",
-    "roles": "Review the roles on this computer and configure the skills and MCP tools they use.",
     "updates": "Manage updates and automatic checks for this client.",
     "workspaceUpdates": "Check the Web client and the Linux workspaces on your account. Check active work before restarting a computer’s workspace.",
     "accountData": "Tutti syncs display preferences across your account. You can also sync global memory. Projects and conversations stay on their original computer.",
@@ -5833,7 +5833,7 @@
   },
   "bots": {
     "groups": {
-      "work": "Work sessions"
+      "work": "Work and handoffs"
     }
   },
   "accountScope": {
@@ -5870,22 +5870,21 @@
       "copyHint": "Copies keep only dependencies enabled on this computer. Check the tools and instructions before saving.",
       "copy": "Duplicate",
       "saveCopy": "Save copy",
-      "changed": "The role or its source changed. Reopen it to continue.",
+      "changed": "The template changed or was removed. Choose it again.",
       "discard": "Discard unsaved changes?",
       "continue": "Keep editing",
       "abandon": "Discard",
       "locked": "Workflows refer to this ID. Duplicate the role to use a different ID.",
       "tools": "Tools",
-      "newHint": "Start with a template or create a role from scratch.",
-      "loading": "Reading role…",
-      "search": "Search roles",
+      "loading": "Loading template…",
+      "search": "Search role templates",
       "searchTools": "Search enabled tools",
       "noResult": "No matches"
     },
-    "keywords": "role roles persona prompt instructions template custom",
+    "keywords": "role roles bot template instructions custom",
     "groups": {
-      "custom": "Custom roles",
-      "plugins": "Roles from plugins"
+      "custom": "My templates",
+      "plugins": "Plugin templates"
     },
     "custom": {
       "description": "Saved in marketplace/roles on the selected computer. Choose one when starting a session.",
@@ -5893,7 +5892,7 @@
       "templates": "Starter templates:"
     },
     "plugins": {
-      "description": "Read-only roles bundled by installed Marketplace plugins. Copy any role to customize it locally.",
+      "description": "Copy a read-only plugin template to edit it.",
       "empty": "No roles provided by installed plugins."
     },
     "followCurrent": "Follow current session model",
@@ -5901,27 +5900,32 @@
     "needsMcp": "MCP: {{items}}",
     "actions": {
       "openFolder": "Open folder",
-      "new": "New role",
+      "new": "New template",
       "edit": "Edit",
       "copyAsCustom": "Copy as custom",
-      "deleteAria": "Delete role {{title}}"
+      "deleteAria": "Delete template {{title}}",
+      "createBot": "Create Bot",
+      "createBotAria": "Create Bot from {{title}}",
+      "more": "More actions for {{title}}",
+      "blank": "Start with a blank template",
+      "showAll": "View all templates ({{count}})"
     },
     "editor": {
-      "newTitle": "New role",
-      "editTitle": "Edit role",
-      "copyTitle": "Copy role as custom",
-      "subtitle": "Saved as a Markdown file with YAML frontmatter in marketplace/roles/.",
-      "copySubtitle": "Prefilled from plugin “{{plugin}}”. Saving creates an editable custom copy.",
-      "titleLabel": "Name",
+      "newTitle": "New role template",
+      "editTitle": "Edit role template",
+      "copyTitle": "Copy role template",
+      "subtitle": "Copy instructions when creating or editing a Bot. Later changes to the template leave existing Bots untouched.",
+      "copySubtitle": "Create an independent template from the {{plugin}} plugin.",
+      "titleLabel": "Template name",
       "titlePlaceholder": "e.g. Code Reviewer",
-      "titleRequired": "Enter a role name.",
-      "slugLabel": "Slug",
+      "titleRequired": "Enter a template name.",
+      "slugLabel": "Template ID",
       "slugPlaceholder": "e.g. code-reviewer",
       "slugHint": "File: marketplace/roles/{{file}}",
-      "slugRequired": "Enter a role slug.",
-      "slugInvalid": "Use 1–64 lowercase letters, digits, dots, underscores, or hyphens (no “..”).",
-      "slugExists": "A custom role with this slug already exists.",
-      "descriptionLabel": "Short description",
+      "slugRequired": "Enter an ID under More options.",
+      "slugInvalid": "Check the ID under More options. Use 1–64 letters, numbers, dots, underscores or hyphens, with no consecutive dots.",
+      "slugExists": "This template ID is taken. Change it under More options.",
+      "descriptionLabel": "Summary (optional)",
       "descriptionPlaceholder": "One-line summary shown in the role menu",
       "agentLabel": "Suggested agent",
       "followSession": "Follow current session",
@@ -5937,23 +5941,25 @@
       "needsHint": "Comma-separated identifiers; verified before starting or switching to this role.",
       "instructionsLabel": "Role instructions",
       "instructionsPlaceholder": "Describe the persona, review criteria, workflow, and output style…",
-      "instructionsRequired": "Enter role instructions.",
+      "instructionsRequired": "Enter the role instructions.",
       "byteCount": "{{used}} / {{limit}} KiB",
       "tooLarge": "Role file exceeds the 32 KiB size limit.",
       "previewTitle": "Markdown frontmatter preview",
-      "save": "Save role",
+      "save": "Save template",
       "saving": "Saving…",
-      "delete": "Delete role"
+      "delete": "Delete role",
+      "advanced": "More options",
+      "advancedHint": "The ID identifies this template. Agent, model and tool preferences apply to sessions and workflows. Set the model and access separately for each Bot."
     },
     "deleteConfirm": {
-      "title": "Delete role “{{title}}”?",
-      "description": "This removes the Markdown file from this host. Existing sessions already using it keep their current title until switched.",
+      "title": "Delete the “{{title}}” template?",
+      "description": "This removes the template from the selected computer. Existing Bots keep their instructions. Workflows using this template will need a different one.",
       "confirm": "Delete"
     },
     "toast": {
-      "created": "Role created",
-      "updated": "Role saved",
-      "deleted": "Role deleted"
+      "created": "Template created",
+      "updated": "Template saved",
+      "deleted": "Template deleted"
     },
     "templates": {
       "reviewer": {

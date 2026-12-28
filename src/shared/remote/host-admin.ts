@@ -90,6 +90,8 @@ import type { DiscoveredLoopbackPort, UserForwardsStatus } from './user-forwards
 export const HOST_SETTING_KEYS = {
   general: [
     'defaultAgent',
+    'defaultAgentUnset',
+    'lastUsedSession',
     'sessionTitles',
     'promptSuggestions',
     'continueAfterLimit',
@@ -178,6 +180,8 @@ export interface HostSettingsPart {
     replyCards?: SettingsFile['general']['replyCards']
     /** Default agent for new sessions on this host; absent from older hosts, which ask each time. */
     defaultAgent?: SettingsFile['general']['defaultAgent']
+    defaultAgentUnset?: SettingsFile['general']['defaultAgentUnset']
+    lastUsedSession?: SettingsFile['general']['lastUsedSession']
     /** Whether to localize upstream English titles for non-English UI; absent from older hosts. */
     localizeUpstreamTitles?: SettingsFile['general']['localizeUpstreamTitles']
     /** Optional custom naming constraints appended to session title prompts; absent from older hosts. */

@@ -109,7 +109,7 @@ import {
   claimPreparedForCreate,
   sessionStarted,
 } from '@renderer/features/session/new-session/prepared'
-import { roleStarted, useRoleChoice } from '@renderer/features/session/new-session/role-choice'
+import { trackSessionChoice } from '@renderer/features/session/new-session/role-choice'
 import {
   picksOf,
   settlePick,
@@ -434,6 +434,13 @@ export async function createSession(
       hostId,
       parentId,
     })
+  const choiceStarted = trackSessionChoice(
+    draftKey,
+    hostId,
+    agentId,
+    role,
+    parentId ? undefined : submittedDraft?.rememberRole,
+  )
   const expectedDraftText =
     submittedDraft?.text ?? (prompt !== null ? promptText(prompt, false) : '')
   const startedAt = Date.now()
@@ -529,7 +536,7 @@ export async function createSession(
     })
     // 仅清理仍属于本次启动请求的预热会话与临时草稿选项，避免误伤并发新建会话的配置。
     sessionStarted(hostId, agentId, summary.id, effectivePreparedId)
-    if (role && useRoleChoice.getState().ref === role) roleStarted()
+    choiceStarted()
     if (
       requestedWorktree &&
       submittedSlug !== null &&

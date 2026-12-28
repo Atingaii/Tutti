@@ -1,7 +1,7 @@
 // UI controls for Settings > Agents > Commands & Roles (D4).
 
 import { loadKettuRoles } from '@renderer/stores/tutti-roles'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { type ReactNode, lazy, Suspense, useEffect, useState } from 'react'
 import { hostAt, errorMessage } from '@renderer/lib/host'
 import type { MarketRoleItem } from '@shared/marketplace'
 import { Folder01Icon } from '@hugeicons/core-free-icons'
@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { isWeb } from '@renderer/lib/platform'
 import { useHostScope } from '@renderer/stores/host-scope'
+import { BlockLine } from './rows'
 import { SetButton } from './controls'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { PlaceAction } from './places'
@@ -74,7 +75,7 @@ export function CommandsFolderControl() {
 
 const RoleLibrary = lazy(() => import('./role-library'))
 
-export function RolesFolderControl() {
+export function RolesFolderControl({ text }: { text: ReactNode }) {
   const { t } = useTranslation(['settings', 'common'])
   const scope = useHostScope()
   const data = scope.useMarketplaceStore((s) => s.commandsAndRoles)
@@ -93,54 +94,70 @@ export function RolesFolderControl() {
       </SetButton>
     </div>
   ) : null
-  if (!data) return retry ?? pending
+  if (!data)
+    return (
+      <>
+        <BlockLine text={text} />
+        {retry ?? pending}
+      </>
+    )
   if (data.roleEditing)
     return (
-      <Suspense fallback={pending}>
+      <Suspense
+        fallback={
+          <>
+            <BlockLine text={text} />
+            {pending}
+          </>
+        }
+      >
         {retry}
-        <RoleLibrary key={scope.hostId ?? ''} data={data} />
+        <RoleLibrary text={text} key={scope.hostId ?? ''} data={data} />
       </Suspense>
     )
 
   const userRoles = (data?.roles ?? []).filter((item) => item.origin === 'user')
   return (
-    <div className="k-user-cr">
-      <div className="k-user-cr__bar">
-        <span className="k-fact">
-          {userRoles.length > 0
-            ? t('agents.commandsAndRoles.rolesCount', { count: userRoles.length })
-            : t('agents.commandsAndRoles.none')}
-        </span>
-        {userRoles.length > 0 && (
-          <SetButton variant="ghost" onClick={() => setExpanded((prev) => !prev)}>
-            {t(expanded ? 'agents.commandsAndRoles.hide' : 'agents.commandsAndRoles.show')}
-          </SetButton>
-        )}
-        {data?.rolesDir && !isWeb && (
-          <SetButton
-            variant="ghost"
-            icon={<Icon icon={Folder01Icon} size={13} />}
-            onClick={() => void scope.api.showItem(data.rolesDir)}
-          >
-            {t('agents.commandsAndRoles.openFolder')}
-          </SetButton>
+    <>
+      <BlockLine text={text} />
+      <div className="k-user-cr">
+        <div className="k-user-cr__bar">
+          <span className="k-fact">
+            {userRoles.length > 0
+              ? t('agents.commandsAndRoles.rolesCount', { count: userRoles.length })
+              : t('agents.commandsAndRoles.none')}
+          </span>
+          {userRoles.length > 0 && (
+            <SetButton variant="ghost" onClick={() => setExpanded((prev) => !prev)}>
+              {t(expanded ? 'agents.commandsAndRoles.hide' : 'agents.commandsAndRoles.show')}
+            </SetButton>
+          )}
+          {data?.rolesDir && !isWeb && (
+            <SetButton
+              variant="ghost"
+              icon={<Icon icon={Folder01Icon} size={13} />}
+              onClick={() => void scope.api.showItem(data.rolesDir)}
+            >
+              {t('agents.commandsAndRoles.openFolder')}
+            </SetButton>
+          )}
+        </div>
+        {expanded && userRoles.length > 0 && (
+          <div className="k-user-cr__list">
+            {userRoles.map((role) => (
+              <div key={role.name} className="k-user-cr__item">
+                <div className="k-user-cr__text">
+                  <b>{role.title}</b>
+                  <span>{role.description || shortPath(role.file)}</span>
+                </div>
+                {role.version && role.needs && <RoleTools key={role.version} role={role} />}
+                {!isWeb && <PlaceAction path={role.file} icon />}
+              </div>
+            ))}
+          </div>
         )}
       </div>
-      {expanded && userRoles.length > 0 && (
-        <div className="k-user-cr__list">
-          {userRoles.map((role) => (
-            <div key={role.name} className="k-user-cr__item">
-              <div className="k-user-cr__text">
-                <b>{role.title}</b>
-                <span>{role.description || shortPath(role.file)}</span>
-              </div>
-              {role.version && role.needs && <RoleTools key={role.version} role={role} />}
-              {!isWeb && <PlaceAction path={role.file} icon />}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    </>
   )
 }
 

@@ -8,8 +8,8 @@ import sys
 source = Path(__file__).resolve().parent
 target = Path(sys.argv[1]).resolve() / "relay"
 p = target / "relay.go"
-if hashlib.sha256(p.read_bytes()).hexdigest() != "52d1983420f790237f2f1489a5fb84a08afdcb6b95bb332a4938ff3dbefad29a":
-    sys.exit("Expected the pinned dual-origin 0.1.8 relay. Review the new source before integrating.")
+if hashlib.sha256(p.read_bytes()).hexdigest() != "3be1ce577b6194175a1f49bcc588fad531fb11ed7936c47333cdaa71f1fc5aac":
+    sys.exit("Expected the pinned 0.1.10 relay. Review the new source before integrating.")
 text = p.read_text()
 
 
@@ -105,6 +105,6 @@ once("\treturn true\n}\n\n// keepalive pings", """    if s.kind==kindDevice && f
 }
 
 // keepalive pings""")
-p.write_text("// Tutti workspace extension to KettuAI/relay 0.1.8, 2026-12-26. See TUTTI.md.\n"+text)
+p.write_text("// Tutti workspace extension to KettuAI/relay 0.1.10, 2026-12-28. See TUTTI.md.\n"+text)
 for name in ["workspace.go", "workspace_test.go"]:
     shutil.copyfile(source / name, target / name)

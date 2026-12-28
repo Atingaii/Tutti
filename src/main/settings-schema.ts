@@ -224,6 +224,27 @@ const isVerboseUntil: Check = (value, path) =>
 const isAgentChoice: Check = (value, path) =>
   value === null || isAgentId(value) ? null : `"${path}" must be an agent id or null`
 
+const isLastUsedSession: Check = (value, path) => {
+  if (value === null) return null
+  const problem = `"${path}" must name an agent and an optional role`
+  if (!isRecord(value) || !isAgentId(value.agentId) || Object.keys(value).length !== 2)
+    return problem
+  const { role } = value
+  if (role === null) return null
+  const valid = (text: unknown) =>
+    typeof text === 'string' &&
+    text.length > 0 &&
+    text.length <= 512 &&
+    text === text.trim() &&
+    !hasControl(text)
+  return isRecord(role) &&
+    Object.keys(role).length === 2 &&
+    valid(role.ref) &&
+    (role.pluginId === null || valid(role.pluginId))
+    ? null
+    : problem
+}
+
 const isSessionTitleConstraintsValue: Check = (value, path) =>
   isSessionTitleConstraints(value)
     ? null
@@ -734,6 +755,8 @@ const SECTION_FIELDS = {
   general: {
     language: oneOf(...LANGUAGE_SETTINGS),
     defaultAgent: isAgentChoice,
+    defaultAgentUnset: oneOf('ask', 'last'),
+    lastUsedSession: isLastUsedSession,
     sendKey: oneOf('enter', 'mod-enter'),
     runningSend: oneOf(...RUNNING_SENDS),
     restoreLastSession: isBoolean,
@@ -2611,7 +2634,13 @@ export function withFirstStart(current: SettingsFile, found: unknown): SettingsF
       next.agents[id]?.enabled === undefined,
   )
   for (const id of added) next.agents[id] = { ...next.agents[id], enabled: true }
-  if (added.length > 0 && next.general.defaultAgent === null) next.general.defaultAgent = added[0]!
+  if (
+    added.length > 0 &&
+    next.general.defaultAgent === null &&
+    next.general.defaultAgentUnset !== 'last'
+  ) {
+    next.general.defaultAgent = added[0]!
+  }
   next.initialSetup = { done: true }
   return next
 }
@@ -2691,6 +2720,7 @@ export function withMovedAgent(
   delete next.agentProxies[agentId]
   delete next.startModes[agentId]
   if (next.general.defaultAgent === agentId) next.general.defaultAgent = null
+  if (next.general.lastUsedSession?.agentId === agentId) next.general.lastUsedSession = null
   if (
     next.general.thinkingTranslationModel.mode === 'pinned' &&
     next.general.thinkingTranslationModel.agentId === agentId

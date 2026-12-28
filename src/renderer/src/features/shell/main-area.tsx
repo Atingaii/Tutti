@@ -62,7 +62,7 @@ function mainResetKey(main: MainView): string {
     case 'bot':
       return `bot:${main.botId}`
     case 'bot-edit':
-      return `bot-edit:${main.botId ?? 'new'}:${main.hostId ?? ''}:${main.example ?? ''}`
+      return `bot-edit:${main.botId ?? 'new'}:${main.hostId ?? ''}:${main.example ?? ''}:${main.template?.name ?? ''}`
     case 'routine':
       return `routine:${main.routineId ?? 'new'}`
     case 'artifact':
@@ -341,7 +341,8 @@ function MainAreaContent() {
       <PageSheet>
         <Suspense fallback={null}>
           <NewBotPage
-            key={`new:${main.example ?? ''}:${main.prefill?.proposal?.entryId ?? ''}:${main.hostId ?? ''}`}
+            key={`new:${main.example ?? ''}:${main.prefill?.proposal?.entryId ?? ''}:${main.hostId ?? ''}:${main.template?.name ?? ''}:${main.template?.version ?? ''}`}
+            template={main.template}
             example={main.example ?? null}
             prefill={main.prefill ?? null}
             hostId={main.hostId ?? null}

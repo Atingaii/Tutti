@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { RoleDraft } from '@shared/agent-host'
 import type { CommandsAndRolesResult, MarketRoleItem } from '@shared/marketplace'
@@ -17,6 +17,17 @@ import { errorMessage } from '@renderer/lib/host'
 import { isWeb } from '@renderer/lib/platform'
 import { loadKettuRoles } from '@renderer/stores/tutti-roles'
 import { useHostScope } from '@renderer/stores/host-scope'
+import { openBotEditor } from '@renderer/stores/view'
+import { ArrowDown01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
+import { Icon } from '@renderer/components/affect/app-shell'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@renderer/components/ui/dropdown-menu'
+import { BlockLine } from './rows'
 import { SetButton } from './controls'
 
 const templates = ['reviewer', 'architect', 'translator'] as const
@@ -43,12 +54,19 @@ function freeSlug(source: string, roles: MarketRoleItem[]) {
   return stem + '-' + index
 }
 
-export default function RoleLibrary({ data }: { data: CommandsAndRolesResult }) {
+export default function RoleLibrary({
+  data,
+  text,
+}: {
+  data: CommandsAndRolesResult
+  text: ReactNode
+}) {
   const { t } = useTranslation(['settings', 'common'])
   const scope = useHostScope()
   const [selection, select] = useState<Selection | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState('')
   const start = (template?: Template) => {
     setError('')
@@ -62,7 +80,7 @@ export default function RoleLibrary({ data }: { data: CommandsAndRolesResult }) 
             description: t(`roles.templates.${template}.description`),
             body: t(`roles.templates.${template}.instructions`),
           }
-        : blank,
+        : { ...blank, slug: freeSlug('custom-role', data.roles) },
     })
   }
   async function open(role: MarketRoleItem, copy: boolean) {
@@ -124,6 +142,7 @@ export default function RoleLibrary({ data }: { data: CommandsAndRolesResult }) 
       )
       select(null)
       setFilter('')
+      setExpanded(true)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -140,28 +159,46 @@ export default function RoleLibrary({ data }: { data: CommandsAndRolesResult }) 
   const matches = data.roles.filter((r) =>
     [r.title, r.name, r.description, r.pluginId].join(' ').toLowerCase().includes(needle),
   )
+
+  const visible = needle || expanded ? matches : matches.slice(0, 3)
   return (
-    <div className="mt-3 grid min-w-0 gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        {data.roles.length > 5 && (
-          <Input
-            type="search"
-            className="min-w-28 flex-1"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t('roles.library.search')}
-            aria-label={t('roles.library.search')}
-          />
-        )}
+    <div className="k-bots-manage">
+      <BlockLine text={text}>
         {!isWeb && (
           <SetButton variant="ghost" onClick={() => void scope.api.showItem(data.rolesDir)}>
             {t('roles.actions.openFolder')}
           </SetButton>
         )}
-        <Button size="sm" disabled={busy} onClick={() => start()}>
-          {t('roles.actions.new')}
-        </Button>
-      </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger disabled={busy} render={<Button variant="outline" size="sm" />}>
+            {t('roles.actions.new')}
+            <Icon icon={ArrowDown01Icon} size={14} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => start()}>{t('roles.actions.blank')}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {templates.map((key) => (
+              <DropdownMenuItem key={key} onClick={() => start(key)}>
+                <span className="min-w-0">
+                  <span className="block">{t(`roles.templates.${key}.title`)}</span>
+                  <span className="block text-small text-secondary">
+                    {t(`roles.templates.${key}.description`)}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </BlockLine>
+      {(data.roles.length > 5 || filter) && (
+        <Input
+          type="search"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder={t('roles.library.search')}
+          aria-label={t('roles.library.search')}
+        />
+      )}
       {busy && !selection && (
         <p role="status" className="text-small text-secondary">
           {t('roles.library.loading')}
@@ -172,99 +209,107 @@ export default function RoleLibrary({ data }: { data: CommandsAndRolesResult }) 
           {error}
         </p>
       )}
-      {!needle && (
-        <div className="grid gap-2">
-          <p className="text-small text-secondary">{t('roles.library.newHint')}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {templates.map((key) => (
-              <Button
-                variant="outline"
-                size="sm"
-                key={key}
-                disabled={busy}
-                title={t(`roles.templates.${key}.description`)}
-                onClick={() => start(key)}
-              >
-                {t(`roles.templates.${key}.title`)}
-              </Button>
-            ))}
-          </div>
-        </div>
-      )}
+
       {needle && !matches.length && (
         <p className="text-small text-secondary">{t('roles.library.noResult')}</p>
       )}
-      {(['user', 'plugin'] as const).map((origin) => {
-        const own = origin === 'user'
-        const list = matches.filter((r) => r.origin === origin)
-        if (!list.length) return null
-        return (
-          <section key={origin} className="min-w-0">
-            <h3 className="text-ui font-medium">
-              {t(own ? 'roles.groups.custom' : 'roles.groups.plugins')} · {list.length}
-            </h3>
-            {!own && (
-              <p className="mt-1 text-small text-secondary">{t('roles.plugins.description')}</p>
-            )}
-            <div className="divide-y divide-border">
-              {list.map((role) => (
-                <div key={role.name} className="flex flex-wrap items-center gap-2 py-3">
-                  <div className="min-w-40 flex-1 wrap-anywhere">
-                    <div className="text-ui font-medium">{role.title}</div>
-                    <p className="text-small text-secondary">
-                      {[role.name, role.suggests, role.description].filter(Boolean).join(' · ')}
-                    </p>
-                    {role.needs?.skills.length ? (
-                      <p className="text-small text-secondary">
-                        {t('roles.needsSkills', { items: role.needs.skills.join(', ') })}
-                      </p>
-                    ) : null}
-                    {role.needs?.mcp.length ? (
-                      <p className="text-small text-secondary">
-                        {t('roles.needsMcp', { items: role.needs.mcp.join(', ') })}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {own && (
-                      <SetButton
-                        size="sm"
-                        disabled={busy || !role.version}
-                        onClick={() => void open(role, false)}
-                      >
-                        {t('roles.actions.edit')}
-                      </SetButton>
-                    )}
-                    <SetButton
-                      size="sm"
-                      disabled={busy}
-                      variant="ghost"
-                      onClick={() => void open(role, true)}
-                    >
-                      {t(own ? 'roles.library.copy' : 'roles.actions.copyAsCustom')}
-                    </SetButton>
-                    {own && (
-                      <Button
-                        size="sm"
-                        disabled={busy || !role.version}
-                        variant="ghost"
-                        className="text-danger"
-                        aria-label={t('roles.actions.deleteAria', { title: role.title })}
-                        onClick={() => {
-                          setError('')
-                          select({ kind: 'delete', role })
-                        }}
-                      >
-                        {t('roles.deleteConfirm.confirm')}
-                      </Button>
-                    )}
-                  </div>
+      {visible.length > 0 && (
+        <div className="divide-y divide-border border-t border-border">
+          {visible.map((role) => {
+            const own = role.origin === 'user'
+            const detail = [role.pluginId, role.description || role.name]
+              .filter(Boolean)
+              .join(' · ')
+            const info = [
+              role.name,
+              role.suggests,
+              role.needs?.skills.length
+                ? t('roles.needsSkills', { items: role.needs.skills.join(', ') })
+                : null,
+              role.needs?.mcp.length
+                ? t('roles.needsMcp', { items: role.needs.mcp.join(', ') })
+                : null,
+            ]
+              .filter(Boolean)
+              .join('\n')
+            return (
+              <div key={role.name} className="flex flex-wrap items-center gap-2 pt-2 not-last:pb-2">
+                <div className="min-w-0 basis-36 grow wrap-anywhere" title={info}>
+                  <div className="text-ui font-medium">{role.title}</div>
+                  <p className="line-clamp-2 text-small text-secondary">{detail}</p>
                 </div>
-              ))}
-            </div>
-          </section>
-        )
-      })}
+                <div className="flex items-center gap-1">
+                  <SetButton
+                    size="sm"
+                    disabled={busy || (own && !role.version)}
+                    aria-label={t('roles.actions.createBotAria', { title: role.title })}
+                    onClick={() =>
+                      openBotEditor(null, {
+                        hostId: scope.hostId,
+                        template: { name: role.name, version: role.version },
+                      })
+                    }
+                  >
+                    {t('roles.actions.createBot')}
+                  </SetButton>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      disabled={busy}
+                      aria-label={t('roles.actions.more', { title: role.title })}
+                      render={<Button variant="ghost" size="icon-sm" />}
+                    >
+                      <Icon icon={MoreHorizontalIcon} size={16} />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      {own && (
+                        <DropdownMenuItem
+                          disabled={!role.version}
+                          onClick={() => void open(role, false)}
+                        >
+                          {t('roles.actions.edit')}
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onClick={() => void open(role, true)}>
+                        {t(own ? 'roles.library.copy' : 'roles.actions.copyAsCustom')}
+                      </DropdownMenuItem>
+                      {own && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={!role.version}
+                            aria-label={t('roles.actions.deleteAria', { title: role.title })}
+                            onClick={() => {
+                              setError('')
+                              select({ kind: 'delete', role })
+                            }}
+                          >
+                            {t('roles.deleteConfirm.confirm')}
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {!needle && matches.length > 3 && (
+        <div>
+          <SetButton
+            size="sm"
+            variant="ghost"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded
+              ? t('agents.commandsAndRoles.hide')
+              : t('roles.actions.showAll', { count: matches.length })}
+          </SetButton>
+        </div>
+      )}
       {selection?.kind === 'delete' ? (
         <Dialog
           open
@@ -329,6 +374,7 @@ function RoleEditor({
   const order = useAgentsStore((s) => s.order)
   const installed = useSettingsStore((s) => s.settings.marketplace)
   const [draft, set] = useState(editor.initial)
+  const [automaticId, setAutomaticId] = useState(editor.kind === 'new' && !editor.initial.title)
   const [discard, confirm] = useState(false)
   const [query, filter] = useState('')
   const editing = editor.kind === 'edit'
@@ -345,13 +391,12 @@ function RoleEditor({
       (r) =>
         r.origin === 'user' && r.name.split(':').pop()?.toLowerCase() === draft.slug.toLowerCase(),
     )
-  const invalid = draft.slug !== '' && !isRoleSlug(draft.slug)
+  const invalid = !isRoleSlug(draft.slug)
   const tooLarge = new TextEncoder().encode(draft.body).length > 32768
   const disabled =
     busy ||
     !draft.title.trim() ||
     !draft.body.trim() ||
-    !draft.slug ||
     invalid ||
     tooLarge ||
     taken ||
@@ -386,34 +431,22 @@ function RoleEditor({
         </div>
         <div className="min-h-0 overflow-y-auto px-1 py-1">
           <fieldset className="grid min-w-0 gap-4" disabled={busy || discard}>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className={field}>
-                {t('roles.editor.titleLabel')}
-                <Input
-                  maxLength={100}
-                  value={draft.title}
-                  placeholder={t('roles.editor.titlePlaceholder')}
-                  onChange={(e) => set({ ...draft, title: e.target.value })}
-                />
-              </label>
-              <label className={field}>
-                {t('roles.editor.slugLabel')}
-                <Input
-                  maxLength={64}
-                  value={draft.slug}
-                  disabled={editing}
-                  title={editing ? t('roles.library.locked') : undefined}
-                  aria-invalid={invalid || taken}
-                  placeholder={t('roles.editor.slugPlaceholder')}
-                  onChange={(e) => set({ ...draft, slug: e.target.value.trim() })}
-                />
-              </label>
-            </div>
-            {(invalid || taken) && (
-              <p role="alert" className="text-small text-danger">
-                {t(invalid ? 'roles.editor.slugInvalid' : 'roles.editor.slugExists')}
-              </p>
-            )}
+            <label className={field}>
+              {t('roles.editor.titleLabel')}
+              <Input
+                maxLength={100}
+                value={draft.title}
+                placeholder={t('roles.editor.titlePlaceholder')}
+                onChange={(e) => {
+                  const title = e.target.value
+                  const label = title
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, '-')
+                    .replace(/^-|-$/g, '')
+                  set({ ...draft, title, slug: automaticId ? freeSlug(label, roles) : draft.slug })
+                }}
+              />
+            </label>
             <label className={field}>
               {t('roles.editor.descriptionLabel')}
               <Input
@@ -432,107 +465,145 @@ function RoleEditor({
                 onChange={(e) => set({ ...draft, body: e.target.value })}
               />
             </label>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className={field}>
-                {t('roles.editor.agentLabel')}
-                <select
-                  className="h-(--button-height) min-w-0 rounded-lg border border-input bg-card px-2 text-control"
-                  value={agent}
-                  onChange={(e) =>
-                    set({ ...draft, suggests: e.target.value ? { agent: e.target.value } : {} })
-                  }
-                >
-                  <option value="">{t('roles.editor.followSession')}</option>
-                  {agent && !order.some((id) => id === agent) && (
-                    <option value={agent}>{agent}</option>
-                  )}
-                  {order.map((id) => (
-                    <option key={id} value={id}>
-                      {agents[id]?.name ?? id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {(['model', 'effort'] as const).map((id) => (
-                <label key={id} className={field}>
-                  {t(id === 'model' ? 'roles.editor.modelLabel' : 'roles.editor.effortLabel')}
-                  <Input
-                    maxLength={200}
-                    value={draft.suggests[id] ?? ''}
-                    placeholder={t(
-                      id === 'model'
-                        ? 'roles.editor.followAgentDefault'
-                        : 'roles.editor.followModelDefault',
-                    )}
-                    onChange={(e) =>
-                      set({ ...draft, suggests: { ...draft.suggests, [id]: e.target.value } })
-                    }
-                  />
-                </label>
-              ))}
-            </div>
+
             <details>
               <summary className="cursor-pointer text-small font-medium">
-                {t('roles.library.tools')} · {draft.needs.mcp.length + draft.needs.skills.length}
+                {t('roles.editor.advanced')}
               </summary>
-              <Input
-                type="search"
-                className="mt-2"
-                value={query}
-                onChange={(e) => filter(e.target.value)}
-                placeholder={t('roles.library.searchTools')}
-                aria-label={t('roles.library.searchTools')}
-              />
-              <div className="mt-2 grid gap-3 sm:grid-cols-2">
-                {(['mcp', 'skills'] as const).map((kind) => {
-                  const live = installed[kind].filter((i) => i.on).map((i) => i.name)
-                  const items = [...new Set([...editor.initial.needs[kind], ...live])].filter((i) =>
-                    i.toLowerCase().includes(query.trim().toLowerCase()),
-                  )
-                  const chosen = draft.needs[kind]
-                  return (
-                    <fieldset className="min-w-0 text-small" key={kind}>
-                      <legend className="mb-1 text-secondary">
-                        {t(kind === 'mcp' ? 'roles.editor.mcpLabel' : 'roles.editor.skillsLabel')}
-                      </legend>
-                      {!items.length && (
-                        <p className="text-tertiary">{t('roles.library.noResult')}</p>
+              <div className="mt-3 grid gap-3">
+                <p className="text-small text-secondary">{t('roles.editor.advancedHint')}</p>
+                <label className={field}>
+                  {t('roles.editor.slugLabel')}
+                  <Input
+                    maxLength={64}
+                    value={draft.slug}
+                    disabled={editing}
+                    title={editing ? t('roles.library.locked') : undefined}
+                    aria-invalid={invalid || taken}
+                    placeholder={t('roles.editor.slugPlaceholder')}
+                    onChange={(e) => {
+                      setAutomaticId(false)
+                      set({ ...draft, slug: e.target.value.trim() })
+                    }}
+                  />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className={field}>
+                    {t('roles.editor.agentLabel')}
+                    <select
+                      className="h-(--button-height) min-w-0 rounded-lg border border-input bg-card px-2 text-control"
+                      value={agent}
+                      onChange={(e) =>
+                        set({ ...draft, suggests: e.target.value ? { agent: e.target.value } : {} })
+                      }
+                    >
+                      <option value="">{t('roles.editor.followSession')}</option>
+                      {agent && !order.some((id) => id === agent) && (
+                        <option value={agent}>{agent}</option>
                       )}
-                      {items.map((item) => {
-                        const selected = chosen.includes(item)
-                        const available = live.includes(item) || editing || selected
-                        return (
-                          <label
-                            key={item}
-                            className="flex items-center gap-1.5 py-1 wrap-anywhere"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selected}
-                              disabled={!available || (!selected && chosen.length >= 20)}
-                              onChange={() =>
-                                set({
-                                  ...draft,
-                                  needs: {
-                                    ...draft.needs,
-                                    [kind]: selected
-                                      ? chosen.filter((n) => n !== item)
-                                      : [...chosen, item],
-                                  },
-                                })
-                              }
-                            />
-                            {item}
-                          </label>
-                        )
-                      })}
-                    </fieldset>
-                  )
-                })}
+                      {order.map((id) => (
+                        <option key={id} value={id}>
+                          {agents[id]?.name ?? id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {(['model', 'effort'] as const).map((id) => (
+                    <label key={id} className={field}>
+                      {t(id === 'model' ? 'roles.editor.modelLabel' : 'roles.editor.effortLabel')}
+                      <Input
+                        maxLength={200}
+                        value={draft.suggests[id] ?? ''}
+                        placeholder={t(
+                          id === 'model'
+                            ? 'roles.editor.followAgentDefault'
+                            : 'roles.editor.followModelDefault',
+                        )}
+                        onChange={(e) =>
+                          set({ ...draft, suggests: { ...draft.suggests, [id]: e.target.value } })
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                <details>
+                  <summary className="cursor-pointer text-small font-medium">
+                    {t('roles.library.tools')} ·{' '}
+                    {draft.needs.mcp.length + draft.needs.skills.length}
+                  </summary>
+                  <Input
+                    type="search"
+                    className="mt-2"
+                    value={query}
+                    onChange={(e) => filter(e.target.value)}
+                    placeholder={t('roles.library.searchTools')}
+                    aria-label={t('roles.library.searchTools')}
+                  />
+                  <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                    {(['mcp', 'skills'] as const).map((kind) => {
+                      const live = installed[kind].filter((i) => i.on).map((i) => i.name)
+                      const items = [...new Set([...editor.initial.needs[kind], ...live])].filter(
+                        (i) => i.toLowerCase().includes(query.trim().toLowerCase()),
+                      )
+                      const chosen = draft.needs[kind]
+                      return (
+                        <fieldset className="min-w-0 text-small" key={kind}>
+                          <legend className="mb-1 text-secondary">
+                            {t(
+                              kind === 'mcp' ? 'roles.editor.mcpLabel' : 'roles.editor.skillsLabel',
+                            )}
+                          </legend>
+                          {!items.length && (
+                            <p className="text-tertiary">{t('roles.library.noResult')}</p>
+                          )}
+                          {items.map((item) => {
+                            const selected = chosen.includes(item)
+                            const available = live.includes(item) || editing || selected
+                            return (
+                              <label
+                                key={item}
+                                className="flex items-center gap-1.5 py-1 wrap-anywhere"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  disabled={!available || (!selected && chosen.length >= 20)}
+                                  onChange={() =>
+                                    set({
+                                      ...draft,
+                                      needs: {
+                                        ...draft.needs,
+                                        [kind]: selected
+                                          ? chosen.filter((n) => n !== item)
+                                          : [...chosen, item],
+                                      },
+                                    })
+                                  }
+                                />
+                                {item}
+                              </label>
+                            )
+                          })}
+                        </fieldset>
+                      )
+                    })}
+                  </div>
+                </details>
               </div>
             </details>
           </fieldset>
         </div>
+        {(invalid || taken) && (
+          <p role="alert" className="text-small text-danger">
+            {t(
+              !draft.slug
+                ? 'roles.editor.slugRequired'
+                : invalid
+                  ? 'roles.editor.slugInvalid'
+                  : 'roles.editor.slugExists',
+            )}
+          </p>
+        )}
         {(error || tooLarge) && (
           <p className="text-small text-danger wrap-anywhere" role="alert">
             {tooLarge ? t('roles.editor.tooLarge') : error}

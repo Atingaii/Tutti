@@ -308,18 +308,21 @@ enrolling a computer.
 
 Use Go 1.27.5, Python 3, and GNU tar to build the standalone service. Run the commands
 from the Tutti checkout. The build verifies the [original dual-origin source](https://tutti.sparkon.cn/workspace/relay-source-0.1.8.tar.gz)
-against its pinned SHA-256 digest and applies the primary relay changes to a temporary copy.
+and [Kettu relay 0.1.10](https://github.com/KettuAI/relay/releases/tag/v0.1.10)
+against their pinned SHA-256 digests. It uses 0.1.10 with the dual-origin configuration
+and tests from the earlier release, then applies the workspace changes in a temporary directory.
 
 ```sh
 mkdir -p out
 curl -fsSLo out/relay-source-0.1.8.tar.gz https://tutti.sparkon.cn/workspace/relay-source-0.1.8.tar.gz
-sh tools/workspace/relay-bridge/build.sh out/relay-source-0.1.8.tar.gz out/primary-relay
+curl -fsSLo out/relay-0.1.10.tar.gz https://codeload.github.com/KettuAI/relay/tar.gz/95b796523afe5ce1fbd9c5c73e9744fef05158f9
+sh tools/workspace/relay-bridge/build.sh out/relay-source-0.1.8.tar.gz out/relay-0.1.10.tar.gz out/primary-relay
 ```
 
 1. Publish both source archives from `out/primary-relay/` under `/workspace/`.
 2. Retain the previous service binary. Replace only the primary workspace relay
    with `out/primary-relay/tutti-workspace-relay`. Restart the service.
-3. Check that `/workspace/relay/v1` reports protocol 1 and version `0.1.8-tutti.1`.
+3. Check that `/workspace/relay/v1` reports protocol 1 and version `0.1.10-tutti.1`.
    Verify that the ping endpoint returns HTTP 204 and a previously enrolled computer reconnects.
 4. Publish the Web client and signed workspace. Older versions continue to use
    separate outbound accept sockets.

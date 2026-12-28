@@ -20,6 +20,21 @@ describe('galleryPathOf', () => {
 })
 
 describe('galleryItemsOf', () => {
+  it('preserves consecutive numeric filenames in streamed and complete galleries', () => {
+    const source = '| File | Caption |\n|---|---|\n| 1.png | First |\n| 2.png | Second |\n'
+    for (const done of [false, true]) {
+      expect(
+        galleryItemsOf(parseReplyCard('gallery', done ? source : source + '| 3.p', done)),
+      ).toEqual([
+        { path: '1.png', caption: 'First', detail: '' },
+        { path: '2.png', caption: 'Second', detail: '' },
+      ])
+    }
+    expect(
+      parseReplyCard('choice', '| Option |\n|---|\n| 1. Red |\n| 2. Blue |', true).rows,
+    ).toEqual([['Red'], ['Blue']])
+  })
+
   it('extracts path, caption and joined details for gallery cards only', () => {
     const card = parseReplyCard(
       'gallery',

@@ -224,6 +224,37 @@ export function normalizeEffortStyle(value: unknown): EffortStyle | null {
   return isEffortStyle(value) ? value : null
 }
 
+export interface SessionRoleChoice {
+  ref: string
+  /** A plugin role may have the same short name as a personal role. */
+  pluginId: string | null
+}
+
+export function rememberedSession(general: SettingsFile['general']): LastUsedSession | null {
+  return general.defaultAgent === null && general.defaultAgentUnset === 'last'
+    ? (general.lastUsedSession ?? null)
+    : null
+}
+
+export function defaultAgentPatch(
+  value: 'last' | AgentId | null,
+  general: SettingsFile['general'],
+): SettingsPatch {
+  if (general.defaultAgentUnset === undefined)
+    return { general: { defaultAgent: value === 'last' ? null : value } }
+  return {
+    general:
+      value === 'last'
+        ? { defaultAgent: null, defaultAgentUnset: 'last' }
+        : { defaultAgent: value, defaultAgentUnset: 'ask', lastUsedSession: null },
+  }
+}
+
+export interface LastUsedSession {
+  agentId: AgentId
+  role: SessionRoleChoice | null
+}
+
 export interface SettingsFile {
   version: 1
   agentRegistrationVersion?: 1
@@ -234,7 +265,10 @@ export interface SettingsFile {
   initialSetup: InitialSetup
   general: {
     language: LanguageSetting
-    defaultAgent: AgentId | null // null: pick one on the New session screen each time
+    defaultAgent: AgentId | null
+    /** Older hosts only understand a fixed agent or an explicit prompt. */
+    defaultAgentUnset?: 'ask' | 'last'
+    lastUsedSession?: LastUsedSession | null
     sendKey: 'enter' | 'mod-enter' // Shift+Enter adds a new line for 'enter'; Enter does for 'mod-enter'
     runningSend: RunningSend // what sending while a turn runs does; the other shortcut flips it
     restoreLastSession: boolean
@@ -947,6 +981,8 @@ export const DEFAULT_SETTINGS: SettingsFile = {
   general: {
     language: 'system',
     defaultAgent: null,
+    defaultAgentUnset: 'ask',
+    lastUsedSession: null,
     sendKey: 'enter',
     runningSend: 'queue',
     restoreLastSession: true,

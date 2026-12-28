@@ -248,7 +248,7 @@ export default function RoomsPage({ preferredHostId }: { preferredHostId?: strin
   const add = (
     <Button size="sm" onClick={() => setEditing('new')}>
       <Glyph icon={Add01Icon} size={14} />
-      {t(hasBots ? 'rooms.new' : 'rooms.newBot')}
+      {t(hasBots ? 'rooms.new' : 'rooms.createChair')}
     </Button>
   )
   return (

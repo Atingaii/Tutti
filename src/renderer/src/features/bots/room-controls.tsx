@@ -155,7 +155,7 @@ export function RoomEditor({
     const b = choices.get(memberKey(m))?.bot
     return (
       !filter ||
-      [b?.name, b?.handle, b?.description, m.botId, label(clientHost(m.hostId, home))]
+      [b?.name, b && '@' + b.handle, b?.description, m.botId, label(clientHost(m.hostId, home))]
         .join(' ')
         .toLowerCase()
         .includes(filter)
@@ -215,7 +215,7 @@ export function RoomEditor({
           className="h-[90dvh] overflow-hidden p-0 sm:max-w-2xl"
         >
           <DialogHeader className="sr-only">
-            <DialogTitle>{t(chairId ? 'rooms.newBot' : 'rooms.createChair')}</DialogTitle>
+            <DialogTitle>{t(chairId ? 'rooms.inviteNewBot' : 'rooms.createChair')}</DialogTitle>
             <DialogDescription>
               {t(chairId ? 'rooms.inviteNote' : 'rooms.chairNote')}
             </DialogDescription>
@@ -322,7 +322,8 @@ export function RoomEditor({
           </div>
           <div className="flex items-center justify-between gap-2 text-small text-secondary">
             <span>
-              {t('rooms.members')} · {members.length}
+              {t('rooms.inviteMembers')}
+              {chairId && <span> · {members.length}</span>}
             </span>
             <Button
               type="button"
@@ -335,7 +336,7 @@ export function RoomEditor({
               }}
             >
               <Glyph icon={Add01Icon} size={14} />
-              {t('rooms.newBot')}
+              {t(chairId ? 'newBot' : 'rooms.createChair')}
             </Button>
           </div>
           {all.length > 6 && (
@@ -381,7 +382,13 @@ export function RoomEditor({
             })}
             {!shown.length && (
               <p className="p-3 text-center text-small text-secondary">
-                {t(chairs.length ? 'rooms.noneToInvite' : 'rooms.noBots')}
+                {t(
+                  filter
+                    ? 'rooms.noMatchingBots'
+                    : !chairId
+                      ? 'rooms.chooseChairFirst'
+                      : 'rooms.noneToInvite',
+                )}
               </p>
             )}
           </div>

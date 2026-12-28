@@ -811,7 +811,9 @@ function BotIdentity({ bot, homeName }: { bot: BotView; homeName: string }) {
             {dot}
             <span className="kbs-home">
               <Icon icon={LaptopIcon} size={14} />
-              {t('create.livesOn', { host: homeName })}
+              <span className="truncate" title={homeName}>
+                {t('create.livesOn', { host: homeName })}
+              </span>
             </span>
             {dot}
             <BotState bot={bot} />
@@ -969,7 +971,7 @@ function RoleSection({
   return (
     <>
       <BotIdentity bot={bot} homeName={homeName} />
-      <section aria-label="ROLE.md" className="k-group">
+      <section aria-label="ROLE.md" className="k-group kbs-instructions">
         <GroupLabel
           group={{
             id: 'role-doc',
@@ -978,36 +980,38 @@ function RoleSection({
             actions: editing ? (
               <>
                 <BotTemplateMenu home={home} picker={picker} existing disabled={saving} />
-                {(roleConflict || preview) && (
-                  <SetButton
-                    disabled={saving || picker.loading}
-                    onClick={() => {
-                      picker.reset()
-                      setPreview(false)
-                      setRole(currentRole)
-                      baseRoleHashRef.current = bot.roleHash
-                      setRoleConflict(false)
-                      setEditing(false)
-                    }}
-                  >
-                    {t('create.cancel')}
-                  </SetButton>
-                )}
-                <SetButton
-                  variant="primary"
-                  disabled={saving || picker.loading || Boolean(picker.replace)}
-                  onClick={() => {
-                    void saveRole().then((ok) => {
-                      if (ok) {
+                <span className="kbs-instructions__confirm">
+                  {(roleConflict || preview) && (
+                    <SetButton
+                      disabled={saving || picker.loading}
+                      onClick={() => {
                         picker.reset()
                         setPreview(false)
+                        setRole(currentRole)
+                        baseRoleHashRef.current = bot.roleHash
+                        setRoleConflict(false)
                         setEditing(false)
-                      }
-                    })
-                  }}
-                >
-                  {t(preview ? 'manage.saveRole' : 'manage.roleDone')}
-                </SetButton>
+                      }}
+                    >
+                      {t('create.cancel')}
+                    </SetButton>
+                  )}
+                  <SetButton
+                    variant="primary"
+                    disabled={saving || picker.loading || Boolean(picker.replace)}
+                    onClick={() => {
+                      void saveRole().then((ok) => {
+                        if (ok) {
+                          picker.reset()
+                          setPreview(false)
+                          setEditing(false)
+                        }
+                      })
+                    }}
+                  >
+                    {t(preview ? 'manage.saveRole' : 'manage.roleDone')}
+                  </SetButton>
+                </span>
               </>
             ) : (
               <>

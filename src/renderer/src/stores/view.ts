@@ -2407,7 +2407,7 @@ export function setBotPagePanel(botId: string, panel: string): void {
   )
 }
 
-/** Bot v3 配置中心 4 个高内聚标签页：角色与大脑、授权与边界、入口与触发、运行与系统。 */
+/** Keep the saved section identifiers when the Bot settings labels change. */
 export type BotManageTab = 'brain' | 'access' | 'triggers' | 'system'
 
 /** 兼容旧版 5 栏标识的入参类型，由 normalizeBotManagePage 统一收敛到新版 4 栏。 */
@@ -2421,7 +2421,7 @@ export function normalizeBotManagePage(page?: BotManagePage): BotManageTab {
   return 'brain'
 }
 
-/** 打开指定 Bot 的配置中心并定位到对应标签（默认落入「角色与大脑」）。 */
+/** Open a Bot at the requested section, defaulting to its identity and instructions. */
 export function openBotManage(botId: string, page: BotManagePage = 'brain'): void {
   const { main, settings } = useViewStore.getState()
   if (main.kind !== 'bot' || main.botId !== botId || settings.open) openBot(botId)

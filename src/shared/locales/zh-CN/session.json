@@ -2547,7 +2547,7 @@
       "agents": "智能体",
       "hooks": "Hook",
       "servers": "MCP 服务器",
-      "roles": "角色",
+      "roles": "角色模板",
       "workflows": "工作流",
       "themes": "主题",
       "templates": "模板"
@@ -2645,7 +2645,7 @@
         "skills_other": "{{count}} 个技能",
         "servers_other": "{{count}} 个 MCP 服务器",
         "commands_other": "{{count}} 个命令",
-        "roles_other": "{{count}} 个角色",
+        "roles_other": "{{count}} 个角色模板",
         "workflows_other": "{{count}} 个工作流",
         "themes_other": "{{count}} 个主题",
         "templates_other": "{{count}} 个模板"
@@ -3182,7 +3182,7 @@
     "count_skills_other": "{{count}} 个 Skill",
     "count_servers_other": "{{count}} 个 MCP 服务器",
     "count_commands_other": "{{count}} 条命令",
-    "count_roles_other": "{{count}} 个角色",
+    "count_roles_other": "{{count}} 个角色模板",
     "count_workflows_other": "{{count}} 个工作流",
     "count_themes_other": "{{count}} 个主题",
     "count_templates_other": "{{count}} 个模板",

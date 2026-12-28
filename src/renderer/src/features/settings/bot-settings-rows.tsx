@@ -34,9 +34,24 @@ export function BotManageRow({ text }: { text: ReactNode }) {
   )
 
   const quickBots = expanded ? bots : bots.slice(0, 3)
+  const names = new Map<string, number>()
+  for (const { name } of bots) names.set(name, (names.get(name) ?? 0) + 1)
   return (
     <div className="k-bots-manage">
       <BlockLine text={text}>
+        <SetButton
+          variant="primary"
+          icon={<Icon icon={Add01Icon} size={14} />}
+          onClick={() => openBotEditor(null, { hostId })}
+        >
+          {t('newBot')}
+        </SetButton>
+        <SetButton
+          icon={<Icon icon={UserGroupIcon} size={14} />}
+          onClick={() => openRoomsForHost(hostId)}
+        >
+          {t('rooms.title')}
+        </SetButton>
         {marketplaceBrowsing && (
           <SetButton
             variant="secondary"
@@ -46,19 +61,6 @@ export function BotManageRow({ text }: { text: ReactNode }) {
             {t('channels.managePlugins')}
           </SetButton>
         )}
-        <SetButton
-          icon={<Icon icon={UserGroupIcon} size={14} />}
-          onClick={() => openRoomsForHost(hostId)}
-        >
-          {t('rooms.title')}
-        </SetButton>
-        <SetButton
-          variant="primary"
-          icon={<Icon icon={Add01Icon} size={14} />}
-          onClick={() => openBotEditor(null, { hostId })}
-        >
-          {t('newBot')}
-        </SetButton>
       </BlockLine>
       {quickBots.length > 0 && (
         <div className="k-bots-manage__list">
@@ -68,10 +70,14 @@ export function BotManageRow({ text }: { text: ReactNode }) {
               size="sm"
               variant="secondary"
               className="k-bots-manage__bot"
+              title={bot.handle ? `${bot.name} @${bot.handle}` : bot.name}
               icon={<BotAvatar avatar={bot.avatar} name={bot.name} botId={bot.id} size={14} />}
               onClick={() => openBotManage(bot.id)}
             >
               {bot.name}
+              {bot.handle && names.get(bot.name) !== 1 && (
+                <span className="text-secondary"> @{bot.handle}</span>
+              )}
             </SetButton>
           ))}
           {bots.length > 3 && (

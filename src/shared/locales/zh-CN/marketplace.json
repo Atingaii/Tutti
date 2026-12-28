@@ -489,7 +489,7 @@
       "heading": "会添加什么",
       "skills_other": "{{count}} 个技能",
       "commands_other": "{{count}} 个命令",
-      "roles_other": "{{count}} 个角色",
+      "roles_other": "{{count}} 个角色模板",
       "workflows_other": "{{count}} 个工作流",
       "themes_other": "{{count}} 个主题",
       "templates_other": "{{count}} 个模板",
@@ -570,7 +570,7 @@
       "skill_other": "{{count}} 个技能",
       "server_other": "{{count}} 个 MCP 服务器",
       "command_other": "{{count}} 个命令",
-      "role_other": "{{count}} 个角色",
+      "role_other": "{{count}} 个角色模板",
       "workflow_other": "{{count}} 个工作流",
       "theme_other": "{{count}} 个主题",
       "template_other": "{{count}} 个模板",
@@ -581,7 +581,7 @@
       "skill": "技能",
       "server": "MCP 服务器",
       "command": "命令",
-      "role": "角色",
+      "role": "角色模板",
       "workflow": "工作流",
       "theme": "主题",
       "template": "模板",
@@ -616,7 +616,7 @@
     },
     "remove": {
       "title": "卸载 {{name}}？",
-      "body": "它带来的内容会一起移除：技能、MCP 服务器、命令、角色和工作流。",
+      "body": "它带来的技能、MCP 服务器、命令、角色模板和工作流也会一起移除。",
       "confirm": "卸载"
     },
     "from": {
@@ -1837,7 +1837,7 @@
       "mcp": "MCP",
       "skills": "技能",
       "workflows": "工作流",
-      "commands": "命令与角色",
+      "commands": "命令与角色模板",
       "builtin": "内置与外部"
     },
     "overviewSub": {
@@ -1845,7 +1845,7 @@
       "mcp": "Tutti 内置与托管服务器",
       "skills": "托管技能与内置技能",
       "workflows": "本地工作流与审批状态",
-      "commands": "自定义斜杠命令与角色",
+      "commands": "自定义斜杠命令与角色模板",
       "builtin": "内置服务与各智能体自有项"
     },
     "commands": {
@@ -1855,10 +1855,10 @@
       "empty": "当前主机还没有自定义斜杠命令。"
     },
     "roles": {
-      "title": "角色",
+      "title": "角色模板",
       "openFolder": "打开目录",
-      "note": "来自本机 Tutti 角色目录与已装插件的可复用会话角色。",
-      "empty": "当前主机还没有自定义角色。"
+      "note": "可在 Bot、会话或工作流里复用这台电脑和已安装插件提供的模板。",
+      "empty": "这台电脑上还没有自定义角色模板。"
     },
     "publishHere": "发布到市场…",
     "plugins": {
@@ -2223,7 +2223,7 @@
       "skills": "技能",
       "servers": "MCP 服务器",
       "commands": "命令",
-      "roles": "角色",
+      "roles": "角色模板",
       "workflows": "工作流",
       "themes": "主题",
       "templates": "模板"

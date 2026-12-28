@@ -115,7 +115,7 @@
     "switchSession": "选一个模型，下一条消息起由 {{agent}} 接手",
     "stayOnSession": "选一个模型，继续留在 {{agent}}",
     "switchBot": "选一个模型，把 {{name}} 换成 {{agent}}",
-    "rolesCaption": "选一个角色来配置这个会话",
+    "rolesCaption": "为这次会话选择角色模板",
     "roleActiveTooltip": "当前：{{role}}",
     "signedOutTitle": "{{agent}} 还没登录",
     "signedOutDesc": "登录后，这里列出它的模型。",

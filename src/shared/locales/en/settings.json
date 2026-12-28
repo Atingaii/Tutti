@@ -72,7 +72,7 @@
     },
     "defaultAgent": {
       "name": "Default agent",
-      "description": "Last used remembers the agent and role from your last regular session on this computer.",
+      "description": "Last used remembers the agent and role template from your last regular session on this computer.",
       "last": "Last used",
       "askEachTime": "Ask each time"
     },
@@ -2257,7 +2257,7 @@
       },
       "defaultStepAgent": {
         "name": "Default step agent",
-        "description": "Applies to workflow steps without an explicit pin or role. Steps with a pinned agent or role still follow their own configuration.",
+        "description": "Applies to workflow steps without a specific agent or role template. Other steps keep their own settings.",
         "keywords": "workflow step default agent model auto follow starting session pinned inherit custom",
         "auto": "Auto",
         "autoHint": "Pick automatically from the allowed list below",

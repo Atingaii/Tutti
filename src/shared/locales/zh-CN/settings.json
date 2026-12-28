@@ -71,7 +71,7 @@
     },
     "defaultAgent": {
       "name": "默认智能体",
-      "description": "选择“上次使用的”可沿用这台电脑上最近一次普通会话的智能体和角色。",
+      "description": "选择“上次使用的”可沿用这台电脑上最近一次普通会话的智能体和角色模板。",
       "last": "上次使用的",
       "askEachTime": "每次询问"
     },
@@ -2244,7 +2244,7 @@
       },
       "defaultStepAgent": {
         "name": "步骤默认智能体",
-        "description": "作用于工作流中未显式固定节点的步骤。已固定智能体或角色的步骤仍优先按节点配置执行。",
+        "description": "用于未指定智能体或角色模板的工作流步骤。已指定的步骤沿用自己的设置。",
         "keywords": "工作流 步骤 默认 智能体 模型 自动挑选 Auto 跟随发起会话 固定指定 主会话 自定义模型 workflow step default agent model auto session pinned",
         "auto": "自动挑选（Auto）",
         "autoHint": "按下方允许列表由智能体自动分配",

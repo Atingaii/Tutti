@@ -492,8 +492,8 @@
       "skills_other": "{{count}} skills",
       "commands_one": "{{count}} command",
       "commands_other": "{{count}} commands",
-      "roles_one": "{{count}} role",
-      "roles_other": "{{count}} roles",
+      "roles_one": "{{count}} role template",
+      "roles_other": "{{count}} role templates",
       "workflows_one": "{{count}} Workflow",
       "workflows_other": "{{count}} Workflows",
       "themes_one": "{{count}} theme",
@@ -587,8 +587,8 @@
       "server_other": "{{count}} MCP servers",
       "command_one": "{{count}} command",
       "command_other": "{{count}} commands",
-      "role_one": "{{count}} role",
-      "role_other": "{{count}} roles",
+      "role_one": "{{count}} role template",
+      "role_other": "{{count}} role templates",
       "workflow_one": "{{count}} Workflow",
       "workflow_other": "{{count}} Workflows",
       "theme_one": "{{count}} theme",
@@ -602,7 +602,7 @@
       "skill": "Skill",
       "server": "MCP server",
       "command": "Command",
-      "role": "Role",
+      "role": "Role template",
       "workflow": "Workflow",
       "theme": "Theme",
       "template": "Template",
@@ -640,7 +640,7 @@
     },
     "remove": {
       "title": "Uninstall {{name}}?",
-      "body": "It leaves with everything it brought: its skills, MCP servers, commands, roles and Workflows.",
+      "body": "Removing it also removes its skills, MCP servers, commands, role templates and workflows.",
       "confirm": "Uninstall"
     },
     "from": {
@@ -1878,7 +1878,7 @@
       "mcp": "MCP",
       "skills": "Skills",
       "workflows": "Workflows",
-      "commands": "Commands & Roles",
+      "commands": "Commands & role templates",
       "builtin": "Built-in & External"
     },
     "overviewSub": {
@@ -1886,7 +1886,7 @@
       "mcp": "Tutti built-in and managed servers",
       "skills": "Managed and built-in skills",
       "workflows": "Library workflows & approvals",
-      "commands": "Custom slash commands and roles",
+      "commands": "Custom slash commands and role templates",
       "builtin": "Built-in tools and agent-owned items"
     },
     "commands": {
@@ -1896,10 +1896,10 @@
       "empty": "No custom commands found on this host yet."
     },
     "roles": {
-      "title": "Roles",
+      "title": "Role templates",
       "openFolder": "Open folder",
-      "note": "Reusable session roles from your Tutti roles folder and installed plugins.",
-      "empty": "No custom roles found on this host yet."
+      "note": "Use templates from this computer and installed plugins in Bots, sessions and workflows.",
+      "empty": "No custom role templates on this computer yet."
     },
     "publishHere": "Publish…",
     "plugins": {
@@ -2264,7 +2264,7 @@
       "skills": "Skills",
       "servers": "MCP servers",
       "commands": "Commands",
-      "roles": "Roles",
+      "roles": "Role templates",
       "workflows": "Workflows",
       "themes": "Themes",
       "templates": "Templates"

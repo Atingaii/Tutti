@@ -62,7 +62,10 @@ export function useBotTemplate({
   function select(next: BotTemplateChoice) {
     reset()
     if ('template' in next) read(next.template)
-    else onExample(next.example)
+    else {
+      onExample(next.example)
+      if (next.example) setCopied(t(`examples.${next.example}.name`))
+    }
   }
   return {
     loading: Boolean(reading),

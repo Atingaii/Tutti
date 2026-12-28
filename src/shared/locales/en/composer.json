@@ -115,7 +115,7 @@
     "switchSession": "Pick a model — {{agent}} takes over from the next message",
     "stayOnSession": "Pick a model to stay on {{agent}}",
     "switchBot": "Pick a model to switch {{name}} to {{agent}}",
-    "rolesCaption": "Pick a role to set up this session",
+    "rolesCaption": "Choose a role template for this session",
     "roleActiveTooltip": "Active: {{role}}",
     "signedOutTitle": "{{agent}} isn’t signed in",
     "signedOutDesc": "Sign in to list its models here.",

@@ -328,8 +328,9 @@ export function BotsGroup({
   const runningCount = useHostBotsRunningCount(hostId, away)
   const density = useViewStore((s) => s.botDensity)
   const open = useViewStore((s) => isBotsGroupOpen(s.collapsedProjects, hostId))
-  if (!loaded) return null
+  if (!loaded || (botCount === 0 && away)) return null
   const label = t('sidebar.section')
+  const first = botCount === 0 && open
 
   return (
     <section aria-label={label} className="ui-as-side__group">
@@ -338,13 +339,48 @@ export function BotsGroup({
         open={open}
         runningCount={runningCount}
         showSizeControl={botCount > 0}
-        showAdd={!away}
+        showAdd={!away && !first}
         density={density}
         hostId={hostId}
         onToggle={() => toggleBotsGroup(hostId)}
       />
-      {open && <BotList hostId={hostId} away={away} />}
+      {first ? (
+        <NewBotSlot hostId={hostId} density={density} />
+      ) : (
+        open && <BotList hostId={hostId} away={away} />
+      )}
     </section>
+  )
+}
+
+// Adapted from https://github.com/KettuAI/Kettu/commit/08772a15de61d98f890bcb153b34415d32235698
+function NewBotSlot({ hostId, density }: { hostId: string | null; density: BotSidebarDensity }) {
+  const { t } = useTranslation('bots')
+  return (
+    <div className="tutti-bot-list" data-density={density}>
+      <div className="ui-as-chat-folder-row tutti-bot-row">
+        <button
+          type="button"
+          data-sidebar-row=""
+          data-new-bot-slot=""
+          tabIndex={-1}
+          aria-label={t('sidebar.add')}
+          title={t('sidebar.add')}
+          className="ui-as-side__item ui-as-chat-folder tutti-bot-row__item"
+          onClick={() => openBotEditor(null, { hostId })}
+        >
+          <span className="tutti-bot-card__avatar tutti-bot-slot__mark" aria-hidden>
+            <Glyph icon={Add01Icon} size={16} />
+          </span>
+          <span className="tutti-bot-row__text">
+            <span className="tutti-bot-row__head">
+              <span className="ui-as-side__text tutti-bot-row__name">{t('sidebar.add')}</span>
+            </span>
+            <span className="tutti-bot-row__sub">{t('sidebar.firstBot')}</span>
+          </span>
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -679,7 +715,7 @@ const BotRow = memo(function BotRow({
       type="button"
       data-sidebar-row=""
       tabIndex={-1}
-      title={bot.name}
+      title={bot.handle ? `${bot.name} @${bot.handle}` : bot.name}
       aria-current={current && !chatSelected ? 'page' : undefined}
       onClick={(event) => {
         // 拖拽结束在行上时会触发一次带 defaultPrevented 的点击，交由 SortableList 判定。
@@ -718,6 +754,8 @@ const BotRow = memo(function BotRow({
       <span className="tutti-bot-row__text">
         <span className="tutti-bot-row__head">
           <span className="ui-as-side__text tutti-bot-row__name">{bot.name}</span>
+          {/* Adapted from https://github.com/KettuAI/Kettu/commit/d16c77073be79c60b7ba0aa9cdcc149d16e68736 */}
+          {bot.handle && <span className="tutti-bot-row__handle">@{bot.handle}</span>}
           {pinned && <Glyph icon={PinIcon} size={12} className="shrink-0 text-tertiary" />}
           <span className="tutti-bot-row__agent" title={modelShort}>
             <AgentMark agent={bot.agentId} hostId={home} size={12} className="shrink-0" />
@@ -1048,11 +1086,7 @@ function BotRowSub({
           content = <span className="tutti-bot-row__summary">{t('sidebar.line.private')}</span>
           break
         case 'empty':
-          content = (
-            <span className="tutti-bot-row__summary">
-              {t('sidebar.line.emptyHint', { handle: idleSummary.handle })}
-            </span>
-          )
+          content = <span className="tutti-bot-row__summary">{t('sidebar.line.emptyHint')}</span>
           break
       }
       break

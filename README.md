@@ -69,6 +69,14 @@ Use **Ctrl+K** (**Cmd+K** on Mac) to search the computers shown in this window. 
 
 Combine `is:waiting`, `is:running`, `is:unread` or `is:error` with a date range. For example, `is:waiting after:2026-12-01 before:2027-01-01` finds sessions that need your input and were last updated in December, using your local time. The first day is included and the last date is excluded. Escape a literal filter with a backslash, as in `\model:demo`.
 
+## Bring Bots into a room
+
+In **Settings → Bots & Rooms**, choose a computer, then select **New Bot**. Write its instructions or choose **Use template**. A role template copies instructions. You grant the Bot access to folders and tools separately. Editing a template leaves existing Bots unchanged.
+
+Open **Rooms → New room** to choose a host Bot and invite other Bots. The host replies by default. Use `@` to give a member a task. Inviting a Bot alone never starts work.
+
+To reuse a Bot’s instructions, choose **Save as template** in its settings. Templates stay on the selected computer and are also available to sessions and workflows. You can copy a plugin’s read-only template to edit it.
+
 ## Ask a Bot to check a delivery
 
 In a personal Bot’s **Tasks** tab, select **Task coordination** to go to the switch. It starts off for each Bot. If the option is unavailable, update the Bot’s home computer. After turning it on, type a limit from 0 to 10 for evidence requests or rework. You can also use the plus and minus buttons or the arrow keys. In the personal chat, try asking for two checks and a follow-up that needs both.
@@ -104,7 +112,7 @@ Upgrading keeps your existing Bot settings and project permissions. Specialist d
 
 In **Settings → Workflows**, choose the computer, set the default step agent and concurrency, and review which models Auto may use. To keep manual workflows without suggestions in chat, turn off suggestions only. New sessions remember the last Chat or Workflow mode for each project. The same page links to the template catalog and installed workflows.
 
-In **Settings → Roles**, create a personal role, use a starter template, or copy a read-only plugin role. Roles stay on the computer you select. Refreshing the public marketplace catalog never installs anything.
+Refreshing the public marketplace catalog never installs anything.
 
 Open **Marketplace** on the selected computer to browse the public catalog and manage installed extensions. Check what a plugin or MCP server can access before installing it. In the workflow editor, select the step's role and tools under advanced settings. Files attached at launch go to the first agent step on the current computer. To try a failed scheduled task again, expand the failed run and choose **Run again**. This uses the current settings and leaves the schedule unchanged.
 

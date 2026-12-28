@@ -147,10 +147,10 @@
   color: var(--muted);
   white-space: nowrap;
 }
+.kbn-ident__meta > .ui-as-anchor,
 .kbn-ident__home {
   min-width: 0;
   max-width: 100%;
-  margin-left: -4px;
 }
 .kbn-ident__home:hover,
 .kbn-quiet:hover,
@@ -631,8 +631,23 @@
   margin: 0 0 22px;
   padding: 0;
 }
+.kbs-instructions > .ui-ss-head {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
+.kbs-instructions > .ui-ss-head > .k-head-actions {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.kbs-instructions__confirm {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: inherit;
+}
 .kbs-home {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   gap: var(--space-1);
   min-width: 0;

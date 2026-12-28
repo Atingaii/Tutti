@@ -1924,6 +1924,25 @@ li[data-row-exit='dust'] > * {
   letter-spacing: calc(var(--letter-spacing-heading) * 1em);
   color: var(--ink);
 }
+.tutti-bot-slot__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--bot-avatar-col);
+  height: var(--bot-avatar-col);
+  border-radius: var(--radius-lg);
+  background: var(--bg-selected);
+  color: var(--muted);
+}
+.tutti-bot-row__handle {
+  min-width: 0;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--bot-msg-size);
+  color: var(--muted);
+}
 .tutti-bot-row__agent,
 .tutti-bot-row__lock {
   display: inline-flex;

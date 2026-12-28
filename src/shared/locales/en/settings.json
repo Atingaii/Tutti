@@ -5917,9 +5917,9 @@
       "showAll": "View all templates ({{count}})"
     },
     "editor": {
-      "newTitle": "New role template",
-      "editTitle": "Edit role template",
-      "copyTitle": "Copy role template",
+      "newTitle": "New template",
+      "editTitle": "Edit template",
+      "copyTitle": "Copy template",
       "subtitle": "Copy instructions when creating or editing a Bot. Later changes to the template leave existing Bots untouched.",
       "copySubtitle": "Create an independent template from the {{plugin}} plugin.",
       "titleLabel": "Template name",

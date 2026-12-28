@@ -23,7 +23,7 @@ import { Input } from '@renderer/components/ui/input'
 import { Skeleton } from '@renderer/components/ui/skeleton'
 import { useIsMobile } from '@renderer/hooks/use-mobile'
 import { cn } from '@renderer/lib/utils'
-import { BotPresetGlyph } from './bot-avatar'
+import { BotAvatar } from './bot-avatar'
 import type { HostScope } from '@renderer/stores/host-scope'
 import type { TemplateChoice } from './use-bot-template'
 
@@ -48,7 +48,7 @@ type Filter = 'all' | Tile['group']
 function Portrait({ tile, large = false }: { tile: Tile; large?: boolean }) {
   const size = large ? 'size-11' : 'size-8'
   if (tile.kind === 'example')
-    return <BotPresetGlyph {...tile.spec.avatar} className={cn('shrink-0', size)} />
+    return <BotAvatar avatar={tile.spec.avatar} name="" size={large ? 44 : 32} surface="sidebar" />
   return (
     <span
       className={cn(
@@ -318,7 +318,7 @@ export default function TemplateGallery({
         {(!compact || detail) && (
           <section
             aria-label={t('gallery.preview')}
-            className="flex w-full min-w-0 flex-col bg-subtle md:w-2/5 md:border-l md:border-border"
+            className="flex w-full min-w-0 flex-col md:w-2/5 md:border-l md:border-border"
           >
             {active ? (
               <Preview
@@ -453,7 +453,7 @@ function Preview({
           </>
         )}
       </div>
-      <div className="grid gap-3 border-t border-border bg-surface p-4">
+      <div className="grid gap-3 border-t border-border p-4">
         {long ? (
           <p role="alert" className="text-hint text-danger">
             {t('create.templateTooLong', { max: BOT_ROLE_CHARS })}

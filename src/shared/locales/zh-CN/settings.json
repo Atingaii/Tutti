@@ -5838,9 +5838,9 @@
       "showAll": "查看全部模板（{{count}}）"
     },
     "editor": {
-      "newTitle": "新建角色模板",
-      "editTitle": "编辑角色模板",
-      "copyTitle": "复制角色模板",
+      "newTitle": "新建模板",
+      "editTitle": "编辑模板",
+      "copyTitle": "复制模板",
       "subtitle": "新建或编辑 Bot 时可以复制模板的职责。之后更改模板不会影响已有 Bot。",
       "copySubtitle": "根据插件「{{plugin}}」创建独立模板。",
       "titleLabel": "模板名称",

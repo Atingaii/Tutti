@@ -1,3 +1,4 @@
+import { useLayerSupport } from '@renderer/features/session/new-session/use-layer-launch'
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -95,6 +96,8 @@ function SettingsForm({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<{ field: Field | null; message: string } | null>(null)
   // A paired device changes these only while the host lets it use the terminal.
+  const layerEnabled = useLayerSupport(hostOfPath(projectPath))
+  const layerVisible = layerEnabled || defaultWorkspace === 'layerfs'
   const remote = hostOfPath(projectPath) !== null
   const allowed = useTerminalAllowed(projectPath) || !remote
 
@@ -187,10 +190,14 @@ function SettingsForm({
     >
       <DialogHeader className="px-5.5 pt-5">
         <DialogTitle className="truncate">
-          {t('worktreeSettings.title', { project: projectName })}
+          {t(layerVisible ? 'worktreeSettings.workspaceTitle' : 'worktreeSettings.title', {
+            project: projectName,
+          })}
         </DialogTitle>
         <DialogDescription className="text-small text-tertiary">
-          {t('worktreeSettings.description')}
+          {t(
+            layerVisible ? 'worktreeSettings.workspaceDescription' : 'worktreeSettings.description',
+          )}
         </DialogDescription>
       </DialogHeader>
       <div className="flex min-h-0 flex-col px-5.5 pt-1.5">
@@ -252,13 +259,32 @@ function SettingsForm({
               value={defaultWorkspace}
               onChange={setDefaultWorkspace}
               options={[
-                { value: 'inherit', label: t('worktreeSettings.defaultWorkspaceInherit') },
+                {
+                  value: 'inherit',
+                  label: t(
+                    layerVisible
+                      ? 'worktreeSettings.followHost'
+                      : 'worktreeSettings.defaultWorkspaceInherit',
+                  ),
+                },
                 { value: 'local', label: t('worktreeSettings.defaultWorkspaceLocal') },
                 { value: 'worktree', label: t('worktreeSettings.defaultWorkspaceWorktree') },
+                ...(layerVisible ? [{ value: 'layerfs' as const, label: 'LayerFS' }] : []),
               ]}
             />
-            <Hint>{t('worktreeSettings.defaultWorkspaceHint')}</Hint>
+            <Hint>
+              {t(
+                layerVisible
+                  ? 'worktreeSettings.workspaceHint'
+                  : 'worktreeSettings.defaultWorkspaceHint',
+              )}
+            </Hint>
             {fieldError('defaultWorkspace')}
+            {layerVisible && (
+              <p className="mt-4 text-small font-medium text-primary">
+                {t('worktreeSettings.gitOnly')}
+              </p>
+            )}
 
             <Label htmlFor={`${id}-branch`}>{t('worktreeSettings.branch')}</Label>
             <Input

@@ -1434,7 +1434,7 @@ async function start(): Promise<void> {
     onSeen: (sessionId) => remoteHost.seen(sessionId),
     onBadge: (count) => setBadgeCount(count),
     onBusy: (counts) => tray.setBusy(counts),
-    onProjects: (paths) => terminalHost.setProjects(paths),
+    onProjects: (paths, layers) => terminalHost.setProjects(paths, layers),
     onArtifactsChanged: () => sharingArtifactsChanged?.(),
     onSessionsEnded: (sessionIds) => {
       browserViews.endSessions(sessionIds)

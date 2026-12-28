@@ -123,7 +123,7 @@ export function useSessionWorkspaceModel(
   const projectIsArchived = useProjectsStore((s) =>
     enabled ? isSessionInArchivedProject(summary, s.projects) : false,
   )
-  const terminalAllowed = useTerminalAllowed(summary.projectPath)
+  const terminalAllowed = useTerminalAllowed(sessionFolder(summary))
   const botWork = useBotWorkReadOnly(summary)
   const readOnly = isReadOnlyConfig(session?.config)
   const agentLabel = agentName(summary.agentId, hostId)
@@ -139,6 +139,7 @@ export function useSessionWorkspaceModel(
     }
     const archived = sessionIsArchived || projectIsArchived
     const targetFolder = sessionFolder(summary)
+    if (!targetFolder) return null
     const displayFolder = hostPath(targetFolder)
     const canOpenExternal = !isWeb && isLocalProject(targetFolder)
     const ownerProjectPath = ownerProject?.path ?? null
@@ -146,9 +147,9 @@ export function useSessionWorkspaceModel(
     const canEditScripts = ownerProjectPath !== null && !archived && !botWork
     const canRunScripts = canEditScripts && terminalAllowed
 
-    const cwd = summary.projectPath
+    const cwd = summary.layerfs ? targetFolder : summary.projectPath
     const deduped: string[] = [cwd]
-    if (!summary.worktree && summary.folders && summary.folders.length > 1) {
+    if (!summary.layerfs && !summary.worktree && summary.folders && summary.folders.length > 1) {
       for (const folder of summary.folders) {
         if (!folder || deduped.some((existing) => sameRepoPath(existing, folder))) continue
         deduped.push(folder)

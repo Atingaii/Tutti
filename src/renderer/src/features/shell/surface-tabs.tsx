@@ -819,7 +819,7 @@ export function SurfaceTabs({
         `${item.key}|${item.name}|${item.note}|${item.preview}|${item.selected}|${item.control}|${item.dot?.tone}|${item.code}|${item.needs}`,
     )
     .join('\n')
-  const { stripRef, tight } = useTabRowFit(`${signature}|${starting}`)
+  const { stripRef, tight } = useTabRowFit(`${signature}|${starting}`, panel, items)
   const shown = useViewStore((s) => s.sidePane[panel])
   const pages = items.filter(
     (item) => item.kind === 'browser' && item.id !== EXTERNAL_BROWSER_TAB_ID,
@@ -1204,11 +1204,6 @@ function SurfaceTab({
   )
   const terminal = item.terminal
   const split = useTerminalsStore((s) => (terminal ? !!s.split[panel] : false))
-
-  // A full row scrolls; a tab selected out of sight, such as one an agent opens, comes into view.
-  useEffect(() => {
-    if (item.selected) button.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [item.selected])
 
   useEffect(() => {
     if (editing || !refocus.current) return

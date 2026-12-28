@@ -240,7 +240,7 @@ export interface AgentHostDeps {
   onSeen?(sessionId: string): void
   onBadge(count: number): void
   onBusy(counts: BusyCounts): void
-  onProjects(paths: string[]): void
+  onProjects(paths: string[], layers?: import('@shared/layerfs-mount').LayerTerminalRoots): void
   /** An artifact was made, changed, deleted or restored. */
   onArtifactsChanged?(): void
   onSessionsEnded(sessionIds: string[]): void
@@ -1661,7 +1661,7 @@ export class AgentHost {
         }
         break
       case 'host:projects':
-        if (isStringList(message.paths)) this.deps.onProjects(message.paths)
+        if (isStringList(message.paths)) this.deps.onProjects(message.paths, message.layers)
         break
       case 'host:market-oauth':
         this.deps.onMarketOAuth?.(message.serverId, message.state)

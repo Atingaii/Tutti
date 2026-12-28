@@ -18,6 +18,7 @@ import {
   learnBotHost,
   learnBotWorkspaceHost,
   learnRoutineHost,
+  retargetSessionSummary,
   routeOf,
   routineHost,
   sessionHost,
@@ -1354,5 +1355,48 @@ describe('errorLogSummary', () => {
     expect(errorLogSummary(new Error('Connection closed'))).toBe('Connection closed')
     expect(errorLogSummary(new Error('[object Object]'))).toBe('unknown_error')
     expect(errorLogSummary('Plain failure')).toBe('Plain failure')
+  })
+})
+
+describe('LayerFS paths from a negotiated host', () => {
+  it('qualifies identical mounts independently in list deltas, summaries, starts, forks and mutations', () => {
+    const cwd = '/data/layerfs/views/a'
+    for (const computer of [HOST_A, HOST_B]) {
+      const base = (key: string) => ({
+        id: key + computer,
+        agentId: 'codex',
+        projectPath: '/repo',
+        layerfs: { phase: 'ready', cwd },
+      })
+      for (const method of ['sessions.createLayerfs', 'layerfs.fork']) {
+        const item = base(method)
+        fromHost(computer, method, item)
+        expect(item.layerfs.cwd).toBe(onHost(computer, cwd))
+        expect(sessionHost(item.id)).toBe(computer)
+        expect(routeOf('layerfs.save', { sessionId: item.id })).toBe(computer)
+        expect(toHost('sessions.createLayerfs', { projectPath: item.projectPath }, 0)).toEqual({
+          projectPath: '/repo',
+        })
+        const next = retargetSessionSummary(
+          null,
+          item as unknown as import('@shared/agent-host').SessionSummary,
+        )
+        expect(next.layerfs?.cwd).toBe(cwd)
+      }
+      const delta = { changed: [base('delta')] }
+      fromHost(computer, 'sessions.list', delta)
+      expect(delta.changed[0]!.layerfs.cwd).toBe(onHost(computer, cwd))
+      const archive = { items: [{ summary: base('archived') }] }
+      fromHost(computer, 'sessions.listArchived', archive)
+      expect(archive.items[0]!.summary.layerfs.cwd).toBe(onHost(computer, cwd))
+      const related = { summary: base('summary'), related: [base('child')] }
+      fromHost(computer, 'sessions.summary', related)
+      expect(related.related[0]!.layerfs.cwd).toBe(onHost(computer, cwd))
+      const status = base('read').layerfs
+      fromHost(computer, 'layerfs.resume', status)
+      expect(status.cwd).toBe(onHost(computer, cwd))
+      forgetHostSessions(computer)
+      expect(sessionHost('layerfs.fork' + computer)).toBeNull()
+    }
   })
 })

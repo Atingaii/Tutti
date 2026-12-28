@@ -2272,6 +2272,7 @@ function TaskAlertCard({ request }: { request: BotRequest }) {
   )
 }
 
+const BotRelatedChanges = lazy(() => import('./bot-related-changes'))
 const BotTaskReview = lazy(() => import('./bot-task-review'))
 
 function TaskDetail({
@@ -2788,6 +2789,14 @@ function TaskDetail({
             </Suspense>
           )}
 
+          {!offline &&
+            !request.acceptance &&
+            bot.coordination?.enabled &&
+            isOwnerTask(bot, request) && (
+              <Suspense fallback={null}>
+                <BotRelatedChanges bot={bot} request={request} />
+              </Suspense>
+            )}
           <BotTaskUsage bot={bot} request={request} requests={requests} home={botHome} />
 
           <div className="kbp-facts-card">

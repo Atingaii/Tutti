@@ -1,14 +1,13 @@
-// Policy and precedence helpers for choosing whether a new project session starts in the local
-// project folder or in a new git worktree.
+// Stored preferences also cover LayerFS. Task and worktree code only handles the two legacy targets.
 
 /** Global default policy for new project sessions in Settings > Git > Worktrees. */
-export const NEW_SESSION_WORKSPACES = ['local', 'worktree', 'remember'] as const
+export const NEW_SESSION_WORKSPACES = ['local', 'worktree', 'layerfs', 'remember'] as const
 export type NewSessionWorkspace = (typeof NEW_SESSION_WORKSPACES)[number]
 
 export const DEFAULT_NEW_SESSION_WORKSPACE: NewSessionWorkspace = 'local'
 
 /** Project-level override in Project Worktree Settings. */
-export const PROJECT_NEW_SESSION_WORKSPACES = ['inherit', 'local', 'worktree'] as const
+export const PROJECT_NEW_SESSION_WORKSPACES = ['inherit', 'local', 'worktree', 'layerfs'] as const
 export type ProjectNewSessionWorkspace = (typeof PROJECT_NEW_SESSION_WORKSPACES)[number]
 
 export const DEFAULT_PROJECT_NEW_SESSION_WORKSPACE: ProjectNewSessionWorkspace = 'inherit'
@@ -22,6 +21,12 @@ export function isNewSessionWorkspace(value: unknown): value is NewSessionWorksp
 
 export function isProjectNewSessionWorkspace(value: unknown): value is ProjectNewSessionWorkspace {
   return (PROJECT_NEW_SESSION_WORKSPACES as readonly unknown[]).includes(value)
+}
+
+export function isWorkspaceOverride(
+  value: unknown,
+): value is Exclude<ProjectNewSessionWorkspace, 'inherit'> {
+  return value !== 'inherit' && isProjectNewSessionWorkspace(value)
 }
 
 export function normalizeNewSessionWorkspace(value: unknown): NewSessionWorkspace {

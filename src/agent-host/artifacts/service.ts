@@ -460,8 +460,8 @@ export interface ArtifactServiceDeps extends ArtifactToolsDeps {
   browserSession?(sessionId: string): string | null
   /** The project whose always-allowed sites the page reads. */
   sessionProject?(sessionId: string): string | null
-  /** The folder the session works in, its worktree's or its project's, for the files it names. */
-  sessionFolder?(sessionId: string): string | null
+  /** Undefined before registration, null when a known workspace has no usable directory. */
+  sessionFolder?(sessionId: string): string | null | undefined
   /** The artifacts' data, which the data tools read and write; without it they fail. */
   data?: ArtifactData
   /** Where the plan tool writes. */
@@ -671,7 +671,7 @@ function entry(
   tiered = false,
   toolsRevision = 0,
   isDisabled?: (name: string) => boolean,
-  role?: { coordination: boolean; workWait: boolean },
+  role?: { coordination: boolean; workWait: boolean; workspaceChanges?: boolean },
   cards = false,
 ): McpServer[] {
   const keep = (name: string): boolean => !isDisabled?.(name)
@@ -711,7 +711,9 @@ function entry(
         ...ROUTINE_TOOL_NAMES,
         ...MCP_TOOL_NAMES,
         ...BOT_TOOL_NAMES,
-        ...(role?.coordination ? coordinationTools(role.workWait).map((tool) => tool.name) : []),
+        ...(role?.coordination
+          ? coordinationTools(role.workWait, role.workspaceChanges).map((tool) => tool.name)
+          : []),
         ...GENUI_TOOL_NAMES,
         ...(cards ? CARD_TOOL_NAMES : []),
         ...DECISION_TOOL_NAMES,
@@ -821,6 +823,12 @@ export class ArtifactService {
     this.skillTools = deps.skills ? new SkillTools(deps.skills) : null
     this.serviceTools = deps.computer ? [...SERVICE_TOOLS, ...COMPUTER_TOOLS] : SERVICE_TOOLS
     const browserCall = deps.browserCall
+    const folderOf = (sessionId: string) => {
+      const external = this.externalContexts.get(sessionId)
+      if (external) return external.folder || external.project
+      const folder = deps.sessionFolder?.(sessionId)
+      return folder === undefined ? (deps.sessionProject?.(sessionId) ?? null) : folder
+    }
     this.browserTools = new BrowserTools({
       call: (request, caller) =>
         browserCall
@@ -834,12 +842,7 @@ export class ArtifactService {
       pageOf: (sessionId) => deps.browserSession?.(sessionId) ?? sessionId,
       projectOf: (sessionId) =>
         this.externalContexts.get(sessionId)?.project ?? deps.sessionProject?.(sessionId) ?? '',
-      folderOf: (sessionId) =>
-        this.externalContexts.get(sessionId)?.folder ||
-        this.externalContexts.get(sessionId)?.project ||
-        deps.sessionFolder?.(sessionId) ||
-        deps.sessionProject?.(sessionId) ||
-        null,
+      folderOf,
       isolated: (sessionId) => this.sessionRoleOf(sessionId).origin === 'bot_work',
       ...(deps.browserAccess ? { access: deps.browserAccess } : {}),
     })
@@ -848,12 +851,7 @@ export class ArtifactService {
       ? new DeviceTools({
           ...devices,
           sessionOf: (sessionId) => deps.browserSession?.(sessionId) ?? sessionId,
-          projectOf: (sessionId) =>
-            this.externalContexts.get(sessionId)?.folder ||
-            this.externalContexts.get(sessionId)?.project ||
-            deps.sessionFolder?.(sessionId) ||
-            deps.sessionProject?.(sessionId) ||
-            null,
+          projectOf: folderOf,
         })
       : null
     const terminals = deps.terminals
@@ -861,12 +859,7 @@ export class ArtifactService {
       ? new TerminalTools({
           ...terminals,
           sessionOf: (sessionId) => deps.browserSession?.(sessionId) ?? sessionId,
-          folderOf: (sessionId) =>
-            this.externalContexts.get(sessionId)?.folder ||
-            this.externalContexts.get(sessionId)?.project ||
-            deps.sessionFolder?.(sessionId) ||
-            deps.sessionProject?.(sessionId) ||
-            null,
+          folderOf,
         })
       : null
   }
@@ -1448,6 +1441,10 @@ export class ArtifactService {
       ...role,
       coordination,
       workWait: coordination && policy.batchReports === true && role.codex === true,
+      workspaceChanges:
+        coordination &&
+        sessionId !== null &&
+        this.deps.sessions.hasWorkspaceChanges?.(sessionId) === true,
     }
   }
 
@@ -1872,8 +1869,9 @@ export class ArtifactService {
   }
 
   /** A caller in a worktree reads its sources there, while its artifacts stay its project's. */
-  private withFolder(caller: Caller): Caller {
+  private withFolder(caller: Caller): Caller | null {
     const folder = this.deps.sessionFolder?.(caller.sessionId)
+    if (folder === null) return null
     return folder && folder !== caller.project ? { ...caller, folder } : caller
   }
 
@@ -1933,12 +1931,14 @@ export class ArtifactService {
     return grant ? this.routerCallerOf(grant) : null
   }
 
-  private routerCallerOf(grant: Grant): RouterCaller {
+  private routerCallerOf(grant: Grant): RouterCaller | null {
     const sessionId = 'sessionId' in grant ? grant.sessionId : null
+    const folder = sessionId ? this.deps.sessionFolder?.(sessionId) : undefined
+    if (folder === null) return null
     return {
       key: digest(grant.token),
       sessionId,
-      folder: (sessionId && this.deps.sessionFolder?.(sessionId)) || grant.project,
+      folder: folder ?? grant.project,
       servers: grant.servers,
       ...('sessions' in grant ? { sessions: grant.sessions } : {}),
     }
@@ -2690,6 +2690,7 @@ export class ArtifactService {
     const router = this.deps.router
     if (!router) return []
     const caller = this.routerCallerOf(grant)
+    if (!caller) return []
     const lists = await Promise.all(
       this.gatedServers(grant).map(async (server) => {
         try {
@@ -2725,6 +2726,7 @@ export class ArtifactService {
       )
     }
     const caller = this.routerCallerOf(grant)
+    if (!caller) return fail('The session workspace is unavailable.')
     let tools: Tool[]
     try {
       tools = await router.tools(server, caller)

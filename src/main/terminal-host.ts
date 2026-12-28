@@ -48,6 +48,7 @@ function isBusyTerminal(value: unknown): value is BusyTerminal {
 export class TerminalHost {
   private readonly host: UtilityHost<MainToTerminalHost, TerminalHostToMain>
   private projects: string[] = []
+  private layerRoots?: import('@shared/layerfs-mount').LayerTerminalRoots
   private authCommands: string[] = []
   private readonly busyRequests = new Map<number, (result: BusyQueryResult<BusyTerminal>) => void>()
   private nextBusyId = 1
@@ -74,6 +75,7 @@ export class TerminalHost {
         settings: deps.settings(),
         ...(deps.proxy ? { proxy: deps.proxy() } : {}),
         projects: this.projects,
+        ...(this.layerRoots ? { layers: this.layerRoots } : {}),
         authCommands: this.authCommands,
       }),
       connectMessage: (windowId) => ({ type: 'terminal-host:connect', windowId }),
@@ -171,9 +173,10 @@ export class TerminalHost {
     this.host.post({ type: 'terminal-host:locale', locale: currentLocale() })
   }
 
-  setProjects(paths: string[]): void {
+  setProjects(paths: string[], layers?: import('@shared/layerfs-mount').LayerTerminalRoots): void {
     this.projects = paths
-    this.host.post({ type: 'terminal-host:projects', paths })
+    this.layerRoots = layers
+    this.host.post({ type: 'terminal-host:projects', paths, ...(layers ? { layers } : {}) })
   }
 
   endSessions(sessionIds: string[]): void {

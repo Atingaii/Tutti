@@ -10,6 +10,7 @@ const HOST_MS = 30_000
  * program, git or a network service.
  */
 const AGENT_MS = 120_000
+const LAYER_MS = 12 * 60_000
 /** Long operations, which run as long as they take: installs, sign-ins, git's network work. */
 const NONE = null
 
@@ -176,6 +177,27 @@ export const HOST_REQUEST_LIMITS: Readonly<Record<HostMethod, number | null>> = 
   'sessions.listArchived': HOST_MS,
   'sessions.archivedStats': HOST_MS,
   'sessions.summary': HOST_MS,
+  'layerfs.capabilities': LAYER_MS,
+  'sessions.createLayerfs': LAYER_MS,
+  'layerfs.fork': LAYER_MS,
+  'layerfs.operation': AGENT_MS,
+  'layerfs.cancel': LAYER_MS,
+  'layerfs.status': AGENT_MS,
+  'layerfs.history': AGENT_MS,
+  'layerfs.save': LAYER_MS,
+  'layerfs.reviewDispatch': AGENT_MS,
+  'layerfs.autoSave': AGENT_MS,
+  'layerfs.suspend': LAYER_MS,
+  'layerfs.resume': LAYER_MS,
+  'layerfs.previewDelivery': LAYER_MS,
+  'layerfs.deliver': LAYER_MS,
+  'layerfs.access': AGENT_MS,
+  'layerfs.share': AGENT_MS,
+  'layerfs.subscribe': AGENT_MS,
+  'layerfs.query': LAYER_MS,
+  'layerfs.compare': LAYER_MS,
+  'layerfs.file': LAYER_MS,
+  'layerfs.ack': AGENT_MS,
   'sessions.create': AGENT_MS,
   'sessions.prepare': AGENT_MS,
   'sessions.discard': HOST_MS,

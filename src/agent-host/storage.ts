@@ -25,6 +25,7 @@ import {
   type ProjectWorktreeSettings,
   type WorktreeRepositoryRecord,
 } from '@shared/git'
+import { isWorkspaceOverride } from '@shared/worktree-workspace'
 import { parseBotDelivery, type BotDelivery } from '@shared/bot-delivery'
 import { isBotRequestSourceKind, isBotWorkVisibility, type BotSessionRef } from '@shared/bots'
 import type { RemoteStarterRef } from '@shared/host-dispatch'
@@ -1683,7 +1684,7 @@ function projectWorktreeOf(value: unknown): { worktree?: Partial<ProjectWorktree
       ),
     ].slice(0, MAX_WORKTREE_REPOSITORIES)
   }
-  if (defaultWorkspace === 'local' || defaultWorkspace === 'worktree') {
+  if (isWorkspaceOverride(defaultWorkspace)) {
     worktree.defaultWorkspace = defaultWorkspace
   }
   return Object.keys(worktree).length > 0 ? { worktree } : {}

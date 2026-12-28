@@ -1,4 +1,11 @@
 import { SESSION_CREATE_SCOPE } from '@shared/pending-send'
+import {
+  launchLayer,
+  inspectIntent,
+  prepareLayer,
+  layerRoute,
+  layerStarting,
+} from '@renderer/lib/layer-launch'
 import { sendOnce } from '@renderer/lib/send-once'
 import {
   REMOVED_WHILE_STARTING,
@@ -436,6 +443,26 @@ export async function createSession(
     })
   const expectedDraftText =
     submittedDraft?.text ?? (prompt !== null ? promptText(prompt, false) : '')
+  const layer = submittedDraft?.layerfs
+  const language = layer?.language ?? (i18n.language || undefined)
+  const fields = {
+    agentId,
+    ...(options && Object.keys(options).length > 0 ? { options } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+    ...(prompt !== null ? { prompt, ...(language ? { language } : {}) } : {}),
+    ...(role ? { role } : {}),
+  }
+  const target =
+    layer && projectPath ? prepareLayer(hostId, { ...layer, ...fields, projectPath }) : null
+  if (target && layerStarting(target)) return
+  const route = target && layerRoute()
+  if (submittedDraft && layer && target) {
+    const { intentId, requestId } = target
+    submittedDraft = {
+      ...submittedDraft,
+      layerfs: { ...layer, intentId, requestId, ...(prompt !== null ? { language } : {}) },
+    }
+  }
   const startedAt = Date.now()
   const pendingId = addPendingSession({
     paneId: paneId || null,
@@ -464,7 +491,7 @@ export async function createSession(
     clearManualWhere(projectPath, submittedManualWhere)
   }
   // 若本次显式指定了服务商或切回官方，跳过默认预热句柄，由后端按实际参数新建。
-  const effectivePreparedId = provider !== undefined ? null : preparedId
+  const effectivePreparedId = layer || provider !== undefined ? null : preparedId
   if (!requestedWorktree && !role && effectivePreparedId) {
     claimPreparedForCreate(hostId, agentId, effectivePreparedId)
   }
@@ -504,29 +531,30 @@ export async function createSession(
     emitAppEvent({ kind: 'draft-written', draft: draftKey })
   }
   try {
-    const language = i18n.language || undefined
     const createParams = {
-      agentId,
+      ...fields,
       projectPath,
       ...(!parentId && submittedDraft?.projectOwner
         ? { projectOwner: submittedDraft.projectOwner }
         : {}),
       ...(parentId ? { parentId } : {}),
-      ...(options && Object.keys(options).length > 0 ? { options } : {}),
-      ...(provider !== undefined ? { provider } : {}),
-      ...(prompt !== null ? { prompt, ...(language ? { language } : {}) } : {}),
       ...(effectivePreparedId ? { preparedId: effectivePreparedId } : {}),
       ...(requestedWorktree ? { worktree: requestedWorktree } : {}),
-      ...(role ? { role } : {}),
+    }
+    if (layer && (!projectPath || parentId || requestedWorktree || submittedDraft?.projectOwner)) {
+      throw new Error(i18n.t('session:layerfs.intentChanged'))
     }
     // A newly prepared handle on retry describes the same draft.
-    const summary = await sendOnce({
-      place: 'new-session',
-      hostId,
-      scope: SESSION_CREATE_SCOPE,
-      sent: { ...createParams, preparedId: undefined },
-      send: (requestId) => hostAt(hostId, 'sessions.create', { ...createParams, requestId }),
-    })
+    const summary = target
+      ? await launchLayer(hostId, target)
+      : await sendOnce({
+          place: 'new-session',
+          hostId,
+          scope: SESSION_CREATE_SCOPE,
+          sent: { ...createParams, preparedId: undefined },
+          send: (requestId) => hostAt(hostId, 'sessions.create', { ...createParams, requestId }),
+        })
+    route?.check()
     // 仅清理仍属于本次启动请求的预热会话与临时草稿选项，避免误伤并发新建会话的配置。
     sessionStarted(hostId, agentId, summary.id, effectivePreparedId)
     if (role && useRoleChoice.getState().ref === role) roleStarted()
@@ -559,9 +587,13 @@ export async function createSession(
     if (paneOfPending(pendingId) !== null) {
       // 用户仍停留在当前启动视图，先预加载线程与 Markdown 渲染器以实现无闪烁过渡。
       await Promise.all([focusSession(summary.id), loadMarkdown().catch(() => {})])
+      route?.check()
     }
-    const draftBrowserPanel =
-      projectPath !== null ? newSessionPanel(projectPath) : newSessionNoProjectPanel(hostId)
+    const draftBrowserPanel = layer
+      ? null
+      : projectPath !== null
+        ? newSessionPanel(projectPath)
+        : newSessionNoProjectPanel(hostId)
     const transferredBrowser =
       !isWeb && draftBrowserPanel !== null && hasDraftBrowser(draftBrowserPanel)
         ? await transferDraftBrowserToSession(draftBrowserPanel, summary.id, summary.projectPath)
@@ -579,7 +611,7 @@ export async function createSession(
         draftBrowserPanel,
       )
       removePendingSession(pendingId)
-      if (shown && projectPath !== null) void assignTerminals(projectPath, summary.id)
+      if (shown && !layer && projectPath !== null) void assignTerminals(projectPath, summary.id)
     } else {
       if (transferredBrowser && draftBrowserPanel !== null) {
         handDraftBrowserPanel(draftBrowserPanel, summary.id)
@@ -595,6 +627,10 @@ export async function createSession(
       removePendingSession(pendingId)
     }
   } catch (error) {
+    if (route && !route.current()) {
+      removePendingSession(pendingId)
+      return
+    }
     if (
       !parentId &&
       projectPath &&
@@ -1017,13 +1053,30 @@ export async function forkSession(
 }
 
 export function cancelPendingSession(id?: string): void {
-  if (id) {
-    removePendingSession(id)
+  const state = usePendingSession.getState()
+  const pending = id
+    ? state.byId[id]
+    : pendingForPane(state, focusedPane(useViewStore.getState().layout).id)
+  if (!pending) return
+  const layer = pending.submittedDraft?.layerfs
+  if (!layer || !pending.projectPath) {
+    removePendingSession(pending.id)
     return
   }
-  const focused = focusedPane(useViewStore.getState().layout).id
-  const pending = pendingForPane(usePendingSession.getState(), focused)
-  if (pending) removePendingSession(pending.id)
+  const route = layerRoute()
+  void inspectIntent(pending.hostId ?? null, pending.projectPath, layer.intentId, true)
+    .then(({ operation, summary }) => {
+      if (!route.current()) return
+      if (!operation && !pending.error) throw new Error(i18n.t('session:layerfs.pending'))
+      if (operation && operation.stage !== 'cancelled' && !summary)
+        throw new Error(i18n.t('session:layerfs.uncertain'))
+      if (summary) {
+        useSessionsStore.getState().upsert(summary)
+        if (paneOfPending(pending.id) !== null) openSession(summary.id, summary.projectPath)
+      }
+      removePendingSession(pending.id)
+    })
+    .catch((error: unknown) => toast(errorMessage(error), undefined, { tone: 'warning' }))
 }
 
 export function retryPendingSession(id?: string): void {

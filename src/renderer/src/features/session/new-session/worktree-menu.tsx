@@ -10,6 +10,7 @@ import {
   FolderLinksIcon,
   GitBranchIcon,
   GitCommitIcon,
+  Layers01Icon,
   Search01Icon,
   SparklesIcon,
 } from '@hugeicons/core-free-icons'
@@ -79,7 +80,7 @@ import {
 } from './worktree-repos'
 
 type Page = 'home' | 'base' | 'name' | 'branch'
-type Where = 'local' | 'worktree'
+type Where = import('@shared/workspace-target').SessionWorkspaceWhere
 type Loaded = { list: BranchList; error: null } | { list: null; error: string } | null
 
 const NO_REPO_CANDIDATES: readonly WorktreeRepoCandidate[] = []
@@ -100,6 +101,7 @@ export function WorktreeMenu({
   projectPath,
   status,
   where,
+  layerOption = false,
   onChangeWhere,
   ownerProjectPath,
   multiRepo = false,
@@ -109,6 +111,7 @@ export function WorktreeMenu({
   projectPath: string
   status: GitStatus | null
   where: Where
+  layerOption?: boolean
   onChangeWhere: (next: Where) => void
   /** Primary project path when `projectPath` is a secondary folder or sub-repo. */
   ownerProjectPath?: string
@@ -171,14 +174,9 @@ export function WorktreeMenu({
     hasBaseTarget && baseRepoPath ? (s.base[baseRepoPath] ?? null) : null,
   )
 
-  const branchesRepoPath = worktree
-    ? hasBaseTarget
-      ? baseRepoPath
-      : null
-    : status
-      ? projectPath
-      : null
-  const branchesStatus = worktree ? baseStatus : status
+  const branchesRepoPath =
+    where !== 'local' ? (hasBaseTarget ? baseRepoPath : null) : status ? projectPath : null
+  const branchesStatus = where !== 'local' ? baseStatus : status
   const branchesHeadKey = branchesStatus
     ? `${branchesStatus.head.branch ?? ''}\0${branchesStatus.head.oid ?? ''}`
     : ''
@@ -186,7 +184,7 @@ export function WorktreeMenu({
   // The last list read stays while it is read again, but never another repository's.
   const loaded =
     branchesRepoPath && read && sameRepoPath(read.repoPath, branchesRepoPath) ? read.loaded : null
-  const baseLoaded = worktree ? loaded : null
+  const baseLoaded = where !== 'local' ? loaded : null
 
   const rawLocalStatus = useGitStatus(status ? '' : projectPath)
   const localStatus = status ?? rawLocalStatus
@@ -335,9 +333,14 @@ export function WorktreeMenu({
           />
         }
       >
-        <Glyph icon={worktree ? WORKTREE_ICON : localIcon} size={13} />
+        <Glyph
+          icon={where === 'layerfs' ? Layers01Icon : worktree ? WORKTREE_ICON : localIcon}
+          size={13}
+        />
         <span className="tutti-tray-link__text">
-          {worktree && multiRepo ? (
+          {where === 'layerfs' ? (
+            'LayerFS'
+          ) : worktree && multiRepo ? (
             t('worktree.newMultiTrigger', { count: selectedRepos.length })
           ) : worktree && status ? (
             <Trans
@@ -362,6 +365,7 @@ export function WorktreeMenu({
         <Pages page={activePage} into={into}>
           {activePage === 'home' ? (
             <Home
+              layerOption={layerOption}
               projectPath={projectPath}
               status={status}
               where={where}
@@ -503,6 +507,7 @@ function Home({
   projectPath,
   status,
   where,
+  layerOption = false,
   hasBaseTarget,
   baseStatus,
   baseCurrent,
@@ -529,6 +534,7 @@ function Home({
   projectPath: string
   status: GitStatus | null
   where: Where
+  layerOption?: boolean
   hasBaseTarget: boolean
   baseStatus: GitStatus | null
   baseCurrent: string | null
@@ -578,7 +584,7 @@ function Home({
         options={[
           {
             value: 'local',
-            label: localBranch || t('worktree.local'),
+            label: layerOption ? t('worktree.local') : localBranch || t('worktree.local'),
             icon: <Glyph icon={localIcon} size={15} />,
           },
           {
@@ -586,6 +592,15 @@ function Home({
             label: t('worktree.new'),
             icon: <Glyph icon={WORKTREE_ICON} size={15} />,
           },
+          ...(layerOption
+            ? [
+                {
+                  value: 'layerfs' as const,
+                  label: 'LayerFS',
+                  icon: <Glyph icon={Layers01Icon} size={15} />,
+                },
+              ]
+            : []),
         ]}
       />
       {where === 'local' ? (
@@ -638,7 +653,7 @@ function Home({
         </>
       ) : (
         <>
-          {multiRepo && candidates.length > 0 && (
+          {where === 'worktree' && multiRepo && candidates.length > 0 && (
             <WorktreeRepoChecklist
               candidates={candidates}
               selectedRepos={selectedRepos}
@@ -668,46 +683,51 @@ function Home({
                 )}
               </Row>
             )}
-            <Row
-              label={t('worktree.branch')}
-              onClick={() => onPage('name')}
-              divided={hasBaseTarget}
-            >
-              {slug ? (
-                <span
-                  className={cn('min-w-0 truncate font-mono text-code', invalid && 'text-danger')}
-                >
-                  <span className={invalid ? undefined : 'text-tertiary'}>{frame?.before}</span>
-                  {slug}
-                  <span className={invalid ? undefined : 'text-tertiary'}>
-                    {frame?.after(slug)}
+            {where === 'worktree' && (
+              <Row
+                label={t('worktree.branch')}
+                onClick={() => onPage('name')}
+                divided={hasBaseTarget}
+              >
+                {slug ? (
+                  <span
+                    className={cn('min-w-0 truncate font-mono text-code', invalid && 'text-danger')}
+                  >
+                    <span className={invalid ? undefined : 'text-tertiary'}>{frame?.before}</span>
+                    {slug}
+                    <span className={invalid ? undefined : 'text-tertiary'}>
+                      {frame?.after(slug)}
+                    </span>
                   </span>
-                </span>
-              ) : (
-                <>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-meta font-medium text-primary">
-                    <Glyph icon={SparklesIcon} size={12} className="text-send" />
-                    {t('worktree.auto')}
-                  </span>
-                  <span className="min-w-0 truncate text-meta text-tertiary">
-                    {t('worktree.autoHint')}
-                  </span>
-                </>
-              )}
-            </Row>
+                ) : (
+                  <>
+                    <span className="inline-flex shrink-0 items-center gap-1 text-meta font-medium text-primary">
+                      <Glyph icon={SparklesIcon} size={12} className="text-send" />
+                      {t('worktree.auto')}
+                    </span>
+                    <span className="min-w-0 truncate text-meta text-tertiary">
+                      {t('worktree.autoHint')}
+                    </span>
+                  </>
+                )}
+              </Row>
+            )}
           </div>
-          {multiRepo && selectedRepos.length === 0 && (
+          {where === 'layerfs' && (
+            <p className="px-1.5 pt-2 text-meta text-secondary">{t('layerfs.experiment')}</p>
+          )}
+          {where === 'worktree' && multiRepo && selectedRepos.length === 0 && (
             <p className="flex items-start gap-1.75 px-1.5 pt-2 text-meta text-warning">
               <Glyph icon={Alert02Icon} size={13} className="mt-px shrink-0" />
               <span className="min-w-0">{t('worktree.selectAtLeastOneRepo')}</span>
             </p>
           )}
-          {multiRepo && plainRoot && (
+          {where === 'worktree' && multiRepo && plainRoot && (
             <p className="px-1.5 pt-2 pb-0.5 text-meta text-tertiary">
               {t('worktree.plainFolderShareHint')}
             </p>
           )}
-          {uncommitted > 0 && (
+          {where === 'worktree' && uncommitted > 0 && (
             <p className="flex items-start gap-1.75 px-1.5 pt-2.25 pb-0.75 text-meta text-warning">
               <Glyph icon={Alert02Icon} size={13} className="mt-px shrink-0" />
               <span className="min-w-0">{t('worktree.uncommitted', { count: uncommitted })}</span>

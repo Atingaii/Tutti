@@ -425,6 +425,11 @@ import { AcpMessages, acpModelRequests } from './model-requests/acp-messages'
 import { IdleRelease, readMemory } from './idle-release'
 import { LoadMonitor } from './load/monitor'
 import { SystemReader } from './load/system'
+import { LayerManager } from './layerfs/manager'
+import { LayerHistory } from './layerfs/history'
+import { layerHandlers } from './layerfs/handlers'
+import { LayerGate, layerViewer, supportsLayer } from './layerfs/gate'
+import { requireLayer } from './layerfs/failure'
 import { PortHub, type Handlers, type RequestContext } from './rpc'
 import {
   Attachments,
@@ -852,6 +857,9 @@ export class AgentHost {
   private readonly preparedRecords: PreparedRecords
   /** The agent processes and what they leave behind, until seen gone. */
   private readonly trees: AgentTrees
+  readonly layers: LayerManager
+  private readonly layerHistory: LayerHistory
+  private readonly layerGate: LayerGate
   readonly sessions: SessionManager
   /** When idle Claude Code sessions let their agent go, by the setting and the system's memory. */
   private readonly idleRelease: IdleRelease
@@ -1696,8 +1704,7 @@ export class AgentHost {
         const canonical = await this.projects.resolveDirectory(value).catch(() => null)
         return canonical === null ? null : (this.projects.find(canonical)?.path ?? null)
       },
-      sessionFolder: (sessionId) =>
-        this.sessions.sessionFolder(sessionId) ?? this.sessions.sessionProject(sessionId),
+      sessionFolder: (sessionId) => this.sessions.sessionFolder(sessionId),
       detectSignIn: (url) => this.marketConnections.detect(url, {}),
       catalogServer: async (id) => {
         const catalog = await this.marketCatalog.catalog(false, true)
@@ -1809,6 +1816,8 @@ export class AgentHost {
     })
     this.botTools = new BotTools({
       waitForBotWork: (sessionId) => this.bots.waitForBotWork(sessionId),
+      queryWorkspaceChanges: (sessionId, requestId, paths, cursor) =>
+        this.bots.queryWorkspaceChanges(sessionId, requestId, paths, cursor),
       coordination: (sessionId) => this.bots.coordination(sessionId),
       history: (sessionId, query) => this.sessions.botHistory(sessionId, query),
       projectMembers: (sessionId, hostId) => this.bots.projectMembers(sessionId, hostId),
@@ -2644,7 +2653,7 @@ export class AgentHost {
         passwords: () => this.settings.agentPasswords,
       },
       sessionProject: (sessionId) => this.sessions.sessionProject(sessionId),
-      sessionFolder: (sessionId) => this.sessions.sessionFolder(sessionId),
+      sessionFolder: (sessionId) => this.sessions.toolFolder(sessionId),
       ...(this.computer ? { computer: this.computer } : {}),
       market: this.marketTools,
       extensions: this.extensionTools,
@@ -2783,6 +2792,7 @@ export class AgentHost {
         botReportsWorkTo: (targetHostId, sessionId, callerSessionId) =>
           this.bots.reportsWorkSessionTo(targetHostId, sessionId, callerSessionId),
         coordination: (sessionId) => this.bots.coordination(sessionId),
+        hasWorkspaceChanges: (sessionId) => this.layerHistory.hasWork(sessionId),
         followUpInstructions: (caller, hostId, sessionId, text) =>
           this.bots.followUpInstructions(caller, hostId, sessionId, text),
         sendReviewFollowUp: (caller, hostId, sessionId, text, now) => {
@@ -3105,7 +3115,61 @@ export class AgentHost {
     })
     const stepTools = (record: SessionRecord) =>
       record.task ? this.tasks.toolsOf(record.task) : record.remoteStartedBy?.tools
+    const layerProject = (path: string) => {
+      const project = this.projects.findPrimary(path)
+      return (
+        !!project &&
+        project.path === path &&
+        project.archivedAt == null &&
+        !project.folders?.length &&
+        !project.drivePath
+      )
+    }
+    this.layers = new LayerManager(
+      options.userDataPath,
+      () => ({
+        ...this.env.agentEnv(),
+        TUTTI_LAYERFS: process.env.TUTTI_LAYERFS,
+        TUTTI_LAYERFS_BIN: process.env.TUTTI_LAYERFS_BIN,
+      }),
+      {
+        project: layerProject,
+        busy: (id) => this.sessions.layerBusy(id),
+        quiesce: async (binding, mode) => {
+          requireLayer(binding.mount, 'mount')
+          const root = binding.mount.path
+          const ack = await this.terminalCall({
+            kind: 'workspaceIdle',
+            folder: root,
+            sessionId: binding.sessionId,
+            ...(mode === 'inspect' ? { inspect: true } : {}),
+          })
+          requireLayer('result' in ack && ack.result?.kind === 'closed', 'busy')
+          if (mode === 'close') {
+            this.fileWatches.dropRoot(root)
+            const key = pathKey(root, this.options.platform)
+            for (const port of this.gitRetains.dropProject(key)) this.git?.release(root, port)
+            await this.sessions.closeLayer(binding.sessionId)
+          }
+        },
+        changed: (id) => {
+          if (this.sessions.has(id)) this.sessions.layerChanged(id)
+          this.sendFolders()
+        },
+        session: (id) => (this.sessions.has(id) ? this.sessions.summary(id) : undefined),
+        forkAllowed: (p, owner) => this.layerHistory.forkAllowed(p, owner),
+        checkpoint: (b) => this.layerHistory.checkpoint(b),
+      },
+    )
+    this.layerGate = new LayerGate(this.layers)
+    this.layerHistory = new LayerHistory(this.layers, {
+      project: layerProject,
+      bot: (target, request, project) => this.bots.layerReview(target, request, project),
+      notify: (sessionId, eventIds, botOwner) =>
+        this.notifyLayer(sessionId, eventIds, { botOwner }),
+    })
     this.sessions = new SessionManager({
+      layers: this.layers,
       platform,
       drawings: {
         userDataPath: options.userDataPath,
@@ -3801,7 +3865,8 @@ export class AgentHost {
             return
           }
           this.hub.broadcast(event)
-          if (summary.scratch || summary.worktree) this.sendFolders()
+          if (summary.scratch || summary.worktree || (summary.layerfs && summary.parentId))
+            this.sendFolders()
           this.scheduleActivity()
           void this.bots.onLocalSessionUpdate({
             sessionId: summary.id,
@@ -4002,6 +4067,7 @@ export class AgentHost {
       },
     })
     this.bots = new BotManager({
+      workspaceChanges: this.layerHistory,
       userDataPath: options.userDataPath,
       platform,
       homeDir: options.homeDir ?? os.homedir(),
@@ -4697,6 +4763,7 @@ export class AgentHost {
       servicePort: () => this.artifactService.listeningPort,
     })
     this.hub = new PortHub({
+      layers: this.layerGate,
       handlers: this.handlers(),
       validators: createValidators(platform),
       closed: (portId) => this.portClosed(portId),
@@ -4715,7 +4782,12 @@ export class AgentHost {
       return snapshot
     })
     this.projects.onChange((projects, noProject, projectGroups) => {
-      this.broadcast({ type: 'projects.changed', projects, noProject, projectGroups })
+      this.broadcast({
+        type: 'projects.changed',
+        projects,
+        noProject: this.layerGate.advertise(noProject),
+        projectGroups,
+      })
       this.sendFolders()
       this.system.forgetMounts()
       void this.bots
@@ -4945,6 +5017,7 @@ export class AgentHost {
     host.pushPluginState()
     void host.pluginThemes.sync()
     host.sendFolders()
+    host.layers.recover()
     const worktreesChecked = host.sessions.checkWorktrees()
     host.usage.start()
     if (pendingFileAccessReopen && fileAccessReopenGranted) {
@@ -5138,10 +5211,11 @@ export class AgentHost {
    */
   private sendFolders(): void {
     const paths = [...this.projects.terminalPaths(), ...this.sessions.sessionFolders()]
-    const key = paths.join('\n')
+    const layers = this.layers.index.terminalRoots(this.layers.roots.root)
+    const key = paths.join('\n') + (layers ? JSON.stringify(layers) : '')
     if (key === this.sentFolders) return
     this.sentFolders = key
-    this.options.send({ type: 'host:projects', paths })
+    this.options.send({ type: 'host:projects', paths, ...(layers ? { layers } : {}) })
   }
 
   private broadcast(event: HostEvent): void {
@@ -6924,17 +6998,12 @@ export class AgentHost {
   private checkAfterFailure(serverId: string, sessionId: string | null): void {
     const server = this.settings.marketplace.mcp.find((item) => item.id === serverId)
     if (!server) return
+    const folder = sessionId ? this.sessions.toolFolder(sessionId) : undefined
+    if (folder === null) return
     const now = Date.now()
     if (now - (this.failureChecks.get(serverId) ?? 0) < FAILURE_CHECK_MS) return
     this.failureChecks.set(serverId, now)
-    const folder = sessionId
-      ? (this.sessions.sessionFolder(sessionId) ?? this.sessions.sessionProject(sessionId))
-      : null
-    void this.checkMcpServer(
-      server,
-      this.marketKeys.get(serverId) ?? new Map(),
-      folder ?? undefined,
-    )
+    void this.checkMcpServer(server, this.marketKeys.get(serverId) ?? new Map(), folder)
   }
 
   /** Checks a server, or joins the check already going, and gives what it found. */
@@ -8878,7 +8947,7 @@ export class AgentHost {
     const sessionId = this.sessions.browserSession(params.sessionId)
     const agentId = sessionId ? this.sessions.sessionAgent(sessionId) : null
     if (!sessionId || !agentId) throw new HostError('not_found', t('session.notFound'))
-    const folder = this.sessions.sessionFolder(sessionId) ?? this.sessions.sessionProject(sessionId)
+    const folder = this.sessions.sessionFolder(sessionId)
     if (!folder) throw new HostError('restricted', t('hostError.noFolder'))
     const answer = await this.terminalCall({
       kind: 'reply',
@@ -8914,7 +8983,7 @@ export class AgentHost {
   ): Promise<{ terminalId: string }> {
     const sessionId = this.sessions.browserSession(params.sessionId)
     if (!sessionId) throw new HostError('not_found', t('session.notFound'))
-    const folder = this.sessions.sessionFolder(sessionId) ?? this.sessions.sessionProject(sessionId)
+    const folder = this.sessions.sessionFolder(sessionId)
     if (!folder) throw new HostError('restricted', t('hostError.noFolder'))
     const ownerPath = this.sessions.sessionProjectOwner(sessionId)
     const projectPath = this.sessions.sessionProject(sessionId)
@@ -9365,6 +9434,8 @@ export class AgentHost {
         this.threads?.close(),
         this.usage.close(),
       ])
+      this.layerHistory.close()
+      await this.layers.close()
       this.stopStorageWatch()
       this.hub.closeAll()
       this.failBrowserCalls()
@@ -9432,6 +9503,11 @@ export class AgentHost {
    * else.
    */
   private async assertOpenFolder(canonical: string): Promise<void> {
+    const layer = this.layers.roots.owner(canonical)
+    if (layer) {
+      requireLayer(layer.mount?.path === canonical, 'denied')
+      return
+    }
     if (
       this.scratch.contains(canonical) ||
       this.sessions.isSessionWorktree(canonical) ||
@@ -9485,9 +9561,64 @@ export class AgentHost {
     }
   }
 
+  private notifyLayer(
+    sessionId: string,
+    eventIds: string[],
+    { botOwner, issuedBy }: { botOwner?: string; issuedBy?: string },
+  ): void {
+    if (botOwner) void this.artifactService.notifySessionToolsChanged(sessionId)
+    // The port changing the grant receives an up-to-date list in its response.
+    const ports = this.sessions
+      .audience(sessionId)
+      .filter(
+        (port) =>
+          port !== issuedBy &&
+          this.layerGate.receives(sessionId, this.hub.deviceOf(port), botOwner),
+      )
+    this.hub.send(ports, {
+      type: 'layerfs.changed',
+      sessionId,
+      eventIds,
+      count: eventIds.length,
+      ...(issuedBy === undefined ? {} : { issuedOnly: true as const }),
+    })
+  }
+
   private handlers(): Handlers {
     const { agents, sessions, projects, artifacts, routines, memory } = this
     return {
+      ...layerHandlers(
+        this.layers,
+        this.layerHistory,
+        () => this.env.ready(),
+        (p, { portId, device }, actor) =>
+          this.layers.create(
+            p,
+            actor,
+            clientSendId(device, p.requestId),
+            this.sends,
+            (b) => {
+              const { projectPath, agentId, prompt, provider, role, language, options } = p
+              if (prompt) this.shareSurfaces(null, prompt)
+              return sessions.create(
+                {
+                  layerBinding: b,
+                  projectPath,
+                  agentId,
+                  prompt,
+                  provider,
+                  role,
+                  language,
+                  options,
+                  device: fromDevice(device),
+                },
+                portId,
+              )
+            },
+            layerViewer(device),
+          ),
+        (sessionId, issuedBy) => this.notifyLayer(sessionId, [], { issuedBy }),
+      ),
       'agents.list': () => agents.list(),
       'agents.check': ({ agentId }) => agents.check(agentId),
       'agents.reloadEnvironment': async () => {
@@ -9873,25 +10004,49 @@ export class AgentHost {
         }
         projects.setSessionSort(projects.matchPrimary(path), sort, order)
       },
-      'projects.noProject': () => projects.noProject(),
+      'projects.noProject': (_, { device }) =>
+        supportsLayer(device)
+          ? this.layerGate.advertise(projects.noProject())
+          : projects.noProject(),
       'projects.worktreeSettings': ({ path }) =>
         projects.worktreeSettings(projects.match(path).path),
-      'projects.setWorktreeSettings': ({ path, settings }) =>
-        projects.setWorktreeSettings(projects.match(path).path, settings),
+      'projects.setWorktreeSettings': ({ path, settings }, { device }) => {
+        const root = projects.match(path).path
+        const existing = projects.worktreeSettings(root).defaultWorkspace
+        if (settings.defaultWorkspace === 'layerfs')
+          requireLayer(
+            supportsLayer(device) && (this.layers.enabled || existing === 'layerfs'),
+            'disabled',
+          )
+        projects.setWorktreeSettings(
+          root,
+          !supportsLayer(device) && existing === 'layerfs'
+            ? { ...settings, defaultWorkspace: existing }
+            : settings,
+        )
+      },
       'projects.mcp': ({ path }) => sessions.inspectProjectMcp(projects.match(path).path),
       'paths.complete': ({ path }) =>
         completePath(path, this.options.platform, this.options.homeDir ?? os.homedir()),
       'paths.drives': () => listDrives(this.options.platform),
       'paths.mkdir': ({ parent, name }) =>
         createDirectory(parent, name, this.options.platform, this.options.homeDir ?? os.homedir()),
-      'sessions.list': ({ projectPath, since, excludeArchived }) => {
-        const listOptions = excludeArchived === true ? { excludeArchived: true } : undefined
+      'sessions.list': ({ projectPath, since, excludeArchived }, ctx) => {
+        const listOptions = {
+          excludeArchived: excludeArchived === true,
+          legacy: !supportsLayer(ctx.device),
+        }
         return since !== undefined
-          ? sessions.listDelta(since, projectPath, listOptions)
+          ? sessions.listDelta(
+              this.layerGate.since(ctx, projectPath, since),
+              projectPath,
+              listOptions,
+            )
           : sessions.list(projectPath, listOptions)
       },
-      'sessions.listArchived': (params) => sessions.listArchived(params),
-      'sessions.archivedStats': () => sessions.archivedStats(),
+      'sessions.listArchived': (params, { device }) =>
+        sessions.listArchived(params, !supportsLayer(device)),
+      'sessions.archivedStats': (_, { device }) => sessions.archivedStats(!supportsLayer(device)),
       'sessions.summary': ({ sessionId, includeFamily }) =>
         sessions.summaryLookup(sessionId, { includeFamily: includeFamily === true }),
       'sessions.create': ({ requestId, ...params }, { portId, device }) =>
@@ -9966,8 +10121,12 @@ export class AgentHost {
         sessions.modelRequestsOverview(sessionId),
       'sessions.modelRequestRaw': ({ sessionId, raw, full }) =>
         sessions.modelRequestRaw(sessionId, raw, full === true),
-      'sessions.search': ({ query, includeArchived, filters }) =>
-        sessions.search(query, { includeArchived: includeArchived === true, filters }),
+      'sessions.search': ({ query, includeArchived, filters }, { device }) =>
+        sessions.search(query, {
+          includeArchived: includeArchived === true,
+          filters,
+          legacy: !supportsLayer(device),
+        }),
       'sessions.find': ({ sessionId, query }) => sessions.find(sessionId, query),
       'sessions.outputs': ({ sessionId }) => sessions.outputs(sessionId),
       'sessions.commandHistory': ({ sessionId, before }) =>
@@ -10370,7 +10529,7 @@ export class AgentHost {
       'sessions.context': ({ sessionId }) => sessions.context(sessionId),
       'sessions.contextEstimates': ({ sessionId }) => sessions.contextEstimates(sessionId),
       'sessions.queue': (
-        { sessionId, content, comments, language, requestId },
+        { sessionId, content, comments, language, requestId, layerToken },
         { portId, device },
       ) => {
         sessions.assertUserWritable(sessionId)
@@ -10380,6 +10539,13 @@ export class AgentHost {
           sessionId,
           clientSendId(device, requestId),
           () => {
+            const layerNotice = layerToken
+              ? () => this.layerHistory.attach(sessionId, layerViewer(device), layerToken)
+              : undefined
+            if (layerNotice) {
+              requireLayer(supportsLayer(device) && !owner, 'denied')
+              layerNotice()
+            }
             this.bots.assertRoomWritable(sessionId)
             this.shareSurfaces(sessionId, content)
             return sessions.queue(
@@ -10388,17 +10554,23 @@ export class AgentHost {
               portId,
               fromDevice(device),
               comments,
-              owner
-                ? { language, beforeBotSend: () => this.bots.assertRoomWritable(sessionId) }
-                : language === undefined
-                  ? undefined
-                  : { language },
+              layerNotice
+                ? { language, layerNotice }
+                : owner
+                  ? { language, beforeBotSend: () => this.bots.assertRoomWritable(sessionId) }
+                  : language === undefined
+                    ? undefined
+                    : { language },
             )
           },
           (itemId) => ({ itemId }),
           (result) => result.itemId,
           undefined,
-          owner ? botInputBinding('queue', [content, comments]) : undefined,
+          layerToken
+            ? botInputBinding('layerfs', [content, comments, layerToken])
+            : owner
+              ? botInputBinding('queue', [content, comments])
+              : undefined,
           owner ? () => sessions.checkpointBotInput(sessionId) : undefined,
         )
       },

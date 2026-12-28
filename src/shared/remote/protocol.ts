@@ -62,6 +62,7 @@ export const IMAGE_REFS_FEATURE = 'image-refs'
  * (`ToolContentDigest`, `ToolInputDigest`), and `sessions.entry` reads the entry whole.
  */
 export const TOOL_DIGESTS_FEATURE = 'tool-digests'
+export const LAYERFS_FEATURE = 'layerfs-v1'
 
 /**
  * 增量工具输出补丁能力：客户端在 hello 中声明后，流式命令输出可发送 `entry.appendOutput` 增量补丁；

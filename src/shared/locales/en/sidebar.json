@@ -172,7 +172,8 @@
       "showArchived": "Show archived",
       "worktreeSettings": "Worktree settings…",
       "archive": "Archive project…",
-      "remove": "Remove project…"
+      "remove": "Remove project…",
+      "workspaceSettings": "Workspace settings…"
     },
     "archivedFinished_one": "Archived {{count}} finished session",
     "archivedFinished_other": "Archived {{count}} finished sessions",
@@ -937,7 +938,12 @@
     "waitHint": "The agent starts once the files are copied and the command has finished.",
     "save": "Save",
     "forbidden": "Only the owner of this host can change these from here, unless they let paired devices use its terminal.",
-    "unsupported": "Update Tutti on this host to configure worktree settings."
+    "unsupported": "Update Tutti on this host to configure worktree settings.",
+    "workspaceTitle": "Workspaces for {{project}}",
+    "workspaceDescription": "Choose how new sessions open in this project. Existing sessions stay where they are.",
+    "followHost": "Follow host",
+    "workspaceHint": "You can choose another folder for a single session. LayerFS is experimental and starts with committed files only.",
+    "gitOnly": "Git Worktree only"
   },
   "remoteOffer": {
     "text": "Your {{name}} is signed in to this account too. Let it use this computer?",

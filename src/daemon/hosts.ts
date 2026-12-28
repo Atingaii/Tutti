@@ -350,6 +350,7 @@ export class Hosts {
   private wantsHostBridgeEvents = false
   private wantsBotRemoteEvents = false
   private projects: string[] = []
+  private layerRoots?: import('@shared/layerfs-mount').LayerTerminalRoots
   private authCommands: string[] = []
   private agentProcesses: ProcessId[] = []
   private remoteStatus: RemoteHostStatus | null = null
@@ -522,6 +523,7 @@ export class Hosts {
         settings: terminalSettings(options.settings()),
         proxy: options.settings().proxy,
         projects: this.projects,
+        ...(this.layerRoots ? { layers: this.layerRoots } : {}),
         authCommands: this.authCommands,
         socketPath: socketPath ?? undefined,
       }),
@@ -2524,7 +2526,12 @@ export class Hosts {
       case 'host:projects':
         if (isStringList(message.paths)) {
           this.projects = message.paths
-          this.terminal.post({ type: 'terminal-host:projects', paths: message.paths })
+          this.layerRoots = message.layers
+          this.terminal.post({
+            type: 'terminal-host:projects',
+            paths: message.paths,
+            ...(message.layers ? { layers: message.layers } : {}),
+          })
         }
         break
       case 'host:market-oauth':

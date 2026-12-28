@@ -312,7 +312,15 @@ export function TerminalView({
         <ContextMenuTrigger
           render={<div ref={screenRef} className="kp-tscreen" data-terminal={terminal.id} />}
         >
-          <div ref={container} className="kp-tscreen__xterm" />
+          <div
+            ref={container}
+            className="kp-tscreen__xterm"
+            data-terminal-input={
+              focused && !readOnly && !reconnecting && !stopped && !exited && !terminal.owner
+                ? terminal.id
+                : undefined
+            }
+          />
           {/* Over the screen, so the terminal keeps its size. */}
           {reconnecting && (
             <div

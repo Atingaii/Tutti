@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { agent, methods, RequestError } from '@agentclientprotocol/sdk/unstable'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { AgentStatus, PlanLimit, SessionSummary } from '@shared/agent-host'
+import { DEFAULT_WORKTREE_SETTINGS } from '@shared/git'
 import { EXTERNAL_MCP_STARTER } from '@shared/external-mcp'
 import { KETTU_ALLOW_SESSION_OPTION_ID } from '@shared/permission-modes'
 import type { Platform } from '@shared/platform'
@@ -84,7 +85,7 @@ import {
 } from './threads/model'
 import { decodeThreadLoad, ThreadStoreError, type ThreadStore } from './threads/store'
 import type { WorktreeInspection } from './worktrees/api'
-import type { WorktreeManager } from './worktrees/manager'
+import type { PrepareState, WorktreeManager } from './worktrees/manager'
 
 let dir: string
 const managers: SessionManager[] = []
@@ -2029,6 +2030,64 @@ describe('preparing and adopting sub-sessions under a worktree parent', () => {
       },
     }
   }
+
+  it.each(['early', 'retry', 'skip'] as const)(
+    'retains the first ACP message when worktree setup fails (%s)',
+    async (scenario) => {
+      const repo = path.join(dir, 'source')
+      const target = path.join(dir, 'wt')
+      await Promise.all([mkdir(repo), mkdir(target)])
+      const agent = fakeAgent()
+      const failure: PrepareState = {
+        state: 'setup-failed',
+        failure: { stage: 'setup', exitCode: 1, message: 'setup failed' },
+      }
+      let state!: (event: PrepareState) => void
+      let attempt = 0
+      const { sessions } = manager(
+        {},
+        {
+          agents: agent.agents,
+          worktrees: {
+            settings: () => ({ ...DEFAULT_WORKTREE_SETTINGS, waitForSetup: true }),
+            create: async () => ({ path: target, branch: 'unit', base: 'main', baseOid: BASE_OID }),
+            prepare: async (_repo, _tree, onState) => {
+              attempt++
+              state = onState
+              const event: PrepareState =
+                scenario === 'early' && attempt === 1 ? failure : { state: 'setup' }
+              onState(event)
+              return event
+            },
+            isPreparing: () => false,
+            stop: () => {},
+          },
+        },
+      )
+      await sessions.load()
+      const { id } = await sessions.create({
+        agentId: 'claude-code',
+        projectPath: repo,
+        worktree: { branch: 'unit', base: 'main' },
+        prompt: [{ type: 'text', text: 'Read the project notes' }],
+      })
+      if (scenario !== 'early') state(failure)
+      expect(agent.prompt).not.toHaveBeenCalled()
+      if (scenario === 'skip') sessions.skipWorktreeSetup(id)
+      else {
+        sessions.retryWorktreeSetup(id)
+        state(failure)
+        expect(agent.prompt).not.toHaveBeenCalled()
+        sessions.retryWorktreeSetup(id)
+        state({ state: 'ready' })
+      }
+      await vi.waitFor(() => expect(agent.prompt).toHaveBeenCalledTimes(1))
+      expect(JSON.stringify(agent.prompt.mock.calls[0])).toContain('Read the project notes')
+      const snapshot = await sessions.open(id)
+      expect(snapshot.entries.filter((entry) => entry.kind === 'user')).toHaveLength(1)
+      expect(snapshot.session.queue).toEqual([])
+    },
+  )
 
   const parentRecord = (
     id: string,
@@ -23761,6 +23820,11 @@ describe('worktree first prompt protection under memory limit: 0 (#4599)', () =>
     await vi.waitFor(() => expect(sessions.summary(created.id).status).toBe('closed'))
     expect(closedSessions).toContain('acp-wt-fail')
     expect(prompts).toEqual([])
+    const snapshot = await sessions.open(created.id)
+    expect(snapshot.session.queuePaused).toBe(true)
+    expect(snapshot.session.queue.map((item) => item.content)).toEqual([
+      [{ type: 'text', text: 'Prompt before setup fails' }],
+    ])
   })
 })
 

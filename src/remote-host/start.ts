@@ -3,6 +3,7 @@
 // over or taken by the direct listener; in the desktop app it also connects to other hosts as a
 // device. index.ts runs it in Electron's utility process, node-main.ts under Node.js.
 
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import type { DaemonDelegationMode } from '@shared/account-api'
@@ -799,6 +800,9 @@ export function startRemoteHost(
       ...(workspace
         ? {
             workspaceAccess: () => trust?.active === true,
+            workspaceOwner: createHash('sha256')
+              .update(JSON.stringify([workspace.origin, workspace.accountId]))
+              .digest('hex'),
             refreshWorkspace: () => trust?.refreshOnJoin() ?? Promise.resolve(),
           }
         : {}),

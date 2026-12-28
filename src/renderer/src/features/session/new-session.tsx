@@ -56,13 +56,14 @@ import {
   classifyEmptyMultiRepoWorktree,
   isWorktreeEligible,
   normalizeProjectNewSessionWorkspace,
-  resolveDesiredNewSessionWorkspace,
-  resolveNewSessionWorkspace,
   resolveNewSessionWorkspaceForSend,
   shouldRememberWorkspaceChoice,
   type WorktreeFallbackReason,
   type WorkspaceWhere,
 } from '@shared/worktree-workspace'
+import { resolveSessionTarget, type SessionWorkspaceWhere } from '@shared/workspace-target'
+import { useLayerLaunch } from './new-session/use-layer-launch'
+import { LayerNote, PreviousLayerSend } from './new-session/layer-choice'
 import { limitsForModel } from '@shared/plan-limits'
 import { startNewSession } from '@renderer/app/actions'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
@@ -128,7 +129,7 @@ import {
   sameRepoPath,
 } from '@renderer/stores/project-repos'
 import { useHostDefaultAgent, useHostNewSessionWorkspace } from '@renderer/stores/host-scope'
-import { shownHosts, useOtherHosts } from '@renderer/stores/hosts'
+import { shownHosts, useOtherHosts, useHostPreferenceKey } from '@renderer/stores/hosts'
 import {
   activeProjects,
   findProjectForSession,
@@ -143,6 +144,7 @@ import { useTasksStore } from '@renderer/stores/tasks'
 import {
   branchHold,
   chooseWhere,
+  rememberedKey,
   keepDefaultRepositories,
   keepTemplate,
   useWorktreeChoice,
@@ -642,13 +644,18 @@ function DraftComposer({
   const aiPrefs = useWorkflowChoice((s) => s.aiPrefs)
   const workflowMode = workflowEnabled && !!taskPath && sessionMode === 'workflow'
 
+  const preferenceKey = useHostPreferenceKey(hostId)
   const globalWorkspacePolicy = useHostNewSessionWorkspace(hostId)
   const projectWorkspaceOverride = normalizeProjectNewSessionWorkspace(project?.worktreeDefault)
   const manualWhere = useWorktreeChoice((s) =>
     workingPath ? (s.manual[workingPath] ?? null) : null,
   )
   const rememberedWhere = useWorktreeChoice((s) =>
-    workingPath ? (s.remembered[workingPath] ?? null) : null,
+    workingPath
+      ? (s.remembered[rememberedKey(preferenceKey, workingPath)] ??
+        s.remembered[workingPath] ??
+        null)
+      : null,
   )
   const [taskManualWhere, setTaskManualWhere] = useState<{
     path: string
@@ -688,31 +695,45 @@ function DraftComposer({
     multiRepoWorktree,
     repoCandidateCount: repoCandidates.length,
   })
-  const desiredWhere = resolveDesiredNewSessionWorkspace({
+  const ordinary = !!workingPath && !parent && !inScratch && !workflowMode
+  const targetInput = {
+    ordinary,
     manualSelection: manualWhere,
     projectOverride: projectWorkspaceOverride,
     globalPolicy: globalWorkspacePolicy,
     rememberedChoice: rememberedWhere,
+  }
+  const desiredWhere = resolveSessionTarget({
+    ...targetInput,
+    eligible: true,
+    layerfs: 'ready',
+  }).where
+  const layer = useLayerLaunch({
+    hostId,
+    projectPath: workingPath,
+    ordinary,
+    selected: desiredWhere === 'layerfs',
+    multiple: !!projectOwner || multiRepoWorktree,
+    head: gitStatus?.head.oid,
   })
-  const effectiveWhere = resolveNewSessionWorkspace({
+  const effectiveWhere = resolveSessionTarget({
+    ...targetInput,
     eligible: worktreeEligible,
-    manualSelection: manualWhere,
-    projectOverride: projectWorkspaceOverride,
-    globalPolicy: globalWorkspacePolicy,
-    rememberedChoice: rememberedWhere,
-  })
+    layerfs: layer.blocked ? 'unverified' : 'ready',
+  }).where
   const whereWorktree = effectiveWhere === 'worktree'
   const handleChangeWhere = useCallback(
-    (next: WorkspaceWhere) => {
+    (next: SessionWorkspaceWhere) => {
       if (!workingPath) return
       chooseWhere(workingPath, next, {
+        host: preferenceKey,
         remember: shouldRememberWorkspaceChoice({
           projectOverride: projectWorkspaceOverride,
           globalPolicy: globalWorkspacePolicy,
         }),
       })
     },
-    [workingPath, projectWorkspaceOverride, globalWorkspacePolicy],
+    [workingPath, projectWorkspaceOverride, globalWorkspacePolicy, preferenceKey],
   )
   const noWorktreeRepos =
     worktreeEligible && multiRepoWorktree && whereWorktree && selectedWorktreeRepos.length === 0
@@ -792,7 +813,13 @@ function DraftComposer({
           !firstOff &&
           !taskBranchHeld &&
           !taskNoWorktreeRepos
-      : !!agentId && ready && holdsMessage && !held && !branchHeld && !noWorktreeRepos)
+      : !!agentId &&
+        ready &&
+        !layer.blocked &&
+        holdsMessage &&
+        !held &&
+        !branchHeld &&
+        !noWorktreeRepos)
   const parentConfig = useSessionView(parent?.id ?? '')?.config
   const cachedEntry = useAgentOptionsStore((s) =>
     agentId ? optionsOn(s, hostId)[agentId] : undefined,
@@ -999,11 +1026,21 @@ function DraftComposer({
   // agent reports for it and the send only adopts it.
   useEffect(() => {
     prepareFor(
-      agentId && ready && agentsRead && !signIn
+      agentId && ready && agentsRead && !signIn && !layer.selected
         ? { hostId, agentId, projectPath, projectOwner, parentId }
         : null,
     )
-  }, [hostId, agentId, ready, agentsRead, signIn, projectPath, projectOwner, parentId])
+  }, [
+    hostId,
+    agentId,
+    ready,
+    agentsRead,
+    signIn,
+    projectPath,
+    projectOwner,
+    parentId,
+    layer.selected,
+  ])
 
   // Without a folder nothing is prepared, so an agent with no options cached reads them once, and
   // the menu lists its models before a project is chosen.
@@ -1238,7 +1275,7 @@ function DraftComposer({
       let resolvedCandidates = repoCandidates
       let resolvedSelectedRepos = selectedWorktreeRepos
       let resolvedBaseRepo = worktreeBaseRepo
-      let sendWhere: WorkspaceWhere = effectiveWhere
+      let sendWhere: SessionWorkspaceWhere = effectiveWhere
       let fallbackReason: WorktreeFallbackReason | null = null
 
       if (!structurallyIneligible && desiredWhere === 'worktree') {
@@ -1361,7 +1398,7 @@ function DraftComposer({
             resolvedGitStatus = outcome.status
           }
         }
-      } else {
+      } else if (desiredWhere !== 'layerfs') {
         sendWhere = 'local'
       }
 
@@ -1410,7 +1447,12 @@ function DraftComposer({
         role?.ref ?? null,
         hostId,
         paneId,
-        { draft: draftKey, text: baseText, ...(projectOwner ? { projectOwner } : {}) },
+        {
+          draft: draftKey,
+          text: baseText,
+          ...(projectOwner ? { projectOwner } : {}),
+          ...(sendWhere === 'layerfs' ? { layerfs: layer.take() } : {}),
+        },
         providerArg,
       )
       if (aiGenerateMode) await request
@@ -1433,19 +1475,21 @@ function DraftComposer({
       ? t('newSession.chooseProjectFirst')
       : folderMissing
         ? t('newSession.missingLine')
-        : libraryPendingApproval
-          ? t('newSession.workflow.needsApprovalHint')
-          : firstOff
-            ? t('newSession.workflow.stepAgents')
-            : (!workflowMode && noWorktreeRepos) || taskNoWorktreeRepos
-              ? t('worktree.selectAtLeastOneRepo')
-              : (!workflowMode && branchHeld === 'invalid') || taskBranchHeld === 'invalid'
-                ? t('worktree.branchInvalid')
-                : (!workflowMode && branchHeld === 'failed') || taskBranchHeld === 'failed'
-                  ? t('worktree.templateFailed', { message: templateError })
-                  : (!workflowMode && branchHeld === 'reading') || taskBranchHeld === 'reading'
-                    ? t('worktree.templateReading')
-                    : (held?.message ?? null)
+        : layer.blocked
+          ? layer.message
+          : libraryPendingApproval
+            ? t('newSession.workflow.needsApprovalHint')
+            : firstOff
+              ? t('newSession.workflow.stepAgents')
+              : (!workflowMode && noWorktreeRepos) || taskNoWorktreeRepos
+                ? t('worktree.selectAtLeastOneRepo')
+                : (!workflowMode && branchHeld === 'invalid') || taskBranchHeld === 'invalid'
+                  ? t('worktree.branchInvalid')
+                  : (!workflowMode && branchHeld === 'failed') || taskBranchHeld === 'failed'
+                    ? t('worktree.templateFailed', { message: templateError })
+                    : (!workflowMode && branchHeld === 'reading') || taskBranchHeld === 'reading'
+                      ? t('worktree.templateReading')
+                      : (held?.message ?? null)
   const blockedEnter = useBlockedEnter({
     // A missing folder is said under the box already.
     reason: folderMissing ? null : blocked,
@@ -1883,17 +1927,20 @@ function DraftComposer({
                     projectPath={workingPath}
                     status={gitStatus}
                     where={taskWhere}
-                    onChangeWhere={handleChangeTaskWhere}
+                    onChangeWhere={(next) => {
+                      if (next !== 'layerfs') handleChangeTaskWhere(next)
+                    }}
                     ownerProjectPath={project?.path}
                     multiRepo={multiRepoWorktree}
                     plainRoot={plainProjectRoot}
                     repoCandidates={repoCandidates}
                   />
-                ) : worktreeEligible && workingPath ? (
+                ) : (worktreeEligible || layer.selected) && workingPath ? (
                   <WorktreeMenu
                     projectPath={workingPath}
                     status={gitStatus}
                     where={effectiveWhere}
+                    layerOption={layer.show}
                     onChangeWhere={handleChangeWhere}
                     ownerProjectPath={project?.path}
                     multiRepo={multiRepoWorktree}
@@ -1954,6 +2001,9 @@ function DraftComposer({
             {shownError}
           </p>
         )}
+        {layer.recover && workingPath && (
+          <PreviousLayerSend hostId={hostId} projectPath={workingPath} />
+        )}
         {startingTask && taskWorktreeEligible && workingPath ? (
           <WorktreeNote
             projectPath={workingPath}
@@ -1962,7 +2012,10 @@ function DraftComposer({
             multiRepo={multiRepoWorktree}
             selectedRepoCount={selectedWorktreeRepos.length}
           />
+        ) : layer.selected ? (
+          <LayerNote launch={layer} change={handleChangeWhere} canWorktree={worktreeEligible} />
         ) : (
+          effectiveWhere !== 'layerfs' &&
           worktreeEligible &&
           workingPath && (
             <WorktreeNote

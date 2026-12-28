@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next'
 import type { ToolContent } from '@shared/thread'
-import { relativePath } from '@renderer/lib/format'
 import { Clamp } from '../clamp'
 import { Diff } from '../markdown'
+import { recordedPath } from './recorded-path'
 
 export function DiffBlock({
   diff,
@@ -32,7 +32,7 @@ export function DiffBlock({
         buttonClassName="mx-2 my-1"
       >
         <Diff
-          path={relativePath(diff.path, projectPath)}
+          path={recordedPath(diff.path, projectPath)}
           oldText={diff.oldText}
           newText={diff.newText}
           oldStart={diff.oldStart}

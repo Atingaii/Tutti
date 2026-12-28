@@ -117,7 +117,7 @@ export function ProjectCard({
   const gitStatus = useGitStore(
     (s) =>
       (workFolder ? s.status[workFolder] : undefined) ??
-      (summary ? s.status[summary.projectPath] : undefined),
+      (summary && !summary.layerfs ? s.status[summary.projectPath] : undefined),
   )
   const usage = useThreadsStore((s) =>
     summary ? (s.replicas[sessionId]?.state?.session.usage ?? null) : null,
@@ -126,7 +126,7 @@ export function ProjectCard({
     summary ? (s.replicas[sessionId]?.state?.session.context ?? null) : null,
   )
 
-  const rawPath = hostPath(workFolder)
+  const rawPath = workFolder ? hostPath(workFolder) : ''
   const shortPath = shortenDisplayPath(rawPath)
   const folderName = basename(rawPath)
   const showFolder =
@@ -385,7 +385,9 @@ export function ProjectCard({
               <Button
                 variant="outline"
                 size="xs"
-                onClick={() => openGitPane(workFolder, { tab: 'changes', panel: sessionId })}
+                onClick={() =>
+                  workFolder && openGitPane(workFolder, { tab: 'changes', panel: sessionId })
+                }
               >
                 {t('project.openGit')}
               </Button>

@@ -82,6 +82,7 @@ import type { BotChangeEntry, BotTargetAccessEntry, QuestionAnswer } from '@shar
 import type { Caller } from '../artifacts/tools'
 import { BOT_RESULT_LIMIT } from '@shared/bot-delivery'
 import { MAX_REPLY_LIMIT, sliceReply } from '../session-tools'
+import { shareable } from '../layerfs/paths'
 import { historyQuery, type HistoryQuery, type HistoryResult } from './owner-history'
 import { resolveBotAgentSwitchSelection } from './agent-switch'
 import {
@@ -90,6 +91,7 @@ import {
   DELEGATE_SPECIALIST,
   REVIEW_BOT_WORK,
   isCoordinationTool,
+  QUERY_WORKSPACE_CHANGES,
   WAIT_FOR_BOT_WORK,
   coordinationTools,
   itemAction,
@@ -229,6 +231,7 @@ interface BotToolRole {
   isDerived: boolean
   coordination?: boolean
   workWait?: boolean
+  workspaceChanges?: boolean
 }
 
 /** The Bot tools a session gets for its role, so none sees tools beyond it. */
@@ -243,7 +246,7 @@ export function botToolsForRole(params: BotToolRole): Tool[] {
   if (origin === 'bot_main') {
     const tools = BOT_TOOLS.filter((tool) => BOT_MAIN_BOT_TOOLS.has(tool.name))
     if (!params.coordination || isDerived) return tools
-    return [...tools, ...coordinationTools(params.workWait)]
+    return [...tools, ...coordinationTools(params.workWait, params.workspaceChanges)]
   }
   if (origin === 'bot_work') {
     return BOT_TOOLS.filter((tool) => BOT_WORK_BOT_TOOLS.has(tool.name))
@@ -1013,6 +1016,12 @@ export interface BotToolsDeps {
   accessWaitMs?(sessionId: string): number
   workOf(botId: string): Promise<BotRequest[]>
   coordination?(sessionId: string): BotCoordination | null
+  queryWorkspaceChanges?(
+    sessionId: string,
+    requestId: string,
+    paths?: string[],
+    cursor?: string,
+  ): Promise<Record<string, unknown>>
   waitForBotWork?(sessionId: string): Promise<void>
   pauseFromChat?(
     botId: string,
@@ -1802,6 +1811,27 @@ export class BotTools {
               reviewSummary: request.delivery.summary,
             }
           : {}),
+      }
+    } else if (name === QUERY_WORKSPACE_CHANGES) {
+      const { requestId, paths, cursor } = args
+      if (
+        !this.deps.queryWorkspaceChanges ||
+        Object.keys(args).some((k) => !['requestId', 'paths', 'cursor'].includes(k)) ||
+        typeof requestId !== 'string' ||
+        !requestId.trim() ||
+        requestId.length > 256 ||
+        (cursor !== undefined && (typeof cursor !== 'string' || !/^[0-9a-f-]{36}$/.test(cursor))) ||
+        (paths !== undefined &&
+          (!Array.isArray(paths) ||
+            !paths.length ||
+            paths.length > 12 ||
+            !paths.every((p) => typeof p === 'string' && p.length <= 512 && shareable(p))))
+      )
+        throw new Refusal('Choose one shared work request and project-relative paths.')
+      try {
+        data = await this.deps.queryWorkspaceChanges(sessionId, requestId, paths, cursor)
+      } catch {
+        throw new Refusal('No accessible workspace history for this request and cursor.')
       }
     } else if (name === BOT_ITEMS && args.kind === 'history' && this.deps.history) {
       const query = historyQuery(args)

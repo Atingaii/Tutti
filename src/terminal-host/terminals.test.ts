@@ -87,7 +87,7 @@ function host(
     commandLine,
     ttyModes,
   })
-  return { manager, ptys, infos, handedBack, cwds }
+  return { manager, ptys, infos, handedBack, cwds, projects }
 }
 
 /** Lets the shell print its prompt, after which a command waiting to be typed goes in. */
@@ -114,6 +114,38 @@ const RUN = {
 describe('terminals an agent starts', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
+
+  it('distinguishes a live workspace status read from the save and unmount barrier', async () => {
+    const { manager, projects, ptys } = host()
+    const folder = RUN.folder
+    const barrier = { kind: 'workspaceIdle', sessionId: RUN.sessionId, folder } as const
+    const status = { ...barrier, inspect: true } as const
+    const idle = { result: { kind: 'closed' } }
+    const busy = { error: { code: 'restricted' } }
+    const publish = (live: boolean) =>
+      projects.set(live ? [folder] : [], {
+        root: '/work',
+        mounts: live ? [{ cwd: folder, identity: 'mock' }] : [],
+        sessions: [[RUN.sessionId, live ? folder : null]],
+      })
+    publish(true)
+    expect(await manager.agentCall(barrier)).toMatchObject(busy)
+    expect(await manager.agentCall({ ...status, sessionId: 'other' })).toMatchObject(busy)
+    expect(await manager.agentCall(status)).toEqual(idle)
+    // Only the kernel mount check is simulated for the fake PTY.
+    vi.spyOn(projects, 'allowSpawn').mockResolvedValue(true)
+    const id = terminalOf(await manager.agentCall(RUN))
+    expect(await manager.agentCall(status)).toMatchObject(busy)
+    manager.kill(id)
+    expect(await manager.agentCall(status)).toMatchObject(busy)
+    publish(false)
+    expect(await manager.agentCall(barrier)).toMatchObject(busy)
+    ptys[0]!.emitExit()
+    expect(await manager.agentCall(barrier)).toEqual(idle)
+    publish(true)
+    expect(await manager.agentCall(status)).toEqual(idle)
+    expect(await manager.agentCall(barrier)).toMatchObject(busy)
+  })
 
   it('runs the command with Enter and records the owner', async () => {
     const { manager, ptys } = host()

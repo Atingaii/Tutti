@@ -255,6 +255,23 @@ describe('sync provider whitelist & sanitization', () => {
     expect(merged.terminal.fontSize).toBe(13)
   })
 
+  it('keeps LayerFS on its execution host while syncing ordinary workspace defaults', () => {
+    const local = { git: { newSessionWorkspace: 'layerfs', backgroundFetch: false } }
+    const key = 'git.newSessionWorkspace'
+    expect(extractPortableSettings(local)).toEqual({ 'git.backgroundFetch': false })
+    for (const mode of ['local', 'worktree', 'remember']) {
+      const other = { git: { newSessionWorkspace: mode, backgroundFetch: true } }
+      const settings = extractPortableSettings(other)
+      expect(settings[key]).toBe(mode)
+      expect(applyPortableSettings(local, settings).git).toEqual({
+        newSessionWorkspace: 'layerfs',
+        backgroundFetch: true,
+      })
+      expect(applyPortableSettings(other, { [key]: 'layerfs' })).toEqual(other)
+      expect(applyPortableSettings({ git: {} }, settings).git).toEqual(other.git)
+    }
+  })
+
   it('strips all MCP secrets, OAuth tokens, and local paths while normalizing project scopes', () => {
     const httpServer: MarketServer & Record<string, unknown> = {
       id: 'io.example/remote',

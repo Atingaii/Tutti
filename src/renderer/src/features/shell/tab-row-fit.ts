@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   MIN_TAB_PX,
@@ -15,6 +15,7 @@ import {
   type TabRowMetrics,
 } from '@shared/tab-row-fit'
 import { useSettingsStore } from '@renderer/stores/settings'
+import { useTerminalsStore } from '@renderer/stores/terminals'
 import { createShellResizeDeferrer } from './shell-resize'
 
 export {
@@ -28,6 +29,17 @@ export {
   type TabRowFitControllerOptions,
   type TabRowFitResult,
   type TabRowMetrics,
+}
+
+function revealTab(strip: HTMLElement | null, index: number): void {
+  if (!strip || index < 0 || strip.scrollWidth <= strip.clientWidth) return
+  const tab = strip.querySelectorAll<HTMLElement>(':scope > [data-kettu-slot="tab"]')[index]
+  if (!tab) return
+  // scrollIntoView can also move the application behind an open popover.
+  const bounds = strip.getBoundingClientRect()
+  const rect = tab.getBoundingClientRect()
+  if (rect.left < bounds.left) strip.scrollLeft += Math.floor(rect.left - bounds.left)
+  else if (rect.right > bounds.right) strip.scrollLeft += Math.ceil(rect.right - bounds.right)
 }
 
 function defaultReadColumnGap(el: unknown): number {
@@ -76,13 +88,25 @@ export function createTabRowFitController(
  * Shared tab-row fit hook used by both the side panel tab bar and the bottom terminal dock.
  * Re-measures natural widths only when the tab signature, typography, zoom, or locale changes.
  */
-export function useTabRowFit(signature: string): {
+export function useTabRowFit(
+  signature: string,
+  panel: string,
+  items: readonly { id: string; selected: boolean }[],
+): {
   stripRef: RefObject<HTMLDivElement | null>
   tight: boolean
 } {
   const stripRef = useRef<HTMLDivElement>(null)
   const controllerRef = useRef<TabRowFitController | null>(null)
   const [tight, setTight] = useState(false)
+  // Split terminals have two selected tabs. Reveal only the one taking input.
+  const right = useTerminalsStore((s) => s.split[panel])
+  const focusRight = useTerminalsStore((s) => !!s.split[panel] && s.focusedSide[panel] === 'right')
+  const focused = items.findIndex(
+    (item) => item.selected && (focusRight ? item.id === right : item.id !== right),
+  )
+  const selected = focused >= 0 ? focused : items.findIndex((item) => item.selected)
+  const reveal = useEffectEvent(() => revealTab(stripRef.current, selected))
   const { i18n } = useTranslation()
   const textSize = useSettingsStore((s) => s.settings.appearance.textSize)
   const uiFont = useSettingsStore((s) => s.settings.appearance.fonts.ui)
@@ -96,12 +120,19 @@ export function useTabRowFit(signature: string): {
     if (!row || !head) return
     const controller = createTabRowFitController(row, head, setTight)
     controllerRef.current = controller
-    const resizeDefer = createShellResizeDeferrer(head, () => controller.resize())
+    const resize = () => {
+      controller.resize()
+      reveal()
+    }
+    const resizeDefer = createShellResizeDeferrer(head, resize)
     const observer = new ResizeObserver(() => {
       if (resizeDefer.defer()) return
-      controller.resize()
+      resize()
     })
     observer.observe(head)
+    // A wider intermediate layout can clamp scrollLeft to zero. The strip can
+    // shrink again with the same selected tab, head width and icon layout.
+    observer.observe(row)
     let cancelled = false
     const fonts = typeof document !== 'undefined' ? document.fonts : undefined
     if (fonts && fonts.status !== 'loaded') {
@@ -120,6 +151,10 @@ export function useTabRowFit(signature: string): {
   useLayoutEffect(() => {
     controllerRef.current?.updateSignature(fullSignature)
   }, [fullSignature])
+
+  useLayoutEffect(() => {
+    revealTab(stripRef.current, selected)
+  }, [selected, tight])
 
   return { stripRef, tight }
 }

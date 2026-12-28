@@ -1,3 +1,5 @@
+import { useLayerSupport } from '@renderer/features/session/new-session/use-layer-launch'
+import { LayerVerification } from '@renderer/features/session/new-session/layer-choice'
 import {
   useCallback,
   useEffect,
@@ -1527,15 +1529,20 @@ export function BackgroundFetch() {
 /** Default workspace policy for new project sessions on this host. */
 export function NewSessionWorkspaceChoice() {
   const { t } = useTranslation('settings')
+  const { hostId } = useHostScope()
+  const showLayer = useLayerSupport(hostId)
   const value = normalizeNewSessionWorkspace(useSettings().git.newSessionWorkspace)
   const [apply, error] = useApply()
   return (
     <>
       <ControlError error={error} />
+      {(showLayer || value === 'layerfs') && <LayerVerification hostId={hostId} />}
       <SettingSelect
         label={t('git.newSessionWorkspace.name')}
         value={value}
-        options={NEW_SESSION_WORKSPACES.map((mode) => ({
+        options={NEW_SESSION_WORKSPACES.filter(
+          (mode) => mode !== 'layerfs' || showLayer || value === 'layerfs',
+        ).map((mode) => ({
           value: mode,
           label: t(`git.newSessionWorkspace.${mode}`),
           hint: t(`git.newSessionWorkspace.${mode}Hint`),

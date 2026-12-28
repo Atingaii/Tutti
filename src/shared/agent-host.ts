@@ -1,3 +1,4 @@
+import type { LayerContract } from './layerfs'
 import { CARD_METHODS, type CardContract } from './market-card-calls'
 import type { BotDelegationParams } from './bot-delegation'
 import type { AvatarPackImageMime, AvatarPackProblem, InstalledAvatarPack } from './avatar-packs'
@@ -1399,7 +1400,7 @@ export interface Project {
   /** 项目级自定义一键脚本列表，按用户配置的顺序展示（未配置时省略）。 */
   scripts?: ProjectScript[]
   /** Project-level override for new sessions' default workspace; omitted when inheriting global. */
-  worktreeDefault?: 'local' | 'worktree'
+  worktreeDefault?: 'local' | 'worktree' | 'layerfs'
 }
 
 /** One external folder suggested by a `.code-workspace` file in the project folder. */
@@ -1454,6 +1455,7 @@ export interface ProjectAddRepositoryResult {
 
 /** The sidebar's No project group, which holds the sessions started without a project. */
 export interface NoProject {
+  layerfs?: 'enabled' | 'existing'
   pinnedAt: number | null
   /** Most recent scratch conversation activity timestamp (ms), including archived sessions. */
   lastActivityAt?: number
@@ -1505,6 +1507,7 @@ export interface SessionPullRequest {
 }
 
 export interface SessionSummary {
+  layerfs?: import('./layerfs').LayerSummary
   /** Only on the initial create response for a remote workflow step. */
   remoteStepMissingTools?: string[]
   id: string
@@ -1996,7 +1999,7 @@ export interface RetrySwitchAgentParams {
 }
 
 /** Every request the agent host accepts, keyed by method name. */
-export interface HostContract extends CardContract {
+export interface HostContract extends CardContract, LayerContract {
   'agents.list': { params: void; result: AgentStatus[] }
   'agents.check': { params: { agentId?: AgentId }; result: AgentStatus[] }
   'agents.reloadEnvironment': { params: void; result: AgentStatus[] }
@@ -3570,6 +3573,7 @@ export interface HostContract extends CardContract {
     /** `comments` for a message built from comments on passages, which its queue row shows. */
     params: {
       requestId?: string
+      layerToken?: string
       sessionId: string
       content: UserContent[]
       comments?: QueuedComments
@@ -4708,6 +4712,27 @@ export const HOST_METHODS = [
   'sessions.listArchived',
   'sessions.archivedStats',
   'sessions.summary',
+  'layerfs.capabilities',
+  'sessions.createLayerfs',
+  'layerfs.fork',
+  'layerfs.operation',
+  'layerfs.cancel',
+  'layerfs.status',
+  'layerfs.history',
+  'layerfs.save',
+  'layerfs.reviewDispatch',
+  'layerfs.autoSave',
+  'layerfs.suspend',
+  'layerfs.resume',
+  'layerfs.previewDelivery',
+  'layerfs.deliver',
+  'layerfs.access',
+  'layerfs.share',
+  'layerfs.subscribe',
+  'layerfs.query',
+  'layerfs.compare',
+  'layerfs.file',
+  'layerfs.ack',
   'sessions.create',
   'sessions.prepare',
   'sessions.discard',
@@ -5200,6 +5225,13 @@ export interface SessionListDelta {
 export type SessionViewer = { kind: 'host' } | { kind: 'device'; id: string; name: string }
 
 export type HostEvent =
+  | {
+      type: 'layerfs.changed'
+      sessionId: string
+      eventIds: string[]
+      count: number
+      issuedOnly?: true
+    }
   | { type: 'session.patches'; batch: PatchBatch }
   | { type: 'session.summary'; summary: SessionSummary; rev?: number }
   | { type: 'session.removed'; sessionId: string; rev?: number }

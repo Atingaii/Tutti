@@ -2,6 +2,7 @@
 // first-turn multi-directory workspace context for agents.
 
 import type { Platform } from '@shared/platform'
+import { managedRoot } from './layerfs/roots'
 import { folderName, isInside, pathKey, samePath } from './paths'
 import type { SessionRecord } from './storage'
 
@@ -82,6 +83,8 @@ export function sessionWorkspace(
   record: Pick<SessionRecord, 'projectPath' | 'folders' | 'worktree'>,
   platform: Platform = process.platform as Platform,
 ): SessionWorkspace {
+  const mounted = managedRoot(record)
+  if (mounted) return { cwd: mounted, folders: [mounted], extraRoots: [] }
   if (!record.worktree) {
     return resolveSessionWorkspace({
       cwd: record.projectPath,

@@ -47,6 +47,7 @@ export interface FakeAgentOptions {
   exit?: (code: number) => void
   /** A line for stderr, where real adapters print their progress. */
   log?: (line: string) => void
+  onUserPrompt?: (cwd: string, text: string) => Promise<void>
   /**
    * Keeps one live session per process, as pi-acp 0.0.34 does: `session/new` and `session/load`
    * end the others, whose running turns never answer.
@@ -952,6 +953,7 @@ export function createFakeAgent(options: FakeAgentOptions = {}): AgentApp {
       if (!session) throw RequestError.resourceNotFound(ctx.params.sessionId)
       if (session.turn) throw RequestError.invalidRequest(undefined, 'A turn is already running')
       const text = promptText(ctx.params.prompt)
+      if (options.onUserPrompt) await options.onUserPrompt(session.cwd, text)
       const choice = chooseScenario(text, env)
       const abort = new AbortController()
       session.turn = { abort, ignoreCancel: choice.options.ignoreCancel }

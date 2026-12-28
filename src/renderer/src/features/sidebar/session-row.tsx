@@ -48,6 +48,7 @@ import {
 } from '@renderer/components/ui/dropdown-menu'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/components/ui/hover-card'
 import { Glyph } from '@renderer/features/shell/glyph'
+import { hoverCollisionPadding } from '@renderer/features/shell/overlay-boundary'
 import { TurnDots } from '@renderer/features/session/turn-dots'
 import { SwarmSidebarMemberRows } from '@renderer/features/swarm/swarm-sidebar-rows'
 import { useSwarmSidebarMembers } from '@renderer/features/swarm/use-swarm-sidebar-members'
@@ -132,6 +133,17 @@ const TOUCH_LONG_PRESS_CLICK_SUPPRESS_MS = 800
 const BADGE_WORKTREE = 1
 const BADGE_PR = 2
 const BADGE_SUBAGENT = 4
+
+// Measure only when the preview opens. The recovery action must stay reachable even
+// when its caption wraps, while links and file actions inside the preview remain usable.
+function previewPlacement() {
+  const bar = document.querySelector('[data-slot="session-recovery-bar"]')?.getBoundingClientRect()
+  if (!bar?.height) return { padding: undefined }
+  const edges = hoverCollisionPadding()
+  const padding =
+    typeof edges === 'number' ? { top: edges, left: edges, right: edges, bottom: edges } : edges
+  return { padding: { ...padding, bottom: Math.max(padding.bottom, window.innerHeight - bar.top) } }
+}
 
 // Isolated leaf component so the shared 30 s clock tick never re-renders the whole session row.
 const SessionRowTime = memo(function SessionRowTime({ updatedAt }: { updatedAt: number }) {
@@ -288,8 +300,7 @@ export const SessionRow = memo(function SessionRow({
   const [menuMounted, setMenuMounted] = useState(false)
   if (menuOpen && !menuMounted) setMenuMounted(true)
   const [cardOpen, setCardOpen] = useState(false)
-  const [cardMounted, setCardMounted] = useState(false)
-  if (cardOpen && !cardMounted) setCardMounted(true)
+  const [card, setCard] = useState<ReturnType<typeof previewPlacement>>()
   const [badgeMask, setBadgeMask] = useState(0)
   const setBadgeOpen = useCallback((bit: number, open: boolean) => {
     setBadgeMask((prev) => (open ? prev | bit : prev & ~bit))
@@ -913,10 +924,12 @@ export const SessionRow = memo(function SessionRow({
                 // A badge's own card stands in for the row's, so only one shows at a time.
                 onOpenChange={(open) => {
                   if (open) outputsPrefetch.cancel()
-                  setCardOpen(open && !sortState.dragging && !badgeInUse(row.current))
+                  const show = open && !sortState.dragging && !badgeInUse(row.current)
+                  if (show) setCard(previewPlacement())
+                  setCardOpen(show)
                 }}
                 onOpenChangeComplete={(open) => {
-                  if (!open) setCardMounted(false)
+                  if (!open) setCard(undefined)
                 }}
               >
                 <HoverCardTrigger
@@ -926,8 +939,9 @@ export const SessionRow = memo(function SessionRow({
                   onPointerLeave={outputsPrefetch.onPointerLeave}
                   render={<ContextMenuTrigger render={button} />}
                 />
-                {cardMounted && (
+                {card && (
                   <HoverCardContent
+                    collisionPadding={card.padding}
                     side="right"
                     align="start"
                     sideOffset={10}

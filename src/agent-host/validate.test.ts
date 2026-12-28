@@ -15,6 +15,99 @@ function rejects(run: () => unknown): void {
 }
 
 describe('createValidators', () => {
+  it('keeps LayerFS launch parameters mutually exclusive with ordinary session and authority fields', () => {
+    const id = '742d79c7-b209-4744-aede-93836d4e979a'
+    const params = {
+      intentId: id,
+      requestId: 'create.1',
+      agentId: 'codex',
+      projectPath: '/tmp/repo',
+      baseOid: 'a'.repeat(40),
+    }
+    const create = posix['sessions.createLayerfs']
+    expect(create(params)).toMatchObject(params)
+    for (const key of [
+      'worktree',
+      'bot',
+      'parentId',
+      'layerBinding',
+      'preparedId',
+      'cwd',
+      'device',
+      'owner',
+      'force',
+      'remoteStartedBy',
+      'command',
+      'projectOwner',
+      'existingWorktree',
+      'base',
+      'executable',
+      'marker',
+    ])
+      rejects(() => create({ ...params, [key]: 'root' }))
+    for (const key of Object.keys(params)) rejects(() => create({ ...params, [key]: undefined }))
+    rejects(() => create({ ...params, projectPath: null }))
+    rejects(() => create({ ...params, baseOid: 'a'.repeat(66) }))
+    rejects(() => posix['sessions.create'](params))
+    const fork = posix['layerfs.fork']
+    const valid = { ...params, sessionId: id, checkpoint: 'b'.repeat(66) }
+    expect(fork(valid)).toMatchObject(valid)
+    rejects(() => fork({ ...valid, checkpoint: params.baseOid }))
+    rejects(() => fork({ ...valid, branch: 'someone-else' }))
+    rejects(() => posix['layerfs.capabilities']({ protocol: 2 }))
+    rejects(() => posix['layerfs.capabilities']({ protocol: 1, bin: '/tmp/app' }))
+  })
+
+  it('requires a generation and complete checkpoint id and confines history to bounded relative paths', () => {
+    const id = '742d79c7-b209-4744-aede-93836d4e979a'
+    const valid = { sessionId: id, generation: 1, operationId: id, expectedCommit: 'a'.repeat(66) }
+    expect(posix['layerfs.save'](valid)).toEqual(valid)
+    const approval = { sessionId: id, operationId: valid.operationId, generation: valid.generation }
+    expect(posix['layerfs.reviewDispatch'](approval)).toEqual(approval)
+    rejects(() => posix['layerfs.reviewDispatch']({ ...approval, accepted: true }))
+    for (const change of [
+      { force: true },
+      { generation: 0 },
+      { generation: 0.5 },
+      { operationId: '' },
+      { expectedCommit: 'main' },
+    ]) {
+      rejects(() => posix['layerfs.save']({ ...valid, ...change }))
+    }
+    const share = {
+      sessionId: id,
+      paths: ['src/'],
+      details: false,
+      fork: false,
+      history: false,
+      durationMs: 60_000,
+      target: 'some-chat',
+    }
+    expect(posix['layerfs.share'](share)).toMatchObject({ paths: ['src'] })
+    for (const path of [
+      '/',
+      '/secrets',
+      'src/../x',
+      'a/./b',
+      'a/.git/config',
+      '**',
+      'key.pem',
+      '.ssh/known_hosts',
+      'a/.env',
+      'src//x',
+      'foo\\bar',
+      '\u0000',
+    ]) {
+      rejects(() => posix['layerfs.share']({ ...share, paths: [path] }))
+      rejects(() => posix['layerfs.query']({ sessionId: id, paths: [path] }))
+    }
+    rejects(() => posix['layerfs.share']({ ...share, details: true, requestId: 'some-work' }))
+    rejects(() => posix['layerfs.share']({ ...share, fork: true, requestId: 'some-work' }))
+    rejects(() => posix['layerfs.share']({ ...share, paths: [] }))
+    rejects(() => posix['layerfs.query']({ sessionId: id, paths: new Array(25).fill('a') }))
+    rejects(() => posix['layerfs.file']({ sessionId: id, path: 'src/a', eventId: 'a'.repeat(64) }))
+  })
+
   it('validates the owner message on a follow-up approval and preserves ordinary answers', () => {
     const validate = posix['routines.answerChange']
     const answer = { sessionId: 's1', entryId: 'e:1', decision: 'confirm' }

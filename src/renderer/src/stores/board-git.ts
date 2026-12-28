@@ -251,7 +251,7 @@ export function resolveBoardGitContext({
   const workFolder = summary ? sessionFolder(summary) : (projectPath ?? null)
   if (!workFolder) return { mode: 'none' }
 
-  const baseProjectPath = summary?.projectPath ?? workFolder
+  const baseProjectPath = summary?.layerfs ? workFolder : (summary?.projectPath ?? workFolder)
   const taskWorktree =
     summary?.worktree &&
     summary.worktree.repositories &&
@@ -261,11 +261,13 @@ export function resolveBoardGitContext({
       ? summary.worktree
       : null
 
-  const ownerProject = findProjectForRepoPath(
-    projects,
-    taskWorktree ? (summary?.projectOwner ?? baseProjectPath) : workFolder,
-    summary?.projectOwner,
-  )
+  const ownerProject = summary?.layerfs
+    ? undefined
+    : findProjectForRepoPath(
+        projects,
+        taskWorktree ? (summary?.projectOwner ?? baseProjectPath) : workFolder,
+        summary?.projectOwner,
+      )
 
   const statusByKey = buildLookupMap(statusMap)
   const runningByKey = buildLookupMap(runningMap)

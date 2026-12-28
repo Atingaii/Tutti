@@ -3,6 +3,13 @@
 import type { Incoming } from '@renderer/features/files/upload'
 
 export type AppEvent =
+  | {
+      kind: 'layer-changed'
+      sessionId: string
+      hostId: string | null
+      count: number
+      issuedOnly?: true
+    }
   | { kind: 'focus-composer'; sessionId?: string | null; paneId?: string | null }
   | { kind: 'focus-browser-address'; sessionId: string } // Mod+L typed in a session's browser page
   | { kind: 'ask-selection' } // Mod+L with text selected in the terminal

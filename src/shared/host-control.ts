@@ -599,7 +599,11 @@ export type HostToMain =
   // settings' owner adds their default agents and records the first start as done.
   | { type: 'host:first-start'; harnesses: HarnessId[] }
   | { type: 'host:agent-processes'; processes: AgentProcess[] }
-  | { type: 'host:projects'; paths: string[] }
+  | {
+      type: 'host:projects'
+      paths: string[]
+      layers?: import('./layerfs-mount').LayerTerminalRoots
+    }
   /** An artifact was made, changed, deleted or restored. */
   | { type: 'host:artifacts-changed' }
   /** Sessions archived or deleted, whose terminals end. */
@@ -869,6 +873,7 @@ export type MainToTerminalHost =
       settings: TerminalSettings
       proxy?: ProxySettings
       projects: string[]
+      layers?: import('./layerfs-mount').LayerTerminalRoots
       authCommands: string[]
       // Under Node.js, the local socket the host takes its ports on; the desktop app hands them over.
       socketPath?: string
@@ -878,7 +883,11 @@ export type MainToTerminalHost =
   | { type: 'terminal-host:settings'; settings: TerminalSettings }
   | { type: 'terminal-host:proxy'; proxy: ProxySettings }
   | { type: 'terminal-host:locale'; locale: Locale }
-  | { type: 'terminal-host:projects'; paths: string[] }
+  | {
+      type: 'terminal-host:projects'
+      paths: string[]
+      layers?: import('./layerfs-mount').LayerTerminalRoots
+    }
   | { type: 'terminal-host:sessions-ended'; sessionIds: string[] }
   | { type: 'terminal-host:auth-commands'; commands: string[] }
   | { type: 'terminal-host:busy-request'; requestId: number; excludePids?: number[] }

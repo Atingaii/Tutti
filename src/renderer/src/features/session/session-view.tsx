@@ -123,6 +123,7 @@ import { ThreadWidthGrips } from './thread-width-grips'
 import { awaitsAnswer } from './turn-phase'
 import { useSessionView } from './use-thread'
 import { firstWaiting, pressWaitingCard } from './waiting-card'
+import { LayerUnavailable } from './layer-dialog'
 import { sessionFolder } from '@renderer/lib/session-folder'
 import { WorktreeGoneComposer, WorktreeState } from './worktree/worktree-state'
 
@@ -306,6 +307,8 @@ function SessionBody({
   const folder = sessionFolder(summary)
   const workspaceFolders = useProjectsStore(
     useShallow((s) => {
+      if (!folder) return []
+      if (summary.layerfs) return [folder]
       const roots = resolveWorkspaceRoots(folder, s.projects, summary.projectOwner).map(
         (root) => root.path,
       )
@@ -433,6 +436,8 @@ function SessionBody({
 
   // Where the session takes a message, its state is the composer tray's top row.
   const takesMessages =
+    !!folder &&
+    !summary.layerfs?.dispatchPending &&
     !away &&
     (!isSubagent || swarmDirect) &&
     !isBotWork &&
@@ -505,7 +510,9 @@ function SessionBody({
       <InterruptedRow
         sessionId={sessionId}
         interrupted={interrupted}
-        canResume={summary.worktree?.state !== 'gone'}
+        canResume={
+          !!folder && !summary.layerfs?.dispatchPending && summary.worktree?.state !== 'gone'
+        }
       />
     ) : summary.worktree &&
       !archived &&
@@ -583,7 +590,12 @@ function SessionBody({
           agentName={name}
           working={running}
           commenting={
-            !!session && !away && !archived && (!isSubagent || swarmDirect) && !unreadableWorktree
+            !!session &&
+            !!folder &&
+            !away &&
+            !archived &&
+            (!isSubagent || swarmDirect) &&
+            !unreadableWorktree
           }
           locked={Boolean(lockedBar)}
         />
@@ -1112,6 +1124,8 @@ function SessionBody({
                       )
                     ) : archivedProject ? (
                       <ArchivedProjectComposer project={archivedProject} />
+                    ) : !folder || summary.layerfs?.dispatchPending ? (
+                      <LayerUnavailable summary={summary} />
                     ) : unreadableWorktree ? (
                       // 工作树元数据损坏不可读时保持只读，避免误落回项目主目录。
                       <WorktreeGoneComposer />
@@ -1122,6 +1136,7 @@ function SessionBody({
                         <EachVisit>
                           {' '}
                           <Composer
+                            folder={folder}
                             key={sessionId}
                             session={session}
                             agentName={name}

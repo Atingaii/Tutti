@@ -233,7 +233,7 @@ export const ReplyFooter = memo(
   }: {
     replyKey: string
     sessionId: string
-    projectPath: string
+    projectPath: string | null
     agentIds: string[]
     toolIds: string[]
     endId: string | null
@@ -307,7 +307,8 @@ export const ReplyFooter = memo(
         setForking(false)
       }
     }
-    const showFork = forkAt !== null && session?.origin === 'user'
+    const layered = useSessionsStore((s) => !!s.byId[sessionId]?.layerfs)
+    const showFork = !layered && forkAt !== null && session?.origin === 'user'
     const blocked = session?.blocked ?? false
     const forkLabel = forking
       ? t('replyFooter.forking')
@@ -360,8 +361,8 @@ export const ReplyFooter = memo(
       ) : undefined
     return (
       <>
-        {toolIds.length > 0 && (
-          <ChangesCard sessionId={sessionId} projectPath={projectPath} toolIds={toolIds} />
+        {(projectPath || layered) && toolIds.length > 0 && (
+          <ChangesCard sessionId={sessionId} projectPath={projectPath ?? ''} toolIds={toolIds} />
         )}
         {end && end.stopReason !== 'end_turn' && (
           <TurnEndTag

@@ -65,6 +65,12 @@ export class FilesWatches {
     this.projects.delete(key)
   }
 
+  dropRoot(root: string): void {
+    const key = pathKey(root, this.options.platform)
+    this.projects.get(key)?.watch.close()
+    this.projects.delete(key)
+  }
+
   dropPort(portId: string): void {
     for (const project of [...this.projects.values()]) this.remove(project.root, portId)
   }

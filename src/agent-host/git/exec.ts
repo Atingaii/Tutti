@@ -32,6 +32,8 @@ export interface ExecOptions {
   /** Merged over the base environment. */
   env?: NodeJS.ProcessEnv
   maxBuffer?: number
+  /** Optional bounded input for tools that accept a document on stdin. */
+  input?: string
   /** 可选取消信号，排队阶段与运行阶段均立即生效。 */
   signal?: AbortSignal
 }
@@ -370,9 +372,9 @@ export function createExec(
             void stopTree(control, pid)
           }, execTimeoutMs)
         }
-        // Nothing here reads input; a closed stdin makes a stray prompt fail instead of hang.
+        // Always close stdin so an unexpected prompt cannot wait for interaction.
         child.stdin?.on('error', () => {})
-        child.stdin?.end()
+        child.stdin?.end(options.input)
       })
     } finally {
       slot.release()

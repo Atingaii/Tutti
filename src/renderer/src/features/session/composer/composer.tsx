@@ -46,6 +46,7 @@ import { useCachePhase } from '@renderer/features/prompt-cache/cache-phase'
 import { BranchTrayLink } from '@renderer/features/git/git-status'
 import { fileUrlPath, limitPhrase, relativePath, resetTime } from '@renderer/lib/format'
 import { emitAppEvent, onAppEvent } from '@renderer/app/events'
+import { LayerInbox } from '../layer-inbox'
 import { resolveRemoteDispatchTargetHostId } from '@shared/cross-host-delegation'
 import { botHost, errorMessage, host, hostAt } from '@renderer/lib/host'
 import { sendOnce } from '@renderer/lib/send-once'
@@ -172,7 +173,6 @@ import type { Select } from './use-pick'
 import { useBlockedEnter } from './use-blocked-enter'
 import { useSlashCommands } from './use-slash-commands'
 import { useBoxText, usePromptBox } from './use-prompt-box'
-import { useSessionFolder } from '@renderer/lib/session-folder'
 import { firstWaiting, pressWaitingCard } from '../waiting-card'
 import { inFlightQueuedSend, resolveEmptyComposerQueueSend, runQueuedSendNow } from '../queue-send'
 import { holdingLimit, limitsForModel, modelOptionForValue } from '@shared/plan-limits'
@@ -205,12 +205,14 @@ function attachWhileTyping(sessionId: string): void {
  * longer go on, so a message goes only once another agent is picked.
  */
 export const Composer = memo(function Composer({
+  folder,
   session,
   agentName: ownName,
   mustSwitch = false,
   swarmWorker,
   top,
 }: {
+  folder: string
   session: SessionView
   agentName: string
   mustSwitch?: boolean
@@ -224,6 +226,12 @@ export const Composer = memo(function Composer({
   const { t: tBots } = useTranslation('bots')
   const trayRef = useTrayFold()
   const sessionId = session.id
+  const layerReady = useSessionsStore(
+    (s) => session.origin === 'user' && s.byId[sessionId]?.layerfs?.phase === 'ready',
+  )
+  const [attachment, setAttachment] = useState<{ sessionId: string; token: string }>()
+  const layerToken = attachment?.sessionId === sessionId ? attachment.token : undefined
+  const reviewedAttachment = useRef<{ token?: string }>(null)
   const isBotMain = session.origin === 'bot_main'
   const isSwarmWorker = Boolean(swarmWorker)
   const coordinatorConfig = useSessionView(swarmWorker?.coordinatorSessionId ?? '')?.config
@@ -437,7 +445,6 @@ export const Composer = memo(function Composer({
     !isSwarmWorker || Boolean(session.subagent?.canCancel || session.turnStartedAt !== null)
   const effectiveEscapeCancels = escapeCancels && workerCanCancel
   const effectiveShowStopWhenEmpty = showStopWhenEmpty && workerCanCancel
-  const folder = useSessionFolder(sessionId) ?? session.projectPath
   const isScratch = useSessionsStore((s) => !!s.byId[sessionId]?.scratch)
   const box = usePromptBox({
     draft: sessionId,
@@ -449,13 +456,15 @@ export const Composer = memo(function Composer({
     disabled: starting,
   })
   const { attachments, artifacts, browserAnnotations, delegateTarget, error, setError } = box
-  const canDelegate = canOfferDelegation({
-    sessionId,
-    parentId: session.parentId,
-    origin: session.origin,
-    mustSwitch,
-    heldOutside,
-  })
+  const canDelegate =
+    !layerReady &&
+    canOfferDelegation({
+      sessionId,
+      parentId: session.parentId,
+      origin: session.origin,
+      mustSwitch,
+      heldOutside,
+    })
   const activeDelegate = canDelegate ? delegateTarget : null
   const delegateLiveName = useAgentsStore((s) =>
     activeDelegate ? agentsOn(s, hostId).byId[activeDelegate.agentId]?.name : undefined,
@@ -619,6 +628,24 @@ export const Composer = memo(function Composer({
   const sideOn = sidePanelAvailable && session.sideChat !== undefined
   const swarm = useSwarmContext(sessionId)
   const isSwarmBoardDraft = useBoxText(box, isSwarmBoardCommand)
+  const canAttach =
+    layerReady &&
+    idle &&
+    !mustSwitch &&
+    !handoffStaged &&
+    !activeDelegate &&
+    !leadingBotHandle &&
+    !isSwarmBoardDraft
+  const attachmentBlocked = () => {
+    if (!layerToken) return false
+    if (reviewedAttachment.current?.token !== layerToken) {
+      box.setError(tSession('layerfs.attachmentChanged'))
+      return true
+    }
+    if (canAttach) return false
+    box.setError(tSession('layerfs.attachDirect'))
+    return true
+  }
   const builtin = useMemo(
     () => builtinCommands(sideOn, t, { hasSwarm: swarmPaneAvailable && swarm.hasSwarm }),
     [sideOn, t, swarmPaneAvailable, swarm.hasSwarm],
@@ -645,6 +672,10 @@ export const Composer = memo(function Composer({
     const raw = box.editor.current?.text() ?? box.source.text
     const question = sideQuestionOf(serializeComposerQuotes(raw, draftQuotes(sessionId)))
     if (question === null) return false
+    if (layerToken) {
+      box.setError(tSession('layerfs.attachDirect'))
+      return true
+    }
     if (attachments.length > 0 || artifacts.length > 0 || browserAnnotations.length > 0) {
       setError(t('attachments.sideNoAttachments'))
       return true
@@ -946,6 +977,7 @@ export const Composer = memo(function Composer({
   // with a selected delegation recipient spawns a child session directly; a message that hands the
   // session to another agent goes as that agent's first turn.
   const send = (now = { canDelegateSend, canSend, canQueue }) => {
+    if (attachmentBlocked()) return
     if (openSwarmBoardLocally()) return
     if (activeDelegate) {
       if (now.canDelegateSend) delegateNow()
@@ -1460,6 +1492,11 @@ export const Composer = memo(function Composer({
 
   /** With `shown`, the session is free, so the message shows in the thread as it goes. */
   const queue = (steer: boolean, shown = false) => {
+    if (attachmentBlocked()) return
+    if (layerToken && (!shown || steer)) {
+      box.setError(tSession('layerfs.attachDirect'))
+      return
+    }
     if (isBotMain && draftAddress(sessionId)) {
       if (commentsOf(sessionId).length || selection || handoffStaged || browserAnnotations.length) {
         box.setError(tBots('rooms.blockedDraft'))
@@ -1483,6 +1520,7 @@ export const Composer = memo(function Composer({
     const language = i18n.language || undefined
     const message = {
       sessionId,
+      ...(layerToken ? { layerToken } : {}),
       content,
       ...(summary ? { comments: summary } : {}),
       ...(language ? { language } : {}),
@@ -1495,6 +1533,8 @@ export const Composer = memo(function Composer({
       send: (requestId) => hostAt(hostId, 'sessions.queue', { ...message, requestId }),
     })
       .then(({ itemId }) => {
+        if (layerToken)
+          setAttachment((previous) => (previous?.token === layerToken ? undefined : previous))
         markComposerSendQueued(sessionId, trackedId, itemId ?? null)
         removeComments(sessionId, commentIds)
         releaseSuggestion?.(false)
@@ -1665,6 +1705,10 @@ export const Composer = memo(function Composer({
       sendKey === 'enter' ? !event.shiftKey && !isMod(event) : isMod(event) && !event.shiftKey
     const secondary =
       sendKey === 'enter' ? isMod(event) && !event.shiftKey : isMod(event) && event.shiftKey
+    if ((primary || secondary) && attachmentBlocked()) {
+      event.preventDefault()
+      return
+    }
     if ((primary || secondary) && openSwarmBoardLocally()) {
       event.preventDefault()
       return
@@ -2224,7 +2268,23 @@ export const Composer = memo(function Composer({
           discardRecording: t('controls.discardRecording'),
           useRecording: t('controls.useRecording'),
         }}
-        top={top}
+        top={
+          layerReady || layerToken ? (
+            <>
+              {top}
+              <LayerInbox
+                ref={reviewedAttachment}
+                key={sessionId}
+                sessionId={sessionId}
+                token={layerToken}
+                available={canAttach}
+                choose={(token) => setAttachment(token ? { sessionId, token } : undefined)}
+              />
+            </>
+          ) : (
+            top
+          )
+        }
         foot={
           <div ref={trayRef} className="ui-as-composer__tray tutti-tray tutti-tray--fold">
             <TrayStyles />

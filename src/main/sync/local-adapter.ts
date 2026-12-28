@@ -55,6 +55,7 @@ import { computeSyncChecksum } from './merge'
 import {
   applyPortableSettings,
   exportPortableWorkspace,
+  isPortableSetting,
   PORTABLE_SETTINGS_KEYS,
   THEME_TWEAK_SYNC_PREFIX,
   type ExportedSyncItems,
@@ -316,7 +317,6 @@ async function readWorkflowsDir(
   return out
 }
 
-const PORTABLE_SETTINGS_KEY_SET = new Set<string>(PORTABLE_SETTINGS_KEYS)
 const TOP_LEVEL_PORTABLE_SETTINGS_KEY_SET = new Set<string>(
   PORTABLE_SETTINGS_KEYS.filter((key) => !key.includes('.')),
 )
@@ -330,7 +330,7 @@ function buildPortableSettingsPatch(
   const patch: Record<string, unknown> = {}
 
   for (const key of Object.keys(portable)) {
-    if (!PORTABLE_SETTINGS_KEY_SET.has(key) || portable[key] === undefined) continue
+    if (!isPortableSetting(key, portable[key], current)) continue
     const dot = key.indexOf('.')
     if (dot < 0) {
       patch[key] = next[key]
@@ -1379,6 +1379,14 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
       }
     }
 
+    // Applying other domains can yield to a local workspace change before the settings write.
+    if (
+      isRecord(settingsPatch.git) &&
+      this.deps.settings.get().git.newSessionWorkspace !== current.git.newSessionWorkspace
+    ) {
+      delete settingsPatch.git.newSessionWorkspace
+      if (!Object.keys(settingsPatch.git).length) delete settingsPatch.git
+    }
     if (Object.keys(settingsPatch).length > 0) {
       this.deps.settings.update(settingsPatch)
     }
@@ -1736,7 +1744,7 @@ export class DesktopLocalSyncAdapter implements LocalSyncAdapter {
     if (!hasRetryFilter && restoreDomains.has('settings') && isRecord(snapshotState.settings)) {
       const currentSettings = isRecord(currentExported.settings) ? currentExported.settings : {}
       for (const [key, value] of Object.entries(snapshotState.settings)) {
-        if (!PORTABLE_SETTINGS_KEY_SET.has(key) || value === undefined) continue
+        if (!isPortableSetting(key, value)) continue
         if (
           Object.hasOwn(currentSettings, key) &&
           computeSyncChecksum(currentSettings[key]) === computeSyncChecksum(value)

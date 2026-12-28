@@ -851,12 +851,14 @@
     },
     "newSessionWorkspace": {
       "name": "Default workspace for new sessions",
-      "description": "Where new project sessions start in Git repositories. Non-Git folders and empty repositories always use the local folder, and individual projects can override this in Worktree settings.",
-      "keywords": "worktree local default new session workspace branch remember git",
+      "description": "Choose where new sessions start. Worktrees require a Git commit. You can override this choice for a project in Worktree settings.",
+      "keywords": "worktree local default new session workspace branch remember git LayerFS experiment",
       "local": "Local folder",
       "localHint": "Start in the project folder; switching to a worktree applies to that send only.",
       "worktree": "New worktree",
       "worktreeHint": "Start in a new Git worktree; switching to local applies to that send only.",
+      "layerfs": "LayerFS (experimental)",
+      "layerfsHint": "Start from a Git commit. Local edits stay in the original folder.",
       "remember": "Remember per project",
       "rememberHint": "Keep each project’s last choice; new projects start in the local folder."
     },

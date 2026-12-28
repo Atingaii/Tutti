@@ -382,6 +382,20 @@ export function awayHosts(): string[] {
 
 export { isHostOnline }
 
+// Subscribe to the availability transition only, including the browser's local route.
+export function useHostDisconnected(hostId: string | null, active = true) {
+  const primary = useWebHostStore((s) =>
+    active && isWorkspace && hostId === null ? s.host?.connection.state : undefined,
+  )
+  const peer = useHostsStore((s) =>
+    active && hostId !== null
+      ? otherHosts(s).find((h) => h.id === hostId)?.connection.state
+      : undefined,
+  )
+  const state = hostId === null ? primary : peer
+  return state !== undefined && state !== 'online'
+}
+
 export function useWorkspaceReadOnly(hostId: string | null, peer: OtherHost | null): boolean {
   const primary = useWebHostStore((s) =>
     isWorkspace && hostId === null ? s.host?.connection.state : undefined,

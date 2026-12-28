@@ -23,6 +23,7 @@ import { useBotsStore } from '@renderer/stores/bots'
 import { useResolvedHostLabel } from '@renderer/stores/hosts'
 import { revealMessage } from '@renderer/stores/reveal'
 import { openSession } from '@renderer/stores/view'
+import BotRelatedChanges from './bot-related-changes'
 import { BotItemDisclosure } from './bot-item-disclosure'
 import { usePersonalBotChat } from './bot-page-model'
 import { RequirementsEditor } from './bot-requirements-editor'
@@ -371,6 +372,7 @@ function Acceptance({
           {t('requirements.reviewer')}
         </Button>
       )}
+      <BotRelatedChanges bot={bot} request={request} followUp={canReview} />
       {canRevise && !acceptance.pendingSend && (
         <RequirementsEditor botId={bot.id} requestId={request.id} acceptance={acceptance} />
       )}

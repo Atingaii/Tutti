@@ -599,6 +599,8 @@ export class HostSessions {
     }
     if (
       method === 'sessions.create' ||
+      method === 'sessions.createLayerfs' ||
+      method === 'layerfs.fork' ||
       method === 'sessions.fork' ||
       method === 'sessions.import' ||
       method === 'sessions.prepare'

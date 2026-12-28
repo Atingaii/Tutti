@@ -59,6 +59,7 @@ export async function sendOnce<T>(options: {
   /** The id of the session, Bot or task it is to, as its host knows it. */
   scope: string
   sent: unknown
+  requestId?: string
   send(requestId: string, again: boolean): Promise<T>
   onArrived?(): void
 }): Promise<T> {
@@ -74,7 +75,11 @@ export async function sendOnce<T>(options: {
     message,
   ])
   const before = kept.get(key)
-  const pending = nextSend(before, { scope, message, options: '' }, randomId)
+  const pending = nextSend(
+    before,
+    { scope, message, options: '' },
+    () => options.requestId ?? randomId(),
+  )
   try {
     const result = await send(pending.requestId, pending === before)
     if (kept.get(key) === pending) kept.delete(key)

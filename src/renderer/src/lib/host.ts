@@ -2,6 +2,7 @@ import {
   resolveRemoteDispatchTargetHostId,
   type ExecuteCrossHostDelegationInput,
 } from '@shared/cross-host-delegation'
+import { LAYER_REASONS } from '@shared/layerfs'
 import type { Platform } from '@shared/platform'
 import type {
   HostEvent,
@@ -574,6 +575,11 @@ export function fromHost(hostId: string, method: string, result: unknown): unkno
     }
   }
   if (method === 'git.repositories') qualifyRepositorySummaries(hostId, result)
+  if (method.startsWith('layerfs.') && result && typeof result === 'object') {
+    const state = result as { phase?: unknown; cwd?: unknown }
+    if (state.phase === 'ready' && typeof state.cwd === 'string')
+      state.cwd = retargetNonEmptyPath(hostId, state.cwd)
+  }
   if (method === 'sessions.list') qualifySessions(hostId, result)
   if (method === 'sessions.archivedStats') qualifyArchivedStats(hostId, result)
   if (method === 'sessions.search') learnSearchHits(hostId, result)
@@ -964,6 +970,14 @@ export function retargetSessionSummary(
     ...(Array.isArray(summary.folders)
       ? { folders: summary.folders.map((folder) => retargetPath(targetHostId, folder)) }
       : {}),
+    ...(summary.layerfs?.phase === 'ready'
+      ? {
+          layerfs: {
+            ...summary.layerfs,
+            cwd: retargetNonEmptyPath(targetHostId, summary.layerfs.cwd),
+          },
+        }
+      : {}),
     ...(summary.worktree ? { worktree: retargetWorktree(targetHostId, summary.worktree) } : {}),
     ...(summary.agentWorktree
       ? {
@@ -1119,6 +1133,11 @@ function qualify(hostId: string, value: unknown, depth: number): void {
     record.importedProjectPath = onHost(hostId, record.importedProjectPath)
   }
   // A session's worktrees are folders of its host too, which its panels open.
+  if (record.layerfs && typeof record.layerfs === 'object') {
+    const layer = record.layerfs as { phase?: unknown; cwd?: unknown }
+    if (layer.phase === 'ready' && typeof layer.cwd === 'string')
+      layer.cwd = retargetNonEmptyPath(hostId, layer.cwd)
+  }
   if (record.worktree !== undefined) qualifyWorktree(hostId, record.worktree)
   if (record.agentWorktree !== undefined) qualifyWorktree(hostId, record.agentWorktree)
   for (const key in record) {
@@ -1220,6 +1239,11 @@ export function errorMessage(error: unknown): string {
         ? String((error as { message: unknown }).message)
         : String(error)
   if (UNTRUSTED_IPC_ERROR.test(raw)) return i18n.t('errors.windowRevoked')
+  const reason = (error as { data?: { layerfs?: unknown } } | null)?.data?.layerfs
+  if (reason !== undefined || raw.startsWith('LayerFS: ')) {
+    const code = LAYER_REASONS.find((v) => reason === v || raw === 'LayerFS: ' + v)
+    if (code) return i18n.t(`session:layerfs.reason.${code}`)
+  }
   return raw
 }
 

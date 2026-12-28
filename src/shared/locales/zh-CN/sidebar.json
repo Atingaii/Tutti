@@ -163,7 +163,8 @@
       "showArchived": "显示已归档",
       "worktreeSettings": "工作树设置…",
       "archive": "归档项目…",
-      "remove": "移除项目…"
+      "remove": "移除项目…",
+      "workspaceSettings": "工作区设置…"
     },
     "archivedFinished": "已归档 {{count}} 个已完成会话",
     "archivedFinishedUndo": "撤销",
@@ -856,7 +857,12 @@
     "waitHint": "复制完文件、跑完命令后，智能体才开始工作。",
     "save": "保存",
     "forbidden": "只有这台电脑的主人能在这里改这些设置，除非主人允许已配对的设备使用终端。",
-    "unsupported": "请更新这台电脑上的 Tutti 后再配置工作树设置。"
+    "unsupported": "请更新这台电脑上的 Tutti 后再配置工作树设置。",
+    "workspaceTitle": "{{project}} 的工作区设置",
+    "workspaceDescription": "选择新会话在哪里工作。已创建的会话保持原位置。",
+    "followHost": "跟随主机",
+    "workspaceHint": "新建会话时可临时改选。LayerFS 为实验功能，仅带入 Git 已提交的文件。",
+    "gitOnly": "以下设置仅适用于 Git Worktree"
   },
   "remoteOffer": {
     "text": "你的 {{name}} 也登录了这个账号，要让它用这台电脑吗？",

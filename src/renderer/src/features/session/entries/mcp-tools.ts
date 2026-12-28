@@ -6,7 +6,7 @@ import type session from '@shared/locales/en/session.json'
 import { KETTU_SERVER, mcpCallsOf, type McpCall } from '@shared/mcp-call'
 import { isPluginToolName } from '@shared/plugins'
 import type { ToolEntry } from '@shared/thread'
-import { relativePath } from '@renderer/lib/format'
+import { recordedPath } from './recorded-path'
 import { i18n } from '@renderer/lib/i18n'
 
 type TuttiTool = keyof (typeof session)['kettuTool']
@@ -205,7 +205,7 @@ function targetOf(
   if (typeof target === 'string') return words(args[target])
   if ('path' in target) {
     const path = words(args[target.path])
-    return path && relativePath(path, projectPath)
+    return path && recordedPath(path, projectPath)
   }
   if ('list' in target) {
     const list = args[target.list]

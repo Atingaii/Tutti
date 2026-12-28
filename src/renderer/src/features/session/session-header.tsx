@@ -63,7 +63,7 @@ import {
 import { useBotsStore } from '@renderer/stores/bots'
 import { openBot, openRoutine } from '@renderer/stores/view'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
-import { sessionFolder } from '@renderer/lib/session-folder'
+import { isSavingOrPausing, sessionFolder } from '@renderer/lib/session-folder'
 import { cn } from '@renderer/lib/utils'
 
 /** What the bar's hover highlight glides between, in each of its groups. */
@@ -201,7 +201,10 @@ export const SessionHeader = memo(function SessionHeader({
   const folder = sessionFolder(summary)
   const branchState = useBranchNavigatorState(summary, session, archived, !botWork)
   const workspaceModel = useSessionWorkspaceModel(summary, session)
-  const pr = useGitStore((s) => s.currentPr?.[folder] ?? null)
+  const changingWorkspace = isSavingOrPausing(summary.layerfs)
+  const pr = useGitStore((s) =>
+    folder && !summary.layerfs ? (s.currentPr?.[folder] ?? null) : null,
+  )
   const planEligible = Boolean(session && !archived && summary.origin !== 'subagent' && !botWork)
   const planState = useSessionPlanState(summary.id, session?.status, planEligible)
   const viewersState = useSessionViewers(summary.id, summary.projectPath)
@@ -318,13 +321,18 @@ export const SessionHeader = memo(function SessionHeader({
     }
     // The workspace shows only when it says something: a worktree, several folders, or folders
     // the agent cannot reach. The More menu and the Files pane cover a plain folder.
+    // Saving revokes the working folder temporarily. Keep the panel and its pending action.
     if (
-      workspaceModel &&
-      (workspaceModel.isMultiFolder || workspaceModel.worktreeBranch || workspaceModel.limitedToCwd)
+      changingWorkspace ||
+      (workspaceModel &&
+        (!!summary.layerfs ||
+          workspaceModel.isMultiFolder ||
+          workspaceModel.worktreeBranch ||
+          workspaceModel.limitedToCwd))
     ) {
       list.push({
         id: 'workspace',
-        priority: workspaceModel.limitedToCwd
+        priority: workspaceModel?.limitedToCwd
           ? HEADER_CHIP_PRIORITY.workspaceWarn
           : HEADER_CHIP_PRIORITY.workspace,
         fullWidth: 26,
@@ -339,6 +347,8 @@ export const SessionHeader = memo(function SessionHeader({
     family,
     botWork,
     branchState,
+    summary.layerfs,
+    changingWorkspace,
     workspaceModel,
     pr,
     planState,
@@ -466,7 +476,9 @@ export const SessionHeader = memo(function SessionHeader({
             {family && !family.parent && visibleChipSet.has('family') && (
               <SessionFamilyMenu family={family} variant="chip" />
             )}
-            {visibleChipSet.has('pr') && <PrBarChip projectPath={folder} sessionId={summary.id} />}
+            {visibleChipSet.has('pr') && folder && (
+              <PrBarChip projectPath={folder} sessionId={summary.id} />
+            )}
             {!botWork && visibleChipSet.has('branch') && (
               <BranchNavigator
                 summary={summary}
@@ -508,7 +520,7 @@ export const SessionHeader = memo(function SessionHeader({
           <span aria-hidden className="ks-header-sep" />
         </>
       )}
-      {workspaceModel && !visibleChipSet.has('workspace') && (
+      {(workspaceModel || changingWorkspace) && !visibleChipSet.has('workspace') && (
         <SessionWorkspacePopover
           summary={summary}
           model={workspaceModel}

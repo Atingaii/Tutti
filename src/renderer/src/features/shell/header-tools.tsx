@@ -1,7 +1,9 @@
+import { LayerDialog } from '@renderer/features/session/layer-dialog'
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { IconSvgElement } from '@hugeicons/react'
 import {
   ArrowDown01Icon,
+  Layers01Icon,
   Cancel01Icon,
   MoreHorizontalIcon,
   SidebarRightIcon,
@@ -13,6 +15,7 @@ import type { SessionView } from '@shared/thread'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
 import { GlideHighlight } from '@renderer/components/glide-highlight'
@@ -430,8 +433,9 @@ export function SessionMoreMenu({
   trigger?: 'tool' | 'title'
   scripts?: { model: SessionWorkspaceModel; onManage: () => void }
 }) {
-  const { t } = useTranslation('sidebar')
+  const { t } = useTranslation(['sidebar', 'session'])
   const [deleting, setDeleting] = useState(false)
+  const [managing, setManaging] = useState(false)
   return (
     <>
       <DropdownMenu onOpenChangeComplete={menu?.onOpenChangeComplete}>
@@ -464,6 +468,12 @@ export function SessionMoreMenu({
           onKeyDown={(event) => runSessionMenuAccelerator(event, isMac)}
         >
           <SessionMenuHeader summary={summary} session={session} />
+          {summary.layerfs && summary.origin !== 'subagent' && (
+            <DropdownMenuItem onClick={() => setManaging(true)}>
+              <PaneIcon icon={Layers01Icon} size={16} />
+              LayerFS · {t('session:layerfs.manage')}
+            </DropdownMenuItem>
+          )}
           <SessionMenuItems
             summary={summary}
             place="more"
@@ -474,6 +484,9 @@ export function SessionMoreMenu({
           />
         </DropdownMenuContent>
       </DropdownMenu>
+      {managing && summary.layerfs && (
+        <LayerDialog summary={summary} open onOpenChange={setManaging} />
+      )}
       <DeleteSessionDialog
         sessionId={summary.id}
         title={sessionTitle(summary)}

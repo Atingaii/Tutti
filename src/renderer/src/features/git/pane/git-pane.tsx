@@ -90,14 +90,19 @@ export default function GitPane({ panel, projectPath }: { panel: string; project
 
   const ownerProject = useMemo(
     () =>
-      findProjectForRepoPath(
-        projects,
-        taskWorktree ? (session?.projectOwner ?? session?.projectPath ?? projectPath) : projectPath,
-        projectOwner,
-      ),
+      session?.layerfs
+        ? undefined
+        : findProjectForRepoPath(
+            projects,
+            taskWorktree
+              ? (session?.projectOwner ?? session?.projectPath ?? projectPath)
+              : projectPath,
+            projectOwner,
+          ),
     [
       projects,
       taskWorktree,
+      session?.layerfs,
       session?.projectOwner,
       session?.projectPath,
       projectPath,

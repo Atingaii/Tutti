@@ -318,6 +318,17 @@ describe('adding the agents the first start found', () => {
 })
 
 describe('where worktrees go', () => {
+  it('retains a LayerFS preference across restart and host settings exchange', async () => {
+    await save({ version: 1, git: { newSessionWorkspace: 'layerfs' } })
+    const settings = (await SettingsStore.load(dir)).get()
+    expect(settings.git.newSessionWorkspace).toBe('layerfs')
+    const patch = { git: { newSessionWorkspace: 'layerfs' } }
+    expect(validateSettingsPatch(patch)).toEqual(patch)
+    const remote = withHostSettings(DEFAULT_SETTINGS, hostSettingsPart(settings))
+    expect(remote.git.newSessionWorkspace).toBe('layerfs')
+    expect(CATALOG['git.new-session-workspace'].patch?.('layerfs', settings, null)).toEqual(patch)
+  })
+
   it('puts them beside each project until a folder is chosen', async () => {
     const store = await SettingsStore.load(dir)
     expect(store.get().git.worktreeRoot).toBeNull()

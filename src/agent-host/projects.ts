@@ -36,6 +36,7 @@ import {
 } from '@shared/project-icon'
 import { validateProjectScripts, type ProjectScript } from '@shared/project-scripts'
 import { DEFAULT_WORKTREE_SETTINGS, type ProjectWorktreeSettings } from '@shared/git'
+import { isWorkspaceOverride } from '@shared/worktree-workspace'
 import type { Platform } from '@shared/platform'
 import { invalidParams, notFound } from './errors'
 import type { Exec } from './git/exec'
@@ -345,8 +346,7 @@ export class Projects {
       ...(record.scripts && record.scripts.length > 0
         ? { scripts: record.scripts.map((script) => ({ ...script })) }
         : {}),
-      ...(record.worktree?.defaultWorkspace === 'local' ||
-      record.worktree?.defaultWorkspace === 'worktree'
+      ...(isWorkspaceOverride(record.worktree?.defaultWorkspace)
         ? { worktreeDefault: record.worktree.defaultWorkspace }
         : {}),
       ...this.repositoryField(record),
@@ -1257,9 +1257,7 @@ export class Projects {
         : Array.isArray(stored.repositories)
           ? { repositories: [...stored.repositories] }
           : {}),
-      ...(storedDefault === 'local' || storedDefault === 'worktree'
-        ? { defaultWorkspace: storedDefault }
-        : {}),
+      ...(isWorkspaceOverride(storedDefault) ? { defaultWorkspace: storedDefault } : {}),
     }
   }
 
@@ -1276,7 +1274,7 @@ export class Projects {
     if (settings.repositories !== undefined) {
       differs.repositories = settings.repositories === 'all' ? 'all' : [...settings.repositories]
     }
-    if (settings.defaultWorkspace === 'local' || settings.defaultWorkspace === 'worktree') {
+    if (isWorkspaceOverride(settings.defaultWorkspace)) {
       differs.defaultWorkspace = settings.defaultWorkspace
     }
     if (Object.keys(differs).length > 0) record.worktree = differs

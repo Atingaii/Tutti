@@ -254,6 +254,8 @@ import {
   type UserContent,
 } from '@shared/thread'
 import { FORM_FIELDS, FORM_KEY_CHARS } from './elicitation'
+import { layerId } from './layerfs/failure'
+import { layerValidators } from './layerfs/validate'
 import { invalidParams } from './errors'
 import { names as roleToolNames } from './commands/format'
 import { ROLE_FILE_BYTES } from './roles/format'
@@ -2895,6 +2897,20 @@ export function createValidators(platform: Platform): Validators {
   }
 
   return {
+    ...layerValidators(
+      (o) => absolutePath(o, 'projectPath', platform),
+      (o) => ({
+        requestId: sendId(o),
+        agentId: agentId(o),
+        ...(o.prompt === undefined ? {} : { prompt: promptContent(o.prompt) }),
+        ...(o.options === undefined ? {} : { options: configValues(o.options) }),
+        ...(o.provider === undefined
+          ? {}
+          : { provider: validateOptionalSessionProvider(o.provider) }),
+        ...(o.role === undefined ? {} : { role: optionalString(o, 'role', ID_CHARS) }),
+        ...(o.language === undefined ? {} : { language: optionalLanguageTag(o) }),
+      }),
+    ),
     'agents.list': none,
     'agents.check': (params) => {
       const o = params === undefined || params === null ? {} : fields(params)
@@ -4109,6 +4125,8 @@ export function createValidators(platform: Platform): Validators {
     },
     'sessions.create': (params) => {
       const o = fields(params)
+      if ('layerfs' in o || 'intentId' in o || 'baseOid' in o || 'layerBinding' in o)
+        throw invalidParams('Use sessions.createLayerfs')
       const parentId = optionalString(o, 'parentId', ID_CHARS)
       const preparedId = optionalString(o, 'preparedId', ID_CHARS)
       const role = optionalString(o, 'role', ID_CHARS)
@@ -4901,6 +4919,9 @@ export function createValidators(platform: Platform): Validators {
     'sessions.contextEstimates': session,
     'sessions.queue': (params) => {
       const o = fields(params)
+      if (o.layerToken !== undefined && (!layerId(o.layerToken) || o.requestId === undefined)) {
+        throw invalidParams('Invalid workspace selection')
+      }
       if (o.comments !== undefined && !isQueuedComments(o.comments)) {
         throw invalidParams(
           `comments must be a count from 1 and a text of 1 to ${QUEUED_COMMENTS_TEXT} characters`,
@@ -4908,6 +4929,7 @@ export function createValidators(platform: Platform): Validators {
       }
       const language = optionalLanguageTag(o)
       return {
+        ...(o.layerToken !== undefined ? { layerToken: o.layerToken } : {}),
         ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
         sessionId: sessionId(o),
         content: promptContent(o.content),

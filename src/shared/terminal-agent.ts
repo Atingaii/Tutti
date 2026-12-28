@@ -18,6 +18,8 @@ export type TerminalToolName = (typeof TERMINAL_TOOL_NAMES)[number]
 
 /** What the agent host asks of the terminal host for one tool call. */
 export type TerminalCall =
+  // Status inspects a published folder. Saving and unmounting require its prior revocation.
+  | { kind: 'workspaceIdle'; sessionId: string; folder: string; inspect?: true }
   | {
       kind: 'run'
       sessionId: string

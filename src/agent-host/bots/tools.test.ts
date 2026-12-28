@@ -397,6 +397,67 @@ describe('owner-only Bot coordination', () => {
     expect(items).toHaveBeenCalledWith('bot-dev-1', proposal, caller.sessionId)
   })
 
+  it('limits workspace change queries to coordinated personal owners with a task grant', async () => {
+    const name = 'query_workspace_changes'
+    const { caller, deps } = createHarness(makeBotView({ mainSessionId: 'sess-user-1' }))
+    const coordination = vi.fn<NonNullable<BotToolsDeps['coordination']>>(() => ({ enabled: true }))
+    const queryWorkspaceChanges = vi.fn(async () => ({
+      complete: true,
+      events: [{ path: 'src/change.ts' }],
+    }))
+    const tools = new BotTools({
+      ...deps,
+      coordination,
+      queryWorkspaceChanges,
+      botIdOfSession: () => 'bot-dev-1',
+    })
+    const role = {
+      origin: 'bot_main' as const,
+      isDerived: false,
+      coordination: true,
+      workspaceChanges: true,
+    }
+    const available = (r: typeof role) => botToolsForRole(r).some((tool) => tool.name === name)
+    expect(available(role)).toBe(true)
+    expect(available({ ...role, workspaceChanges: false })).toBe(false)
+    expect(available({ ...role, isDerived: true })).toBe(false)
+    const args = { requestId: 'req-1', paths: ['src'] }
+    for (const input of [
+      {},
+      { ...args, source: 'other' },
+      { ...args, paths: ['../a'] },
+      { ...args, paths: ['.ssh'] },
+      { ...args, write: true },
+    ]) {
+      expect((await tools.call(caller, name, input)).isError).toBe(true)
+    }
+    expect((await tools.call({ ...caller, subagent: true }, name, args)).isError).toBe(true)
+    expect(
+      (
+        await tools.call(
+          { ...caller, external: { starterId: 'e', label: 'external', transport: 'bridge' } },
+          name,
+          args,
+        )
+      ).isError,
+    ).toBe(true)
+    expect(queryWorkspaceChanges).not.toHaveBeenCalled()
+    expect(JSON.stringify(await tools.call(caller, name, args))).toContain('src/change.ts')
+    expect(queryWorkspaceChanges).toHaveBeenCalledWith(
+      caller.sessionId,
+      'req-1',
+      ['src'],
+      undefined,
+    )
+    queryWorkspaceChanges.mockImplementationOnce(async () => {
+      coordination.mockReturnValue(null)
+      return { complete: true, events: [{ path: 'private.ts' }] }
+    })
+    const denied = await tools.call(caller, name, args)
+    expect(denied.isError).toBe(true)
+    expect(JSON.stringify(denied)).not.toContain('private.ts')
+  })
+
   it('rejects subagents and external callers even with a main session id, and rechecks access before returning results', async () => {
     const { tools, caller, coordination, reviewWork, items } = setup()
     for (const context of [

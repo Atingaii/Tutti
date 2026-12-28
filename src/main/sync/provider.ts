@@ -803,6 +803,17 @@ function setNestedValue(root: Record<string, unknown>, dottedKey: string, value:
   current[parts[parts.length - 1]!] = cloneJson(value)
 }
 
+export function isPortableSetting(
+  key: string,
+  value: unknown,
+  current?: Record<string, unknown>,
+): boolean {
+  if (!PORTABLE_SETTINGS_SET.has(key) || value === undefined) return false
+  // Only the execution host opts into LayerFS. Ordinary workspace preferences still sync.
+  if (key !== 'git.newSessionWorkspace') return true
+  return value !== 'layerfs' && (!current || getNestedValue(current, key) !== 'layerfs')
+}
+
 /**
  * 严格按白名单从 `SettingsFile` 中提取可跨机移植的偏好设置，自动剥离窗口坐标、本机路径、
  * 代理、直连端口、本地模式开关、开机自启、诊断状态及本机添加 Agent 的随机 ID。
@@ -815,7 +826,7 @@ export function extractPortableSettings(
 
   for (const key of PORTABLE_SETTINGS_KEYS) {
     const raw = getNestedValue(settings, key)
-    if (raw === undefined) continue
+    if (!isPortableSetting(key, raw)) continue
 
     if (key === 'general.defaultAgent') {
       if (raw === null) {
@@ -873,7 +884,7 @@ export function applyPortableSettings<T extends Record<string, unknown>>(
 ): T {
   const next = cloneJson(currentSettings)
   for (const [key, value] of Object.entries(portable)) {
-    if (!PORTABLE_SETTINGS_SET.has(key) || value === undefined) continue
+    if (!isPortableSetting(key, value, currentSettings)) continue
     setNestedValue(next, key, value)
   }
   return next

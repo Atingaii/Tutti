@@ -63,6 +63,14 @@ You can draft a task and adjust browser preferences before connecting a computer
 - **External logs** can be imported per computer in **Settings → Usage**. Expand the list to see Claude Code, Codex, OpenCode, Pi, Google Antigravity, Grok, ZCode, CodeBuddy Code, Qoder CLI, MiniMax Code and DeepSeek Harness. Tutti imports usage metadata and skips entries that report only credits. Conversation text stays out of the usage database.
 - **Project settings** can load hooks and MCP servers that run commands as your Linux user. Review project configuration permissions before opening an unfamiliar repository.
 
+## Try a separate project folder
+
+On a [host with the experiment enabled](./CONTRIBUTING.md#try-layerfs-on-a-linux-test-host), start a project session and pick **LayerFS** in **Where the session works**. Select **Verify environment** when prompted. Each session starts from a Git commit. Uncommitted edits stay in your original folder. Choose **Local** or **New worktree** to switch back for the next session. To use LayerFS regularly, set it for one project in **Workspace settings** or for this computer in **Settings → Developer tools**. Existing sessions keep their folders.
+
+- In **Manage workspace**, use **Save files** for a checkpoint, including ignored files. Close terminals and pause to unmount. Resume the same session or choose **Start from here** on a checkpoint to work separately.
+- Use Git to commit what you want to bring back. Check the file list and create a local review branch in the original repository. Your current branch stays open. Tutti leaves merging and pushing to you.
+- **Shared changes** lets another session on the same computer follow selected paths. You control access to file contents and to the entire snapshot separately. A personal Bot can review a linked task's changes. Agents keep their usual system permissions.
+
 ## Find a session
 
 Use **Ctrl+K** (**Cmd+K** on Mac) to search the computers shown in this window. Try `in:title installer agent:codex` for a title or `in:messages timeout model:gpt-6` for a message. A title search skips the conversation index. Select **Include archived** to look in archived sessions too.

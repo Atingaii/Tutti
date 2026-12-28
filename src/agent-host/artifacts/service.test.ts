@@ -1344,6 +1344,47 @@ describe('per-grant built-in plan and hidden-marker suggestions (#3185)', () => 
   })
 })
 
+describe('session working folders at the MCP gateway', () => {
+  it('uses the remounted folder and never substitutes the project during a pause', async () => {
+    let folder: string | null = '/view/first'
+    const roots: string[] = []
+    const service = new ArtifactService({
+      log: () => {},
+      plan: {},
+      sessions: {},
+      sessionProject: () => '/repo',
+      sessionFolder: () => folder,
+      libraryServer: () => ({ id: 'example', name: 'fixture' }),
+      router: {
+        forget: () => {},
+        tools: async () => [{ name: 'pwd', inputSchema: { type: 'object' } }],
+        call: async (_server: unknown, caller: { folder: string }) => {
+          roots.push(caller.folder)
+          return { content: [{ type: 'text', text: caller.folder }] }
+        },
+      },
+    } as unknown as ArtifactServiceDeps)
+    services.push(service)
+    await service.start()
+    service.routerAccess('s1', '/repo', null)!.gate(['example'])
+    const run = () =>
+      answer<CallToolResult>(
+        service,
+        'tools/call',
+        { name: GATEWAY_TOOL, arguments: { server: 'fixture', tool: 'pwd', arguments: {} } },
+        true,
+      )
+
+    expect(texts((await run()).result!)).toBe('/view/first')
+    folder = null
+    expect((await run()).error).toBeDefined()
+    expect(roots).toEqual(['/view/first'])
+    folder = '/view/resumed'
+    expect(texts((await run()).result!)).toBe('/view/resumed')
+    expect(roots).toEqual(['/view/first', '/view/resumed'])
+  })
+})
+
 describe('structuredContent text fallback through call_kettu_tool', () => {
   it('appends serialized structuredContent text when a gated server returns empty content', async () => {
     const gatedTool: Tool = {

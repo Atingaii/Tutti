@@ -7,6 +7,7 @@
 
 import { createHash } from 'node:crypto'
 import path from 'node:path'
+import { sortKeys } from '@shared/sort-keys'
 import { runOf, type MarketServer } from '@shared/marketplace'
 import type {
   McpToolChanges,
@@ -94,16 +95,6 @@ export function trustedSource(server: MarketServer): boolean {
 /** JSON with every object's keys in order, so key order never reads as a change. */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(sortKeys(value))
-}
-
-function sortKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortKeys)
-  if (!isRecord(value)) return value
-  const out: Record<string, unknown> = {}
-  for (const key of Object.keys(value).sort()) {
-    if (value[key] !== undefined) out[key] = sortKeys(value[key])
-  }
-  return out
 }
 
 // 仅匹配官方 JSON Schema 规范 URI，避免任意文本或提示词注入藏入 $schema 绕过摘要校验。

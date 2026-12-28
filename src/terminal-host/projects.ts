@@ -1,4 +1,5 @@
-import { realpath } from 'node:fs/promises'
+import { mountIdentity, type LayerTerminalRoots } from '@shared/layerfs-mount'
+import { realpath, readFile } from 'node:fs/promises'
 import { posix, win32 } from 'node:path'
 import type { Platform } from '@shared/platform'
 
@@ -28,6 +29,38 @@ interface ProjectTable {
  * compared after `path.resolve` and `realpath`, never as raw strings.
  */
 export class ProjectRegistry {
+  private layerRoot?: string
+  private mounts = new Map<string, string>()
+  private sessions = new Map<string, string | null>()
+
+  managed(path: string): boolean {
+    return !!this.layerRoot && (path === this.layerRoot || path.startsWith(this.layerRoot + '/'))
+  }
+  managedSession(id: string | null | undefined): boolean {
+    return !!id && this.sessions.has(id)
+  }
+  revoked(path: string): boolean {
+    return this.managed(path) && !this.mounts.has(path)
+  }
+  mountedFor(path: string, session: string): boolean {
+    return this.managed(path) && this.mounts.has(path) && this.sessions.get(session) === path
+  }
+  compatible(path: string, session: string | null | undefined): boolean {
+    return !this.managedSession(session) || this.sessions.get(session!) === path
+  }
+
+  async allowSpawn(path: string, session: string | null | undefined) {
+    if (!this.compatible(path, session)) return false
+    if (!this.managed(path)) return true
+    const expected = this.mounts.get(path)
+    if (!expected) return false
+    const table = await readFile('/proc/self/mountinfo', 'utf8').catch(() => '')
+    return (
+      mountIdentity(table, path, process.getuid?.() ?? 0) === expected &&
+      this.mounts.get(path) === expected
+    )
+  }
+
   private known: ProjectTable = { matches: new Map(), pending: 0, waiters: new Set() }
 
   constructor(
@@ -35,7 +68,10 @@ export class ProjectRegistry {
     private readonly canonicalize: Canonicalize = nativeRealpath,
   ) {}
 
-  set(paths: string[]): void {
+  set(paths: string[], layers?: LayerTerminalRoots): void {
+    if (layers) this.layerRoot = layers.root
+    this.mounts = new Map(layers?.mounts.map((m) => [m.cwd, m.identity]))
+    this.sessions = new Map(layers?.sessions)
     const resolve = this.platform === 'win32' ? win32.resolve : posix.resolve
     const previous = this.known
     const known: ProjectTable = { matches: new Map(), pending: paths.length, waiters: new Set() }
@@ -43,7 +79,7 @@ export class ProjectRegistry {
     for (const wake of previous.waiters) wake()
     for (const [index, projectPath] of paths.entries()) {
       void this.realpath(resolve(projectPath)).then((cwd) => {
-        if (cwd !== null) {
+        if (cwd !== null && (!this.managed(cwd) || (cwd === projectPath && this.mounts.has(cwd)))) {
           const key = pathKey(cwd, this.platform)
           if (index > (known.matches.get(key)?.index ?? -1)) {
             known.matches.set(key, { project: { projectPath, cwd }, index })

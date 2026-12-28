@@ -292,7 +292,9 @@ export function BoardContent({
       : boardGit.mode === 'multi'
         ? ((boardGit.activeRepoRoot ? gitCurrentPrMap[boardGit.activeRepoRoot] : null) ??
           (workFolder ? gitCurrentPrMap[workFolder] : null) ??
-          (summary?.projectPath ? gitCurrentPrMap[summary.projectPath] : null) ??
+          (!summary?.layerfs && summary?.projectPath
+            ? gitCurrentPrMap[summary.projectPath]
+            : null) ??
           null)
         : null
   // 仅订阅当前会话所属主机的 Git 缓存，避免其他主机状态变动带动当前看板重渲染。
@@ -335,7 +337,7 @@ export function BoardContent({
     [orderedTasks],
   )
   const sessionHarness = summary && isAgentId(summary.agentId) ? harnessOf(summary.agentId) : null
-  const projectFolder = workFolder ?? summary?.projectPath ?? ''
+  const projectFolder = workFolder ?? ''
   const history = useCommandHistory(sessionId, hostId)
   const sessionCommandRuns = useMemo(
     () =>

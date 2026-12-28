@@ -332,6 +332,39 @@ async function setup(
 }
 
 describe('workspace admission', () => {
+  it('assigns a shared LayerFS owner only to current workspace browser ports', async () => {
+    const t = await setup()
+    const key = await generateKeyPair()
+    const workspaceOwner = '2'.repeat(64)
+    await t.devices.add({
+      publicKey: base64(key.publicKey),
+      name: 'Browser',
+      kind: 'web',
+      platform: 'web',
+      model: '',
+    })
+    const connect = async (features: string[], deviceKey = key) => {
+      const [transport, hostEnd] = memoryTransports()
+      t.server.accept(hostEnd, 'relay')
+      const client = await connectDevice({
+        transport,
+        hostKey: t.hostKey.publicKey,
+        key: deviceKey,
+        hello: { features },
+      })
+      expect(await client.first).toMatchObject({ type: 'welcome' })
+      await client.close()
+      return t.agentPorts.at(-1)!.device
+    }
+    const feature = ['layerfs-v1']
+    expect(await connect(feature)).not.toHaveProperty('workspaceOwner')
+    t.server.options.workspaceAccess = () => true
+    t.server.options.workspaceOwner = workspaceOwner
+    expect(await connect([])).not.toHaveProperty('workspaceOwner')
+    expect(await connect(feature, t.phoneKey)).not.toHaveProperty('workspaceOwner')
+    expect(await connect(feature)).toMatchObject({ layerfsV1: true, workspaceOwner })
+  })
+
   it('refuses port services on an authenticated relay lane even after a new registration', async () => {
     const t = await setup()
     t.server.options.workspaceAccess = () => true

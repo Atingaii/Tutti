@@ -193,7 +193,7 @@ function sameItem(a: Item, b: Item): boolean {
 interface ThreadItemProps {
   item: Item
   sessionId: string
-  projectPath: string
+  projectPath: string | null
   agentName: string
   spacingClass: string
   replyKey: string | null
@@ -351,7 +351,7 @@ const ThreadItem = memo(function ThreadItem({
           sessionId={sessionId}
           entryIds={item.ids}
           signature={item.signature}
-          projectPath={projectPath}
+          projectPath={projectPath ?? ''}
           agentName={agentName}
           latest={isLatestRun}
         />
@@ -361,14 +361,14 @@ const ThreadItem = memo(function ThreadItem({
           itemKey={item.key}
           entryIds={item.ids}
           childrenItems={item.items}
-          projectPath={projectPath}
+          projectPath={projectPath ?? ''}
           agentName={agentName}
         />
       ) : item.type === 'group' ? (
         <ToolGroup
           sessionId={sessionId}
           entryIds={item.ids}
-          projectPath={projectPath}
+          projectPath={projectPath ?? ''}
           agentName={agentName}
         />
       ) : (
@@ -376,7 +376,7 @@ const ThreadItem = memo(function ThreadItem({
           sessionId={sessionId}
           entryId={item.id}
           endId={item.endId}
-          projectPath={projectPath}
+          projectPath={projectPath ?? ''}
           agentName={agentName}
         />
       )}
@@ -693,7 +693,7 @@ export const Thread = memo(function Thread({
   locked = false,
 }: {
   sessionId: string
-  projectPath: string
+  projectPath: string | null
   agentName: string
   /** A turn is running. */
   working: boolean

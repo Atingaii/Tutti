@@ -373,6 +373,7 @@ export interface SessionToolsDeps {
   /** Whether `callerId` is a personal owner-direct `bot_main` conversation (not external channel/webhook/work). */
   isOwnerDirectBot?(sessionId: string): boolean
   coordination?(sessionId: string): BotCoordination | null
+  hasWorkspaceChanges?(sessionId: string): boolean
   followUpInstructions?(
     caller: string,
     hostId: string | null,

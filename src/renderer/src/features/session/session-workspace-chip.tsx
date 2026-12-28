@@ -1,6 +1,9 @@
+import { LayerPanel } from './layer-dialog'
+import { layerLabel } from '@renderer/lib/layer-launch'
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
@@ -58,6 +61,7 @@ import {
   type WorkspaceOpenTarget,
 } from '@renderer/lib/workspace-popover'
 import { useProjectsStore } from '@renderer/stores/projects'
+import { useTerminalsStore } from '@renderer/stores/terminals'
 import { runProjectScriptInTerminal, SCRIPT_ICON_GLYPH } from './project-scripts'
 import { useSessionWorkspaceModel, type SessionWorkspaceModel } from './session-header-hooks'
 import { TurnDots } from './turn-dots'
@@ -95,6 +99,16 @@ function ExternalAppIcon({ app, size = 14 }: { app: EditorApp; size?: number }) 
   )
 }
 
+function terminalInput(element: Element | null, sessionId: string) {
+  if (!(element instanceof HTMLTextAreaElement) || element.disabled || element.readOnly) return null
+  const id = element.closest<HTMLElement>('[data-terminal-input]')?.dataset.terminalInput
+  if (!id) return null
+  const { byId, controls, connection } = useTerminalsStore.getState()
+  if (connection !== 'connected' || byId[id]?.sessionId !== sessionId) return null
+  if (controls[id] && controls[id].kind !== 'you') return null
+  return element
+}
+
 /**
  * 会话顶栏紧凑工作区入口芯片：
  * 整合「在 ... 中打开」（文件管理器 / 编辑器 / 外部终端）、「项目级自定义一键脚本」与多目录授权详情，
@@ -118,33 +132,67 @@ export function SessionWorkspaceChip({
   const [localOpen, setLocalOpen] = useState(false)
   const open = controlledOpen ?? localOpen
   const setOpen = onOpenChange ?? setLocalOpen
+  const origin = useRef<HTMLTextAreaElement | null>(null)
+  const escaped = useRef(false)
   const resolved = useSessionWorkspaceModel(summary, session, providedModel === undefined)
   const model = providedModel !== undefined ? providedModel : resolved
 
-  if (!model) return null
+  if (!model && !summary.layerfs) return null
 
-  const chipLabel = model.isMultiFolder
-    ? t('workspace.chip', { name: model.cwdName, count: model.otherCount })
-    : model.cwdName
+  const returnFocus = () => {
+    const active = document.activeElement
+    if (
+      active &&
+      active !== document.body &&
+      !active.closest('[data-session-workspace-popover], [data-session-workspace]')
+    )
+      return false
+    const previous = origin.current
+    if (!escaped.current || !previous?.isConnected || summary.layerfs?.phase !== 'ready')
+      return true
+    const input = terminalInput(previous, summary.id)
+    return input?.getClientRects().length ? input : true
+  }
+
+  const chipLabel = summary.layerfs
+    ? 'LayerFS · ' + layerLabel(summary.layerfs)
+    : model?.isMultiFolder
+      ? t('workspace.chip', { name: model.cwdName, count: model.otherCount })
+      : model?.cwdName
   const chipHint = [
-    `${chipLabel} · ${model.cwdLocation}`,
-    model.worktreeBranch ? t('worktree.inWorktree', { branch: model.worktreeBranch }) : null,
-    model.limitedToCwd ? t('workspace.cwdOnlyHint', { agent: model.agentLabel }) : null,
+    chipLabel,
+    model?.cwdLocation,
+    model?.worktreeBranch ? t('worktree.inWorktree', { branch: model.worktreeBranch }) : null,
+    model?.limitedToCwd ? t('workspace.cwdOnlyHint', { agent: model.agentLabel }) : null,
   ]
     .filter(Boolean)
     .join(' · ')
 
   // One icon says which: folders the agent cannot reach, a worktree, or several folders.
-  const chipIcon = model.limitedToCwd
-    ? Alert02Icon
-    : model.worktreeBranch
-      ? WORKTREE_ICON
-      : model.isMultiFolder
-        ? Layers01Icon
-        : Folder01Icon
+  const chipIcon = summary.layerfs
+    ? Layers01Icon
+    : model?.limitedToCwd
+      ? Alert02Icon
+      : model?.worktreeBranch
+        ? WORKTREE_ICON
+        : model?.isMultiFolder
+          ? Layers01Icon
+          : Folder01Icon
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next, details) => {
+        escaped.current = !next && details?.reason === 'escape-key'
+        if (escaped.current && origin.current) {
+          // Move focus before removing the button. The popup otherwise recaptures
+          // keystrokes until its exit animation finishes.
+          const target = returnFocus()
+          if (target instanceof HTMLTextAreaElement) target.focus({ preventScroll: true })
+        }
+        setOpen(next)
+      }}
+    >
       <Tooltip>
         <TooltipTrigger
           render={
@@ -153,11 +201,24 @@ export function SessionWorkspaceChip({
                 <button
                   type="button"
                   data-session-workspace=""
-                  data-workspace-limited={model.limitedToCwd ? '' : undefined}
+                  onPointerDownCapture={(event) => {
+                    // The trigger takes focus on mouse down, before the popover opens.
+                    origin.current =
+                      summary.layerfs?.phase === 'ready' &&
+                      !open &&
+                      event.pointerType === 'mouse' &&
+                      event.button === 0
+                        ? terminalInput(document.activeElement, summary.id)
+                        : null
+                  }}
+                  onKeyDownCapture={() => {
+                    origin.current = null
+                  }}
+                  data-workspace-limited={model?.limitedToCwd ? '' : undefined}
                   aria-label={chipHint}
                   className={cn(
                     'ks-chip ks-chip--icon ks-workspace-chip app-region-no-drag',
-                    model.limitedToCwd && 'ks-chip--warn',
+                    model?.limitedToCwd && 'ks-chip--warn',
                   )}
                 />
               }
@@ -173,6 +234,15 @@ export function SessionWorkspaceChip({
         sideOffset={6}
         className="ks-workspace-pop w-84 gap-0 p-0"
         data-session-workspace-popover=""
+        finalFocus={
+          summary.layerfs
+            ? () => {
+                const target = returnFocus()
+                origin.current = null
+                return target
+              }
+            : undefined
+        }
       >
         {open && (
           <SessionWorkspacePopoverContent
@@ -195,7 +265,7 @@ export function SessionWorkspacePopover({
   anchor,
 }: {
   summary: SessionSummary
-  model: SessionWorkspaceModel
+  model: SessionWorkspaceModel | null
   open: boolean
   onOpenChange: (open: boolean) => void
   anchor: RefObject<Element | null>
@@ -230,7 +300,22 @@ interface ScriptEditorState {
 }
 
 /** 工作区弹出面板主体，供顶栏工作区芯片与 `+N` 溢出菜单子视图复用。 */
-export function SessionWorkspacePopoverContent({
+export function SessionWorkspacePopoverContent(props: {
+  model: SessionWorkspaceModel | null
+  summary?: SessionSummary
+  showHeader?: boolean
+  onClose?: () => void
+}) {
+  const tools = props.model && <FolderTools {...props} model={props.model} />
+  if (!props.summary?.layerfs) return tools
+  return (
+    <LayerPanel summary={props.summary} onClose={props.onClose}>
+      {tools}
+    </LayerPanel>
+  )
+}
+
+function FolderTools({
   model,
   summary,
   showHeader = true,

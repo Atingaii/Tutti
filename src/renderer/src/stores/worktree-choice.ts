@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { branchProblem, fillBranchTemplate } from '@shared/branch-name'
-import type { WorkspaceWhere } from '@shared/worktree-workspace'
+import type { SessionWorkspaceWhere } from '@shared/workspace-target'
 
 // New session's workspace choice (Local vs New worktree), branch base, and custom branch slug.
 // Per-project remembered choices stay in localStorage under `worktree-choice` for the `remember`
@@ -8,7 +8,12 @@ import type { WorkspaceWhere } from '@shared/worktree-workspace'
 
 const KEY = 'worktree-choice'
 
-type Where = WorkspaceWhere
+type Where = SessionWorkspaceWhere
+const TARGET_KEY = 'session-workspace-choice.v1'
+
+export function rememberedKey(host: string, path: string) {
+  return JSON.stringify([host, path])
+}
 
 interface WorktreeChoiceStore {
   /** Each project's remembered choice in localStorage (used when global policy is 'remember'). */
@@ -29,13 +34,14 @@ interface WorktreeChoiceStore {
   defaultRepositories: Record<string, 'all' | string[] | undefined>
 }
 
-function load(): Record<string, Where> {
+function load(key: string): Record<string, Where> {
   try {
-    const parsed = JSON.parse(localStorage.getItem(KEY) ?? '{}') as unknown
+    const parsed = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown
     if (typeof parsed !== 'object' || parsed === null) return {}
     return Object.fromEntries(
       Object.entries(parsed).filter(
-        (entry): entry is [string, Where] => entry[1] === 'local' || entry[1] === 'worktree',
+        (entry): entry is [string, Where] =>
+          entry[1] === 'local' || entry[1] === 'worktree' || entry[1] === 'layerfs',
       ),
     )
   } catch {
@@ -44,7 +50,7 @@ function load(): Record<string, Where> {
 }
 
 export const useWorktreeChoice = create<WorktreeChoiceStore>(() => ({
-  remembered: load(),
+  remembered: { ...load(KEY), ...load(TARGET_KEY) },
   manual: {},
   base: {},
   slug: null,
@@ -61,16 +67,18 @@ export const useWorktreeChoice = create<WorktreeChoiceStore>(() => ({
 export function chooseWhere(
   projectPath: string,
   where: Where,
-  options?: { remember?: boolean },
+  options?: { remember?: boolean; host?: string },
 ): void {
   const persist = options?.remember === true
+  const key = options?.host ? rememberedKey(options.host, projectPath) : projectPath
   useWorktreeChoice.setState((s) => ({
     manual: { ...s.manual, [projectPath]: where },
-    ...(persist ? { remembered: { ...s.remembered, [projectPath]: where } } : {}),
+    ...(persist ? { remembered: { ...s.remembered, [key]: where } } : {}),
   }))
   if (persist) {
     try {
-      localStorage.setItem(KEY, JSON.stringify(useWorktreeChoice.getState().remembered))
+      const target = options?.host ? TARGET_KEY : KEY
+      localStorage.setItem(target, JSON.stringify({ ...load(target), [key]: where }))
     } catch {
       // Kept in memory for this window.
     }

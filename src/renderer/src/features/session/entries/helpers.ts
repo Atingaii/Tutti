@@ -17,7 +17,7 @@ import {
   type ToolEntry,
   type ToolKind,
 } from '@shared/thread'
-import { basename, duration, relativePath } from '@renderer/lib/format'
+import { basename, duration } from '@renderer/lib/format'
 import { errorCode, host } from '@renderer/lib/host'
 import { i18n } from '@renderer/lib/i18n'
 import { usePluginRefsStore } from '@renderer/stores/plugin-refs'
@@ -26,6 +26,7 @@ import { useTerminalsStore } from '@renderer/stores/terminals'
 import { nameHints } from '../project-names'
 import { agyLabel, type AgentSessionName } from './agy-tools'
 import { mcpLabel, type CallNames } from './mcp-tools'
+import { recordedPath } from './recorded-path'
 import { drawingOfEntry, drawingStatus, entryPictures } from './row-pictures'
 import { commandOutput, extractCommandContent } from './shell'
 import { stopReasonText } from './turn-end'
@@ -108,7 +109,7 @@ export function toolLabel(
   if (fileKind && location) {
     return {
       verb: i18n.t(`${verbs}.${fileKind}`),
-      target: relativePath(location, projectPath),
+      target: recordedPath(location, projectPath),
       kind: 'path',
     }
   }

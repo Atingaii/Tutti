@@ -227,7 +227,7 @@ export function SessionMenuItems({
   /** The row's sub-agents, which the menu lists as its badge does; left out where it has none. */
   subagents?: readonly SessionSummary[]
 }) {
-  const { t } = useTranslation(['sidebar', 'common', 'shell', 'bots'])
+  const { t } = useTranslation(['sidebar', 'common', 'shell', 'bots', 'session'])
   const pane = usePane()
   const canLeave = place === 'more' && !!pane && !pane.split && pane.view.kind === 'session'
   // The agents of the session's host that can run one now; More options opens New session with
@@ -265,8 +265,9 @@ export function SessionMenuItems({
     summary.origin === 'bot_work' &&
     !canArchiveSession(botWorkActive ? { ...summary, activeBotRequest: true } : summary)
   // Only this computer's folders open in its file manager and its editors.
-  const local = isLocalProject(summary.projectPath)
-  const resume = resumeCommand(summary, hostPath(sessionFolder(summary)))
+  const folder = sessionFolder(summary)
+  const local = !!folder && isLocalProject(folder)
+  const resume = folder && !summary.layerfs ? resumeCommand(summary, hostPath(folder)) : null
   const { id } = summary
   const regeneratingTitle = useSessionsStore((s) => Boolean(s.regeneratingTitles?.[id]))
   const terminalCount = useTerminalsStore((s) => (terminal ? terminalsOf(s.byId, id).length : 0))
@@ -439,6 +440,13 @@ export function SessionMenuItems({
           </DropdownMenuItem>
         )
       case 'fork':
+        if (summary.layerfs)
+          return (
+            <DropdownMenuItem key={name} disabled>
+              <ForkIcon />
+              {t('session:layerfs.forkInstead')}
+            </DropdownMenuItem>
+          )
         return (
           <DropdownMenuItem
             key={name}
@@ -457,6 +465,7 @@ export function SessionMenuItems({
           </DropdownMenuItem>
         )
       case 'forkSame':
+        if (summary.layerfs) return null
         return (
           <DropdownMenuItem
             key={name}
@@ -479,6 +488,7 @@ export function SessionMenuItems({
           </DropdownMenuItem>
         )
       case 'newSubSession':
+        if (summary.layerfs) return null
         return (
           <DropdownMenuSub key={name}>
             <DropdownMenuSubTrigger>
@@ -564,13 +574,14 @@ export function SessionMenuItems({
         )
       }
       case 'openInEditor':
-        return <OpenInEditorMenu key={name} path={sessionFolder(summary)} />
+        return folder ? <OpenInEditorMenu key={name} path={folder} /> : null
       case 'showInFolder':
+        if (!folder) return null
         return (
           <DropdownMenuItem
             key={name}
             {...props}
-            onClick={() => void window.tutti.shell.showItem(sessionFolder(summary))}
+            onClick={() => void window.tutti.shell.showItem(folder)}
           >
             <MenuGlyph icon={FolderOpenIcon} />
             {t('row.showIn', { name: fileManagerName() })}
@@ -578,6 +589,7 @@ export function SessionMenuItems({
           </DropdownMenuItem>
         )
       case 'openTerminal':
+        if (!folder) return null
         return (
           <DropdownMenuItem key={name} {...props} onClick={() => toggleTerminal(summary.id, true)}>
             <MenuGlyph icon={ComputerTerminal01Icon} />

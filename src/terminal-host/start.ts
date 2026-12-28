@@ -65,7 +65,7 @@ export function startTerminalHost(
   function init(message: Extract<MainToTerminalHost, { type: 'terminal-host:init' }>): void {
     if (isLocale(message.locale)) setLocale(message.locale)
     projects = new ProjectRegistry(message.platform)
-    projects.set(message.projects)
+    projects.set(message.projects, message.layers)
     const terminals = new TerminalManager({
       platform: message.platform,
       appVersion: message.appVersion,
@@ -119,6 +119,12 @@ export function startTerminalHost(
       },
       (port) => terminals.detach(port),
       warn,
+      (id, path, sessionId) =>
+        !!(
+          (id && terminals.privateLayer(id)) ||
+          (path && projects?.managed(path)) ||
+          projects?.managedSession(sessionId)
+        ),
     )
     send({ type: 'terminal-host:ready' })
     // The host starts with the first terminal anyway, so loading node-pty now costs nothing and
@@ -144,7 +150,7 @@ export function startTerminalHost(
         manager?.setProxy(message.proxy)
         break
       case 'terminal-host:projects':
-        projects?.set(message.paths)
+        projects?.set(message.paths, message.layers)
         break
       case 'terminal-host:sessions-ended':
         manager?.endSessions(message.sessionIds)

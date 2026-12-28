@@ -179,7 +179,9 @@ function sessionForProject(projectPath: string): string | null {
   const matches = (sessionId: string): boolean => {
     const summary = sessions[sessionId]
     return (
-      !!summary && (sessionFolder(summary) === projectPath || summary.projectPath === projectPath)
+      !!summary &&
+      (sessionFolder(summary) === projectPath ||
+        (!summary.layerfs && summary.projectPath === projectPath))
     )
   }
   const focused = focusedPane(viewState.layout).view

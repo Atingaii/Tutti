@@ -95,6 +95,7 @@ import {
   STANDBY_FEATURE,
   STRUCTURED_DIFF_FEATURE,
   TOOL_DIGESTS_FEATURE,
+  LAYERFS_FEATURE,
   TOOL_OUTPUT_APPEND_FEATURE,
   type Addresses,
   type RelayMoved,
@@ -193,6 +194,8 @@ const SWEEP_MS = 60 * 60 * 1000
 /** Requests whose success a device's activity notes, by method. */
 const NOTED = {
   'sessions.create': 'session-created',
+  'sessions.createLayerfs': 'session-created',
+  'layerfs.fork': 'session-created',
   'sessions.archive': 'session-archived',
   'sessions.delete': 'session-deleted',
 } as const
@@ -235,6 +238,7 @@ export interface ServerRegions {
 export interface RemoteServerOptions {
   peers?(): PeerSystem | null
   workspaceAccess?: () => boolean
+  workspaceOwner?: string
   refreshWorkspace?: () => Promise<void>
   staticKey: KeyPair
   devices: DeviceStore
@@ -830,6 +834,7 @@ class DeviceConnection {
   responseStream = false
   /** Whether the device's hello advertised explicit device list watch polling. */
   deviceListWatch = false
+  layerfsV1 = false
   /** The removed device whose key the handshake named, told why at its hello. */
   private removed: RemovedDevice | null = null
   private state: ConnectionState = 'handshake'
@@ -1153,6 +1158,7 @@ class DeviceConnection {
     this.readsRegions = hello.features?.includes(REGIONS_CHANNEL_FEATURE) === true
     this.responseStream = hello.features?.includes(RESPONSE_STREAM_FEATURE) === true
     this.deviceListWatch = hello.features?.includes(DEVICE_LIST_WATCH_FEATURE) === true
+    this.layerfsV1 = hello.features?.includes(LAYERFS_FEATURE) === true
     const version = negotiate(hello.protocol)
     if (typeof version !== 'number') return this.failPairing(version)
     const joining = this.pairing !== null || this.discovery !== null
@@ -1247,6 +1253,14 @@ class DeviceConnection {
       ...(hello.features?.includes(BROWSER_FEATURE) ? { browser: true as const } : {}),
       ...(hello.features?.includes(IMAGE_REFS_FEATURE) ? { imageRefs: true as const } : {}),
       ...(hello.features?.includes(TOOL_DIGESTS_FEATURE) ? { toolDigests: true as const } : {}),
+      ...(this.layerfsV1 && !device.workspaceHostId ? { layerfsV1: true as const } : {}),
+      ...(this.layerfsV1 &&
+      !device.workspaceHostId &&
+      device.kind === 'web' &&
+      this.server.options.workspaceAccess?.() &&
+      this.server.options.workspaceOwner
+        ? { workspaceOwner: this.server.options.workspaceOwner }
+        : {}),
       ...(hello.features?.includes(TOOL_OUTPUT_APPEND_FEATURE)
         ? { toolOutputAppend: true as const }
         : {}),
@@ -1256,7 +1270,7 @@ class DeviceConnection {
     })
     if (this.state !== 'opening') return port?.close()
     if (!port) return this.close('unavailable')
-    const session = new DeviceSession(this.server, this.device, version, port)
+    const session = new DeviceSession(this.server, this.device, version, port, this.layerfsV1)
     this.session = session
     this.state = 'session'
     session.start(this)
@@ -1502,6 +1516,7 @@ class DeviceSession {
     public device: PairedDevice,
     readonly version: number,
     port: PortChannel,
+    private readonly layerfsV1: boolean,
   ) {
     const { options } = server
     this.now = options.now ?? Date.now
@@ -1636,6 +1651,7 @@ class DeviceSession {
    * here; false when it cannot have, and the session cannot go on.
    */
   resume(connection: DeviceConnection, received: number, keep = false): boolean {
+    if (connection.layerfsV1 !== this.layerfsV1) return false
     if (!this.live || !this.resumable || !this.outbox.canResume(received)) return false
     const wasForeground = this.foreground
     if (this.awayTimer) clearTimeout(this.awayTimer)
@@ -1745,6 +1761,7 @@ class DeviceSession {
 
   /** Keeps `connection` beside the session's own as its standby; false when it cannot. */
   join(connection: DeviceConnection): boolean {
+    if (connection.layerfsV1 !== this.layerfsV1) return false
     if (!this.live || !this.standbys || connection === this.connection) return false
     this.standBy(connection)
     return true
@@ -1957,6 +1974,7 @@ class DeviceSession {
         LOAD_FEATURE,
         TOOL_OUTPUT_APPEND_FEATURE,
         STRUCTURED_DIFF_FEATURE,
+        ...(this.layerfsV1 && !this.device.workspaceHostId ? [LAYERFS_FEATURE] : []),
         SESSION_LIST_DELTA_FEATURE,
         ARCHIVED_SESSIONS_LAZY_FEATURE,
         WORKFLOW_ATTACHMENTS_FEATURE,

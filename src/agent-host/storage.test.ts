@@ -1273,6 +1273,22 @@ describe('the host files', () => {
     }
   })
 
+  it('round-trips a LayerFS preference without replacing worktree-specific settings', () => {
+    const project = { path: '/repo', name: 'repo', addedAt: 1, lastOpenedAt: 2 }
+    const worktree = {
+      defaultWorkspace: 'layerfs',
+      branchTemplate: '{slug}',
+      repositories: ['client', 'server'],
+      copy: ['example'],
+      setup: 'build',
+      waitForSetup: true,
+    }
+    expect(parseProjectsFile({ projects: [{ ...project, worktree }] })).toEqual({
+      version: 1,
+      projects: [{ ...project, worktree }],
+    })
+  })
+
   it("keeps a project's worktree settings key by key", () => {
     const project = { path: '/repo', name: 'repo', addedAt: 1, lastOpenedAt: 2 }
     const worktree = {

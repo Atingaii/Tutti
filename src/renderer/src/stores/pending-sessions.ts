@@ -18,6 +18,7 @@ export function clonePendingWorktree(
 }
 
 export interface SubmittedNewSessionDraft {
+  layerfs?: import('@renderer/lib/layer-launch').LayerIntent
   projectOwner?: string
   /** 提交首条消息时对应的新建会话草稿键。 */
   draft: string

@@ -257,7 +257,8 @@ function openWorktree(branch: BranchInfo, projectPath: string, t: TFunction<'git
       (s) =>
         s.archivedAt === null &&
         s.origin !== 'subagent' &&
-        sameFolder(sessionFolder(s), onHost(hostId, folder)),
+        !s.layerfs &&
+        sameFolder(sessionFolder(s)!, onHost(hostId, folder)),
     )
     .sort((a, b) => b.updatedAt - a.updatedAt)
   const session = sessions[0]

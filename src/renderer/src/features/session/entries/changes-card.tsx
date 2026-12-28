@@ -46,7 +46,6 @@ import { openGitPane } from '@renderer/features/git/pane/open-pane'
 import { findBotWorkSessionForRepo } from '@renderer/features/bots/bot-open-targets'
 import { useDeletedGitPaths } from '@renderer/features/git/use-git-data'
 import { Glyph, MenuGlyph } from '@renderer/features/shell/glyph'
-import { relativePath } from '@renderer/lib/format'
 import { errorMessage } from '@renderer/lib/host'
 import { fileManagerName } from '@renderer/lib/platform'
 import { cn } from '@renderer/lib/utils'
@@ -74,6 +73,7 @@ import {
 import { changeRowMenuModel, isChangeDeleted, type ChangeRowMenuModel } from './change-row-menu'
 import { DiffBlock } from './diff-block'
 import { PANEL } from './helpers'
+import { earlierView, recordedPath } from './recorded-path'
 import { TurnUndoDialog } from './turn-undo-dialog'
 import { cachedStats, diffsSettled, useDiffStats } from './use-diff-stats'
 
@@ -134,6 +134,16 @@ export const ChangesCard = memo(function ChangesCard({
 const EMPTY_ENTRIES: (ThreadEntry | undefined)[] = []
 const EMPTY_CHANGES: TurnChange[] = []
 
+function earlierViews(changes: TurnChange[], cwd: string | undefined, layered: boolean) {
+  if (!layered) return null
+  const views = new Map<string, string>()
+  for (const { path } of changes) {
+    const previous = earlierView(path, cwd ?? '')
+    if (previous || !cwd) views.set(path, previous ?? '')
+  }
+  return views.size ? views : null
+}
+
 function ChangesCardBody({
   sessionId,
   projectPath,
@@ -164,6 +174,9 @@ function ChangesCardBody({
   const [undoOpen, setUndoOpen] = useState(false)
   const [undoneLocally, setUndoneLocally] = useState(false)
   const summary = useSessionsStore((s) => s.byId[sessionId])
+  const cwd = summary?.layerfs?.cwd
+  const layered = !!summary?.layerfs
+  const previous = useMemo(() => earlierViews(changes, cwd, layered), [changes, cwd, layered])
   const botWork = useBotWorkReadOnly(summary)
   const sidePanelAvailable = useViewStore(
     (s) => s.main.kind !== 'bot' && !isBotBoardPanel(s, sessionId),
@@ -190,9 +203,11 @@ function ChangesCardBody({
   const worktreeRepos = worktree?.repositories
   const isTaskFolderWorktree = Boolean(worktreeRepos && worktreeRepos.length > 0)
   const ownerProject = useProjectsStore((s) =>
-    worktree ? undefined : findProjectForRepoPath(s.projects, summary?.projectOwner ?? projectPath),
+    worktree || summary?.layerfs
+      ? undefined
+      : findProjectForRepoPath(s.projects, summary?.projectOwner ?? projectPath),
   )
-  const rawFolders = summary?.folders
+  const rawFolders = summary?.layerfs ? undefined : summary?.folders
   const sessionFolders = useMemo(() => {
     if (!worktree) return rawFolders
     if (!worktreeRepos || worktreeRepos.length === 0) return undefined
@@ -247,7 +262,7 @@ function ChangesCardBody({
   const root = statusHints[projectPath]?.root ?? null
   const gitDeleted = useDeletedGitPaths(projectPath)
   const local = isLocalProject(projectPath)
-  const previewable = useHtmlPreview(sessionId, projectPath)
+  const previewable = useHtmlPreview(sessionId, projectPath || null)
   const undoneFromEntries = useMemo(() => {
     const diffTools = entries.filter(
       (entry): entry is ToolEntry =>
@@ -291,7 +306,7 @@ function ChangesCardBody({
     })
 
   const page = (change: TurnChange): (() => void) | null => {
-    if (deletedOf(change)) return null
+    if (previous?.has(change.path) || deletedOf(change)) return null
     const file = previewable ? relativeToRoot(change.path, projectPath) : null
     return file === null || !isHtmlFile(file) ? null : () => void previewHtml(sessionId, file)
   }
@@ -330,7 +345,7 @@ function ChangesCardBody({
     })
   }
 
-  if (grouping.grouped) {
+  if (grouping.grouped && !previous) {
     return (
       <section
         aria-label={t('changes.label')}
@@ -448,8 +463,8 @@ function ChangesCardBody({
     grouped: false,
   })
   const hidden = ordered.length - SHOWN
-  const primaryAction = singleActions.primary
-  const commitAction = singleActions.commit
+  const primaryAction = previous ? null : singleActions.primary
+  const commitAction = previous ? null : singleActions.commit
 
   return (
     <section
@@ -479,7 +494,8 @@ function ChangesCardBody({
           {undone && <span className="ks-changes__undone">{t('changes.undone')}</span>}
         </button>
         <span className="ks-changes__actions">
-          {!botWork && (
+          {previous && <span className="ks-changes__undone">{t('layerfs.earlierChanges')}</span>}
+          {!botWork && !previous && (
             <Button
               variant="outline"
               className="ks-btn"
@@ -530,6 +546,7 @@ function ChangesCardBody({
                 key={change.path}
                 sessionId={sessionId}
                 change={change}
+                previousRoot={previous?.get(change.path)}
                 projectPath={projectPath}
                 panelProjectPath={projectPath}
                 groupRoot={singleGroup.repoRoot}
@@ -554,7 +571,7 @@ function ChangesCardBody({
           </div>
         </CollapsibleContent>
       </Collapsible>
-      {!botWork && (
+      {!botWork && !previous && (
         <TurnUndoDialog
           open={undoOpen}
           onOpenChange={setUndoOpen}
@@ -756,6 +773,7 @@ function ChangeRow({
   panelProjectPath,
   groupRoot,
   displayPath,
+  previousRoot,
   local,
   deleted,
   counting,
@@ -768,6 +786,7 @@ function ChangeRow({
   panelProjectPath: string
   groupRoot: string | null
   displayPath?: string
+  previousRoot?: string
   local: boolean
   deleted: boolean
   counting: boolean
@@ -793,7 +812,7 @@ function ChangeRow({
   }, [open, needsFull, sessionId, change.entryIds, attempt])
   const activeError = loadError?.attempt === attempt ? loadError.message : null
   const stats = useDiffStats(change.diffs)
-  const shown = displayPath ?? relativePath(change.path, projectPath)
+  const shown = displayPath ?? recordedPath(change.path, previousRoot ?? projectPath)
   const cut = shown.lastIndexOf('/') + 1
   const menu = useMemo(
     () => changeRowMenuModel({ projectPath, path: change.path, local, deleted }),
@@ -841,14 +860,18 @@ function ChangeRow({
   )
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <ContextMenu>
-        <ContextMenuTrigger render={row} />
-        <ChangeRowMenu
-          panelProjectPath={panelProjectPath}
-          menu={menu}
-          fileOpenTarget={fileOpenTarget}
-        />
-      </ContextMenu>
+      {previousRoot !== undefined ? (
+        row
+      ) : (
+        <ContextMenu>
+          <ContextMenuTrigger render={row} />
+          <ChangeRowMenu
+            panelProjectPath={panelProjectPath}
+            menu={menu}
+            fileOpenTarget={fileOpenTarget}
+          />
+        </ContextMenu>
+      )}
       <CollapsibleContent className={PANEL} keepMounted={false}>
         <div className="flex flex-col gap-2 px-1.5 pt-1 pb-2">
           {needsFull ? (
@@ -869,7 +892,7 @@ function ChangeRow({
           ) : (
             change.diffs.map((diff, index) =>
               diff.type === 'diff' ? (
-                <DiffBlock key={index} diff={diff} projectPath={projectPath} />
+                <DiffBlock key={index} diff={diff} projectPath={previousRoot ?? projectPath} />
               ) : null,
             )
           )}

@@ -67,7 +67,10 @@ export function resolveActiveSidePanel(input: ActiveSidePanelInput): ActiveSideP
     panel = panelOf(focused, input.projectPath, input.projects)
     const summary = focused.kind === 'session' ? input.sessions[focused.sessionId] : undefined
     const focusedFolder = summary ? sessionFolder(summary) : null
-    resolvedPath = focusedFolder || paneProjectPath(focused, input.projectPath, input.projects)
+    resolvedPath =
+      focused.kind === 'session'
+        ? focusedFolder
+        : paneProjectPath(focused, input.projectPath, input.projects)
   }
 
   if (!panel) return null

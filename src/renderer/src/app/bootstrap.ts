@@ -12,7 +12,7 @@ import {
   takeReturnedMessages,
 } from '@renderer/app/actions'
 import { hasPendingSessions } from '@renderer/stores/pending-sessions'
-import { onAppEvent } from '@renderer/app/events'
+import { emitAppEvent, onAppEvent } from '@renderer/app/events'
 import { launchTarget } from '@renderer/app/restore'
 import { restoreDraftAttachments } from '@renderer/features/session/composer/attachments'
 import { allPanes, readLayout } from '@renderer/features/split/layout'
@@ -244,6 +244,15 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
   // Another host's requests of devices of the account, which this computer may answer too.
   if (hostId !== null && hostRequestEvent(hostId, event)) return
   switch (event.type) {
+    case 'layerfs.changed':
+      emitAppEvent({
+        kind: 'layer-changed',
+        sessionId: event.sessionId,
+        hostId,
+        count: event.count,
+        issuedOnly: event.issuedOnly,
+      })
+      return
     case 'session.patches':
       receiveBatch(event.batch)
       return
@@ -258,12 +267,18 @@ export function onHostEvent(event: HostEvent, hostId: string | null = null): voi
         event.summary,
         (summary) => {
           // 回合结束时刷新非实时仓库摘要、项目文件树以及媒体缓存。
-          const owner = findProjectForSession(useProjectsStore.getState().projects, summary)
+          const owner = summary.layerfs
+            ? undefined
+            : findProjectForSession(useProjectsStore.getState().projects, summary)
           if (owner && needsRepositorySummaries(owner)) {
             scheduleProjectRepositoriesRefresh(owner.path)
           }
-          const roots = new Set<string>([sessionFolder(summary), summary.projectPath])
-          for (const folder of summary.folders ?? []) roots.add(folder)
+          const cwd = sessionFolder(summary)
+          const roots = new Set<string>(cwd ? [cwd] : [])
+          if (!summary.layerfs) {
+            roots.add(summary.projectPath)
+            for (const folder of summary.folders ?? []) roots.add(folder)
+          }
           if (summary.worktree?.path) roots.add(summary.worktree.path)
           for (const repo of summary.worktree?.repositories ?? []) {
             if (repo.path) roots.add(repo.path)

@@ -116,6 +116,8 @@ function MainAreaContent() {
     shownSessions
       .split('\n')
       .flatMap((id) => {
+        const layer = s.byId[id]?.layerfs
+        if (layer) return layer.phase === 'ready' ? [layer.cwd] : []
         const wt = s.byId[id]?.worktree
         if (!wt?.path) return []
         if (wt.repositories && wt.repositories.length > 0) {
@@ -447,8 +449,10 @@ function MainAreaContent() {
   const panel = resolvedPanel.panel
   const focusedPanel = panelOf(focused, selected, projects)
   // A session's panel is its working folder's: its worktree's when it has one; null when New session has no project.
-  const panelPath = panelFolder || paneProjectPath(panelView, selected, projects)
-  const focusedPanelPath = focusedFolder || paneProjectPath(focused, selected, projects)
+  const panelPath =
+    panelView.kind === 'session' ? panelFolder : paneProjectPath(panelView, selected, projects)
+  const focusedPanelPath =
+    focused.kind === 'session' ? focusedFolder : paneProjectPath(focused, selected, projects)
   return (
     <SidePanelArea
       projectPath={panelPath}

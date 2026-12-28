@@ -603,6 +603,10 @@ import { holdsNothing, mayBeEmpty } from './empty-sessions'
 import type { McpTransports } from './marketplace/servers'
 import type { SessionSkill } from './marketplace/skill-tools'
 import { questionsResult } from './question-answers'
+import type { LayerManager } from './layerfs/manager'
+import type { Binding } from './layerfs/index'
+import { requireLayer, LayerError } from './layerfs/failure'
+import { bindWorkspace, bindingOf, managedRoot, mountedFolder, viewOf } from './layerfs/roots'
 import { HostError, invalidParams, notFound } from './errors'
 import { listOf, t, type HostKey } from './i18n'
 import type { CommandNeeds } from './commands/format'
@@ -1297,6 +1301,7 @@ export interface BotWorkPermissionSnapshot {
 }
 
 export interface SessionManagerDeps {
+  layers?: LayerManager
   platform: Platform
   drawings?: DrawingsOptions
   /** Running Tutti version, recorded on resume events so the thread shows what resumed it. */
@@ -1633,6 +1638,7 @@ function elapsedCancelMs(start: number, end: number): number {
 }
 
 interface Turn {
+  layerNotice?: () => string
   /** Root witnessed before the first command of coordinated Codex work. */
   botRoot?: Promise<import('./bots/work-proof').BotTurnRoot | undefined>
   /** The most recent owner steer, independent of the opening entry used for rewind. */
@@ -2526,7 +2532,17 @@ export interface OriginTarget {
  * that was removed or did not read is never swapped for the project's folder.
  */
 export function workDir(record: Pick<SessionRecord, 'projectPath' | 'worktree'>): string {
-  return record.worktree ? (record.worktree.cwd ?? record.worktree.path) : record.projectPath
+  return (
+    managedRoot(record) ??
+    (record.worktree ? (record.worktree.cwd ?? record.worktree.path) : record.projectPath)
+  )
+}
+
+// Stored history and read-only UI refreshes remain available with no executable directory.
+function visibleFolder(record: SessionRecord): string | null {
+  const layer = bindingOf(record)
+  if (layer) return mountedFolder(layer)
+  return workDir(record)
 }
 
 type DriveHost = Pick<SessionManagerDeps, 'platform' | 'projects'>
@@ -3585,6 +3601,7 @@ export class SessionManager {
   private readonly fileWatchers: (() => void)[] = []
   /** Content-addressed external store for frozen prompt prefix payloads. */
   private readonly promptPrefixes: PromptPrefixStore
+  private layerPrefixes?: PromptPrefixStore
   /** Debounced GC timer sweeping unreferenced prompt prefix files after drops/archives/deletes. */
   private promptPrefixSweepTimer: ReturnType<typeof setTimeout> | null = null
   /** Whether a sweep of unreferenced prompt prefix files is waiting to run. */
@@ -3662,8 +3679,16 @@ export class SessionManager {
 
   async load(): Promise<void> {
     const file = await this.deps.file.load()
+    const layers = this.deps.layers
+    const managed = layers
+      ? await layers.load(
+          (id) => this.records.get(id),
+          file.sessions.values().map((row) => row.id),
+        )
+      : []
+    const sessions = managed.length ? [...file.sessions, ...managed] : file.sessions
     let hasListed = false
-    for (const record of file.sessions) {
+    for (const record of sessions) {
       // Older workers could save a planned quota stop as a provider failure.
       // Use the same classification as remote work updates before restoring timers.
       const turn = record.lastTurn
@@ -3679,7 +3704,7 @@ export class SessionManager {
       if (this.isListedOrigin(record.origin)) hasListed = true
     }
     if (hasListed) {
-      for (const record of file.sessions) {
+      for (const record of sessions) {
         if (this.isListedOrigin(record.origin)) this.summaryRevs.set(record.id, this.listRev)
       }
     }
@@ -3720,8 +3745,10 @@ export class SessionManager {
 
   async flush(): Promise<void> {
     await this.promptPrefixes.flush()
+    await this.layerPrefixes?.flush()
     await Promise.all([
       this.deps.file.flush(),
+      this.deps.layers?.index.flush(),
       this.deps.runningSessions?.flush(),
       this.deps.returned.flush(),
       this.deps.projectMcp?.flush(),
@@ -3962,6 +3989,34 @@ export class SessionManager {
     return count
   }
 
+  async closeLayer(sessionId: string) {
+    const binding = this.deps.layers?.index.binding(sessionId)
+    requireLayer(binding && !this.layerBusy(sessionId), 'busy')
+    const related = [...this.records.values()].filter((row) => bindingOf(row) === binding)
+    await this.closeAll(related, true)
+  }
+
+  layerBusy(sessionId: string) {
+    const b = this.deps.layers?.index.binding(sessionId)
+    if (!b) return false
+    for (const live of this.live.values())
+      if (
+        bindingOf(live.record) === b &&
+        (this.isSessionBusy(live) ||
+          live.first ||
+          live.thread.session.queue.length ||
+          live.thread.session.status === 'auth_required' ||
+          (this.deps.cards?.waiting(live.id) ?? 0) > 0)
+      )
+        return true
+    return this.reviving.has(sessionId) || this.releasing.has(sessionId)
+  }
+
+  layerChanged(sessionId: string) {
+    this.touch(sessionId)
+    for (const row of this.descendants(sessionId)) if (bindingOf(row)) this.touch(row.id)
+  }
+
   /**
    * Whether `live` currently has active work (a running turn, pending user prompt/approval,
    * background command/timer, or running/waiting subagent).
@@ -4022,6 +4077,7 @@ export class SessionManager {
     const live = this.live.get(sessionId)
     const record = live?.record ?? this.recordOf(sessionId)
     const session = live?.thread.session
+    const layer = bindingOf(record)
     const status: SessionStatus = session?.status ?? 'closed'
     const now = this.now()
     if (live && this.hasStaleBotTargetOrigin(live, now)) {
@@ -4052,15 +4108,16 @@ export class SessionManager {
     const git = this.deps.git()
     const dismissed = dismissedReferenceKeys(record)
     const rawPr =
-      record.branch && git
+      record.branch && git && (!layer || layer.phase === 'ready')
         ? (git.branchPullRequests(workDir(record)).get(record.branch) ??
-          git.branchPullRequests(record.projectPath).get(record.branch) ??
+          (!layer ? git.branchPullRequests(record.projectPath).get(record.branch) : null) ??
           null)
         : null
     const rawPrKey = rawPr ? githubReferenceKey(rawPr.url) : null
     const pr = rawPr && (!rawPrKey || !dismissed.has(rawPrKey)) ? rawPr : null
     return {
       id: record.id,
+      ...(layer ? { layerfs: viewOf(layer) } : {}),
       agentId: record.agentId,
       projectPath: record.projectPath,
       ...(record.projectOwner ? { projectOwner: record.projectOwner } : {}),
@@ -4146,12 +4203,16 @@ export class SessionManager {
     }
   }
 
-  list(projectPath?: string, options?: { excludeArchived?: boolean }): SessionSummary[] {
+  list(
+    projectPath?: string,
+    options?: { excludeArchived?: boolean; legacy?: boolean },
+  ): SessionSummary[] {
     const ids = new Set<string>([...this.records.keys(), ...this.live.keys()])
     const key = projectPath === undefined ? null : pathKey(projectPath, this.deps.platform)
     const excludeArchived = options?.excludeArchived === true
     const out: SessionSummary[] = []
     for (const id of ids) {
+      if (options?.legacy && this.deps.layers?.index.binding(id)) continue
       const live = this.live.get(id)
       // A prepared session is its window's alone until its first message.
       if (live?.prepared) continue
@@ -4295,7 +4356,10 @@ export class SessionManager {
    * returns all searchable archived sessions including sub-sessions archived under an archived
    * parent (used by global Cmd+K search).
    */
-  listArchived(params: HostParams<'sessions.listArchived'> = {}): ArchivedSessionsPage {
+  listArchived(
+    params: HostParams<'sessions.listArchived'> = {},
+    legacy = false,
+  ): ArchivedSessionsPage {
     const limit = Math.min(
       MAX_ARCHIVED_LIST_LIMIT,
       Math.max(1, params.limit ?? DEFAULT_ARCHIVED_LIST_LIMIT),
@@ -4346,6 +4410,7 @@ export class SessionManager {
     const ids = new Set<string>([...this.records.keys(), ...this.live.keys()])
     const candidates: Candidate[] = []
     for (const id of ids) {
+      if (legacy && this.deps.layers?.index.binding(id)) continue
       const live = this.live.get(id)
       if (live?.prepared) continue
       const record = live?.record ?? this.records.get(id)
@@ -4494,7 +4559,7 @@ export class SessionManager {
   }
 
   /** Lightweight host-wide aggregate stats over archived sessions for greeting and dialogs. */
-  archivedStats(): ArchivedSessionsStats {
+  archivedStats(legacy = false): ArchivedSessionsStats {
     const ids = new Set<string>([...this.records.keys(), ...this.live.keys()])
     let total = 0
     let topLevel = 0
@@ -4504,6 +4569,7 @@ export class SessionManager {
     const byBot: Record<string, { mainChats: number; workSessions: number }> = {}
 
     for (const id of ids) {
+      if (legacy && this.deps.layers?.index.binding(id)) continue
       const live = this.live.get(id)
       if (live?.prepared) continue
       const record = live?.record ?? this.records.get(id)
@@ -4652,7 +4718,7 @@ export class SessionManager {
   listDelta(
     since: number,
     projectPath?: string,
-    options?: { excludeArchived?: boolean },
+    options?: { excludeArchived?: boolean; legacy?: boolean },
   ): SessionListDelta {
     if (since <= 0 || since > this.listRev || since < this.tombstoneFloorRev) {
       return {
@@ -4666,6 +4732,7 @@ export class SessionManager {
     const ids = new Set<string>([...this.records.keys(), ...this.live.keys()])
     const changed: SessionSummary[] = []
     for (const id of ids) {
+      if (options?.legacy && this.deps.layers?.index.binding(id)) continue
       if (this.live.get(id)?.prepared) continue
       const rev = this.summaryRevs.get(id)
       // 仅返回修订号严格大于 since 的会话；未登记 rev 的公开会话保守按已变更处理。
@@ -4679,6 +4746,7 @@ export class SessionManager {
     changed.sort((a, b) => b.updatedAt - a.updatedAt)
     const removed: string[] = []
     for (const item of this.removedLog) {
+      if (options?.legacy && this.deps.layers?.index.binding(item.id)) continue
       if (item.rev <= since) continue
       if (key === null || item.projectKey === null || item.projectKey === key) {
         removed.push(item.id)
@@ -4734,6 +4802,7 @@ export class SessionManager {
       ...[...this.live.values()].filter((l) => !l.prepared).map((l) => l.record),
     ]
     for (const record of records) {
+      if (bindingOf(record)) continue
       const { projectPath, worktree } = record
       // Include every existing session's working directory (scratch folders as well as secondary
       // source folders that may have been removed from a project) so existing sessions stay usable.
@@ -4746,6 +4815,8 @@ export class SessionManager {
         }
       }
     }
+    for (const folder of this.deps.layers?.roots.folders ?? [])
+      folders.set(pathKey(folder, platform), folder)
     return [...folders.values()]
   }
 
@@ -4811,7 +4882,7 @@ export class SessionManager {
       roots.push(folder)
     }
     for (const folder of workspace.folders) add(folder)
-    if (record.worktree) return roots
+    if (record.worktree || bindingOf(record)) return roots
     if (!this.isScratchRecord(record)) {
       const ownerPath = record.projectOwner ?? record.projectPath
       const project =
@@ -5249,7 +5320,13 @@ export class SessionManager {
   /** The folder a session works in, for the tools that read its files; null when unknown. */
   sessionFolder(sessionId: string): string | null {
     const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
-    return record ? workDir(record) : null
+    return record ? visibleFolder(record) : null
+  }
+
+  /** Tool setup can precede the session record. Only an unbound session can use its grant's folder. */
+  toolFolder(sessionId: string): string | null | undefined {
+    const layer = this.deps.layers?.index.binding(sessionId)
+    return layer ? mountedFolder(layer) : (this.sessionFolder(sessionId) ?? undefined)
   }
 
   /** 汇总 Swarm 根会话及全部后代子代理的待审批/提问数量。 */
@@ -15119,7 +15196,7 @@ ${bounded}
    */
   async search(
     query: string,
-    options?: { includeArchived?: boolean; filters?: SessionSearchFilters },
+    options?: { includeArchived?: boolean; filters?: SessionSearchFilters; legacy?: boolean },
   ): Promise<{ hits: ConversationHit[]; indexing: SearchIndexing | null }> {
     const words = queryWords(query)
     const threads = this.deps.threads
@@ -15128,6 +15205,7 @@ ${bounded}
     const { candidates, indexing } = await threads.search(words)
     const picks: (typeof candidates)[number][] = []
     for (const candidate of candidates) {
+      if (options?.legacy && this.deps.layers?.index.binding(candidate.sessionId)) continue
       if (!this.searchable(candidate.sessionId, includeArchived, options?.filters)) continue
       picks.push(candidate)
       if (picks.length === SEARCH_SESSIONS) break
@@ -16878,7 +16956,8 @@ ${bounded}
     if (!this.hasAnySkippedProjectConfig()) return null
     const answers = this.deps.projectMcp
     const hooks = this.deps.projectHooks
-    const cwd = workDir(record)
+    const cwd = visibleFolder(record)
+    if (cwd === null) return null
     let folder: string
     try {
       folder = await this.folderKey(cwd)
@@ -17389,6 +17468,16 @@ ${bounded}
   }
 
   private saveIndex(dirtyIds?: string | readonly string[], options?: JsonFileSaveOptions): void {
+    const layers = this.deps.layers?.index
+    if (layers?.present) {
+      // A change confined to managed sessions must not rewrite the legacy catalog.
+      const ids = typeof dirtyIds === 'string' ? [dirtyIds] : dirtyIds
+      if (!ids?.length) layers.defer()
+      else if (ids.some((id) => layers.binding(id))) {
+        layers.defer()
+        if (ids.length === 1 || ids.every((id) => layers.binding(id))) return
+      }
+    }
     if (dirtyIds === undefined) {
       this.dirtyAllSerialized = true
     } else if (typeof dirtyIds === 'string') {
@@ -17397,10 +17486,12 @@ ${bounded}
       for (const id of dirtyIds) this.dirtySerializedIds.add(id)
     }
     // JsonFile serializes when it writes, so the latest records go out without copies here.
+    const rows = [...this.records.values()]
+    const ordinary = layers?.present ? rows.filter((record) => !layers.binding(record.id)) : rows
     this.deps.file.save(
       {
         version: 1,
-        sessions: [...this.records.values()],
+        sessions: ordinary,
         ...(this.emptySessionsRemovedAt === null
           ? {}
           : { emptySessionsRemovedAt: this.emptySessionsRemovedAt }),
@@ -17458,7 +17549,7 @@ ${bounded}
     this.indexRecordLinks(live.record)
     this.persist(live)
     if (added) {
-      this.writeIndexNow()
+      this.writeIndexNow(live.id)
       this.tellPlugins(live, 'session.started')
     }
     this.syncRunningSnapshot()
@@ -17480,9 +17571,18 @@ ${bounded}
     plugins.emit(event, this.summary(live.id), payload, content)
   }
 
+  private async flushIndex(sessionId?: string): Promise<void> {
+    const layers = this.deps.layers?.index
+    if (!layers?.present) return this.deps.file.flush()
+    if (sessionId !== undefined)
+      return layers.binding(sessionId) ? layers.flush() : this.deps.file.flush()
+    await Promise.all([this.deps.file.flush(), layers.flush()])
+  }
+
   /** For a session new to the index, which a host that dies within the debounce would lose. */
-  private writeIndexNow(): void {
-    void this.deps.file.flushWritten()
+  private writeIndexNow(sessionId?: string): void {
+    // A failed LayerFS write already stops the affected workspaces.
+    void this.flushIndex(sessionId).catch(() => {})
   }
 
   // Mapper output.
@@ -17718,7 +17818,6 @@ ${bounded}
 
   private applyEffect(live: Live, effect: MapperEffect): void {
     const { agentId } = live.record
-    const folder = workDir(live.record)
     switch (effect.kind) {
       case 'retract': {
         const changes = retractionPatches(live.thread, effect.ids)
@@ -17794,8 +17893,16 @@ ${bounded}
         this.deps.diagnostics.ignored(agentId, live.id, `${effect.variant}: ${effect.detail}`)
         break
       case 'tool': {
+        if (!live.replaying && bindingOf(live.record))
+          this.deps.layers?.tool(
+            live.id,
+            live.turn?.entryId ?? undefined,
+            effect.toolCallId,
+            effect.phase === 'started',
+          )
         const git = this.deps.git()
-        if (!git) break
+        const folder = visibleFolder(live.record)
+        if (folder === null || !git) break
         if (effect.phase === 'started') git.toolCallStarted(folder, live.id, effect.toolCallId)
         else {
           const entry = live.thread.byId[effect.entryId]
@@ -18015,9 +18122,11 @@ ${bounded}
   // Sub-sessions from the subagents RFD.
 
   private applySubagent(parent: Live, effect: Extract<MapperEffect, { kind: 'subagent' }>): void {
+    const layer = bindingOf(parent.record)
     const { agentId } = parent.record
     const now = this.now()
     let record = this.findByAcp(agentId, effect.sessionId)
+    if (record && bindingOf(record) !== layer) return
     if (!record) {
       record = {
         id: randomUUID(),
@@ -18036,6 +18145,10 @@ ${bounded}
         description: effect.description ?? null,
         branch: null,
         ...(parent.record.configDir ? { configDir: parent.record.configDir } : {}),
+      }
+      if (layer) {
+        this.deps.layers?.index.registerChild(record.id, parent.id)
+        bindWorkspace(record, layer)
       }
     }
     // 正在异步水合历史子代理时，所有新到达的变更按序入队，避免乱序或覆盖磁盘历史。
@@ -18807,6 +18920,7 @@ ${bounded}
    */
   async create(
     params: {
+      layerBinding?: Binding
       agentId: AgentId
       projectPath: string | null
       projectOwner?: string
@@ -18855,6 +18969,28 @@ ${bounded}
     portId?: string,
   ): Promise<SessionSummary> {
     const { agents, projects, scratch } = this.deps
+    const layer = params.layerBinding
+    if (layer) {
+      requireLayer(
+        this.deps.layers?.index.bindings.get(layer.sessionId) === layer &&
+          layer.phase === 'ready' &&
+          layer.stage === 'mounted' &&
+          layer.source.path === params.projectPath &&
+          layer.agentId === params.agentId &&
+          !params.worktree &&
+          !params.existingWorktree &&
+          !params.bot &&
+          !params.from &&
+          !params.parentId &&
+          !params.preparedId &&
+          !params.startedBy &&
+          !params.projectOwner &&
+          !params.remoteStartedBy,
+        'denied',
+      )
+    }
+    if (params.parentId && this.deps.layers?.index.binding(params.parentId))
+      throw new LayerError('unsupported')
     if (!agents.has(params.agentId))
       throw invalidParams(t('agent.unknown', { agent: params.agentId }))
     agents.assertEnabled(params.agentId)
@@ -18879,7 +19015,7 @@ ${bounded}
     // has answered the window, adopt the matching in-flight prepared session for this port instead
     // of launching a duplicate cold session concurrently.
     const preparedCandidate =
-      !commandTools && !role && !params.remoteStartedBy
+      !layer && !commandTools && !role && !params.remoteStartedBy
         ? this.preparedCandidateForCreate(params, portId)
         : null
     if (preparedCandidate) {
@@ -18908,6 +19044,8 @@ ${bounded}
       params.projectPath === null
         ? await scratch.create()
         : await projects.resolveDirectory(params.projectPath)
+    if (layer) requireLayer(projectPath === layer.source.path, 'repository')
+    if (this.deps.layers?.roots.contains(projectPath)) throw new LayerError('denied')
     let existingWorktree = params.existingWorktree
     if (
       existingWorktree === undefined &&
@@ -18945,11 +19083,11 @@ ${bounded}
         (starter && samePath(starter.projectPath, projectPath, this.deps.platform)
           ? starter.projectOwner
           : undefined))
-    if (!isScratch && params.registerProject !== false) {
+    if (!layer && !isScratch && params.registerProject !== false) {
       await projects.add(projectPath, { requested: requestedPath, within })
     }
     const projectOwner =
-      params.registerProject === false
+      layer || params.registerProject === false
         ? undefined
         : (parentRecord?.projectOwner ?? this.projectOwnerOf(projectPath, within))
     const ownerBotTier = params.bot?.sourceKind === 'main' ? (params.permissionMode ?? null) : null
@@ -18990,11 +19128,12 @@ ${bounded}
     }
     const now = this.now()
     const givenTitle = params.title?.trim() ? params.title : null
-    const folders = worktree
-      ? undefined
-      : parentRecord
-        ? parentRecord.folders
-        : await this.sessionFoldersOf(projectPath, projectOwner)
+    const folders =
+      layer || worktree
+        ? undefined
+        : parentRecord
+          ? parentRecord.folders
+          : await this.sessionFoldersOf(projectPath, projectOwner)
     const resolvedProvider = this.resolveInitialProvider(
       params.agentId,
       params.provider,
@@ -19002,11 +19141,13 @@ ${bounded}
       params.startedBy !== undefined,
     )
     const record: SessionRecord = {
-      id: randomUUID(),
+      id: layer?.sessionId ?? randomUUID(),
       agentId: params.agentId,
       acpSessionId: '',
       projectPath,
-      ...(worktree ? {} : sessionDrive(this.deps, projectPath, requestedPath, parentRecord)),
+      ...(layer || worktree
+        ? {}
+        : sessionDrive(this.deps, projectPath, requestedPath, parentRecord)),
       ...(isScratch ? { scratch: true as const } : {}),
       ...(projectOwner ? { projectOwner } : {}),
       ...(folders && folders.length > 1 ? { folders: [...folders] } : {}),
@@ -19031,7 +19172,7 @@ ${bounded}
           }
         : {}),
       description: null,
-      branch: worktree?.branch ?? null,
+      branch: layer?.gitBranch ?? worktree?.branch ?? null,
       ...(resolvedProvider.provider ? { provider: resolvedProvider.provider } : {}),
       ...(resolvedProvider.explicitOfficial ? { explicitOfficial: true as const } : {}),
     }
@@ -19041,7 +19182,8 @@ ${bounded}
     if (kept) record.commandTools = kept
     if (role) record.role = sessionRole(role)
     const options = resolvedProvider.options
-    await agents.syncExternalConfig?.(params.agentId, projectPath)
+    if (layer) bindWorkspace(record, layer)
+    await agents.syncExternalConfig?.(params.agentId, layer ? workDir(record) : projectPath)
     const live = this.makeLive(record, false, 'starting')
     live.unread = false
     live.used = true
@@ -19177,7 +19319,9 @@ ${bounded}
           params.parentId !== undefined
             ? await this.inheritedParentModeOf(params.parentId, params.agentId)
             : {}
-        const rawPreparedOptions = this.preparedOptionsOf(params, projectPath, options, portId)
+        const rawPreparedOptions = layer
+          ? {}
+          : this.preparedOptionsOf(params, projectPath, options, portId)
         const preparedOptions = record.provider
           ? this.withoutRememberedModels(params.agentId, rawPreparedOptions)
           : rawPreparedOptions
@@ -19246,6 +19390,21 @@ ${bounded}
       await this.startNew(live)
     } catch (error) {
       if (!(error instanceof HostError && error.code === 'auth_required')) {
+        if (layer) {
+          if (!live.saved) this.save(live)
+          if (live.first) {
+            this.holdPendingFirst(live, live.first)
+            live.first = null
+          }
+          this.update(live, {
+            status: 'closed',
+            error: { message: error instanceof Error ? error.message : t('session.worktreeGone') },
+          })
+          this.persist(live)
+          this.touch(live.id)
+          await this.deps.layers?.sessionSaved(live.id)
+          throw error
+        }
         // Gone is dropped already; nothing left to show, so its message stays in its draft.
         const removed =
           error instanceof HostError &&
@@ -20365,7 +20524,7 @@ ${bounded}
     this.save(live)
     this.touch(live.id)
     if (prompt && entryId) {
-      if (this.waitsForWorktreeSetup(live)) {
+      if (this.waitsForWorktree(live)) {
         live.heldFirst = {
           content: prompt,
           entryId,
@@ -20373,9 +20532,6 @@ ${bounded}
           ...(params.user ? { user: true as const } : {}),
           portId,
         }
-        this.refreshRelease(live)
-      } else if (this.waitsForWorktree(live)) {
-        // 工作树初始化已失败，不再滞留 heldFirst，允许空闲回收正常生效。
         this.refreshRelease(live)
       } else if (Object.keys(changedOptions).length > 0 && !live.connection?.isClosed) {
         const finalConfig = live.thread.session.config
@@ -20665,6 +20821,12 @@ ${bounded}
     })
     live.agyPoisonedProcess = poisonedAgyNew
     this.save(live)
+    if (bindingOf(live.record)) {
+      await this.flushed(live)
+      requireLayer(!live.writeFailures, 'index')
+      await this.deps.layers?.sessionSaved(live.id)
+      if (gone() || aborted()) throw removedWhileStarting()
+    }
     const config = await this.applyStartOptions(live, runtime.connection, live.startValues, {
       restoreEffort: !live.record.role,
       remember:
@@ -20739,13 +20901,9 @@ ${bounded}
       await this.letGo(live).catch(() => {})
       throw routineStartCancelled()
     }
-    if (this.waitsForWorktreeSetup(live)) {
-      live.heldFirst = first
-      this.refreshRelease(live)
-      return
-    }
-    if (this.waitsForWorktree(live)) {
-      // 工作树初始化已失败，清理待发首条消息占位并重新评估空闲释放，避免会话永久滞留。
+    const waiting = this.worktreeWait(live)
+    if (waiting) {
+      if (waiting === 'setup' || live.record.origin === 'user') live.heldFirst = first
       this.refreshRelease(live)
       return
     }
@@ -21575,6 +21733,10 @@ ${bounded}
     digest = false,
   ): Promise<SessionSnapshot> {
     const existing = this.live.get(sessionId)
+    const layer = this.deps.layers?.index.binding(sessionId)
+    if (layer && (layer.phase !== 'ready' || layer.stage === 'uncertain' || layer.cancel)) {
+      return this.snapshot(sessionId, undefined, images, digest)
+    }
     if (existing) {
       if (existing.opening) await existing.opening
       if (!existing.connection && existing.thread.session.status === 'closed') {
@@ -23567,7 +23729,10 @@ ${bounded}
         if (isModelKey && !isValidAgyModelId(value)) delete targetValues[key]
       }
     }
-    const cwd = await this.cwdOf(live).catch(() => live.record.projectPath)
+    const cwd = await this.cwdOf(live).catch((error: unknown) => {
+      if (bindingOf(live.record)) throw error
+      return live.record.projectPath
+    })
 
     // 首轮尚未产出任何答复的残缺会话可直接重建底层 session，确保拿到恢复网络后的最新模型列表。
     if (this.hasNeverAnswered(live)) {
@@ -23737,12 +23902,14 @@ ${bounded}
     const { status } = live.thread.session
     if (status !== 'ready' && status !== 'closed') return status
     if (live.turn || live.agentTurn) return 'turn'
-    // 保护待发首条消息及工作树初始化阶段，防止内存高压（limit: 0）下在首轮发出前被提前驱逐。
+    // A failed setup can wait for manual retry without pinning a live process.
+    // If released in the meantime, closeOne moves the first message to the paused queue.
+    const waiting = this.worktreeWait(live)
     if (
       live.first ||
-      live.heldFirst ||
+      (live.heldFirst && waiting !== 'setup-failed') ||
       (!options?.ignorePromptSubmitHold && live.promptSubmitHolds > 0) ||
-      this.waitsForWorktreeSetup(live)
+      waiting === 'setup'
     ) {
       return 'first prompt'
     }
@@ -24384,6 +24551,11 @@ ${bounded}
    */
   private async runRevive(sessionId: string): Promise<Live> {
     const rootRecord = this.recordOf(sessionId)
+    const layer = bindingOf(rootRecord)
+    if (layer) {
+      requireLayer(layer.phase === 'ready' && layer.mount, 'mount')
+      requireLayer(!layer.cancel && layer.stage !== 'uncertain', 'dispatch')
+    }
     // 全 harness 历史子代理统一改为按需单条恢复/只读分页，恢复父会话时不再一次性将全部子代理读进宿主内存。
     const tree = [rootRecord]
     const threads = await Promise.all(
@@ -24452,6 +24624,7 @@ ${bounded}
   private sharedOutside(record: SessionRecord): boolean {
     const harness = harnessOf(record.agentId)
     return (
+      visibleFolder(record) !== null &&
       this.deps.outside !== undefined &&
       (harness === 'claude-code' || harness === 'pi') &&
       record.origin === 'user' &&
@@ -25569,14 +25742,27 @@ ${bounded}
     })
   }
 
-  private referencedPromptPrefixHashes(): Set<string> {
+  // A previous host sweeps everything outside its session index on startup. Keep the same
+  // content-addressed store, but in a directory owned by the independent workspace index.
+  private layerPrefixStore() {
+    return (this.layerPrefixes ??= new PromptPrefixStore(
+      path.join(path.dirname(this.deps.file.file), 'layerfs-prompt-prefixes'),
+      { log: (level, message) => this.deps.diagnostics.log(level, message) },
+    ))
+  }
+
+  private prefixStore(record: SessionRecord) {
+    return bindingOf(record) ? this.layerPrefixStore() : this.promptPrefixes
+  }
+
+  private referencedPromptPrefixHashes(layered: boolean): Set<string> {
     const hashes = new Set<string>()
-    for (const record of this.records.values()) {
-      if (record.promptPrefixRef?.hash) hashes.add(record.promptPrefixRef.hash)
+    const collect = (record: SessionRecord) => {
+      if (record.promptPrefixRef?.hash && !!bindingOf(record) === layered)
+        hashes.add(record.promptPrefixRef.hash)
     }
-    for (const live of this.live.values()) {
-      if (live.record.promptPrefixRef?.hash) hashes.add(live.record.promptPrefixRef.hash)
-    }
+    for (const record of this.records.values()) collect(record)
+    for (const live of this.live.values()) collect(live.record)
     return hashes
   }
 
@@ -25611,7 +25797,11 @@ ${bounded}
     }
     this.promptPrefixSweepPending = false
     if (this.deps.file.readOnly) return 0
-    return this.promptPrefixes.sweep(() => this.referencedPromptPrefixHashes())
+    const removed = await this.promptPrefixes.sweep(() => this.referencedPromptPrefixHashes(false))
+    const index = this.deps.layers?.index
+    if (!index?.present || index.broken) return removed
+    const extra = await this.layerPrefixStore().sweep(() => this.referencedPromptPrefixHashes(true))
+    return removed + extra
   }
 
   /**
@@ -25677,6 +25867,7 @@ ${bounded}
       const byHash = new Map<
         string,
         {
+          store: PromptPrefixStore
           payload: PromptPrefixPayload
           entries: Array<{ record: SessionRecord; acpSessionId: string }>
         }
@@ -25690,15 +25881,16 @@ ${bounded}
             : {}),
         }
         const { hash } = hashPromptPrefixPayload(payload)
-        let group = byHash.get(hash)
+        const key = bindingOf(record) ? 'layer:' + hash : hash
+        let group = byHash.get(key)
         if (!group) {
-          group = { payload, entries: [] }
-          byHash.set(hash, group)
+          group = { store: this.prefixStore(record), payload, entries: [] }
+          byHash.set(key, group)
         }
         group.entries.push({ record, acpSessionId: snapshot.acpSessionId })
       }
       await mapLimit([...byHash.values()], 8, async (group) => {
-        const { hash, persisted } = await this.promptPrefixes.put(group.payload)
+        const { hash, persisted } = await group.store.put(group.payload)
         if (!persisted) return
         for (const { record, acpSessionId } of group.entries) {
           record.promptPrefixRef = { acpSessionId, hash }
@@ -25710,7 +25902,7 @@ ${bounded}
     if (dirtyIds.length > 0) {
       this.saveIndex(dirtyIds)
     }
-    await this.promptPrefixes.sweep(() => this.referencedPromptPrefixHashes())
+    await this.sweepPromptPrefixes()
   }
 
   private async loadFrozenPromptPrefix(
@@ -25720,7 +25912,7 @@ ${bounded}
     if (freshPrefix || record.acpSessionId === '') return null
     const ref = record.promptPrefixRef
     if (ref && ref.acpSessionId === record.acpSessionId) {
-      const payload = await this.promptPrefixes.get(ref.hash)
+      const payload = await this.prefixStore(record).get(ref.hash)
       if (payload) {
         if (isFrozenPromptPrefixCompatible(record, payload)) return payload
         // Stale or role/worktree-mismatched prefix (e.g. legacy Bot worktree/role cache on an
@@ -25766,7 +25958,7 @@ ${bounded}
         ? { systemPromptAppend: attach.systemPromptAppend ?? null }
         : {}),
     }
-    const hash = this.promptPrefixes.putQueued(payload)
+    const hash = this.prefixStore(record).putQueued(payload)
     record.promptPrefixRef = { acpSessionId, hash }
     delete record.promptPrefixSnapshot
     if (previousHash !== undefined && previousHash !== hash) {
@@ -26491,6 +26683,7 @@ ${bounded}
     language?: string,
     channel?: FromChannel,
     recoverGoneWorktree?: boolean,
+    layerNotice?: () => string,
   ): void {
     live.used = true
     live.userTurn =
@@ -26538,7 +26731,17 @@ ${bounded}
       })
       return
     }
-    this.startTurn(live, content, now, entryId, portId, interSession === true, recoverGoneWorktree)
+    this.startTurn(
+      live,
+      content,
+      now,
+      entryId,
+      portId,
+      interSession === true,
+      recoverGoneWorktree,
+      null,
+      layerNotice,
+    )
     // 用户在空闲态亲自发送文字消息回复时，同步结案此前遗留的非阻塞异步提问卡，避免持续阻塞工作流 report_step（#4270）。
     if (live.userTurn) this.skipQuestions(live, true)
   }
@@ -27293,6 +27496,8 @@ ${bounded}
       }
       this.clearPromptPrefix(record)
       record.agentId = agentId
+      const layer = bindingOf(record)
+      if (layer && layer.sessionId === record.id) layer.agentId = agentId
       if (provider !== undefined) {
         if (provider === null) {
           delete record.provider
@@ -28193,6 +28398,7 @@ ${bounded}
       channel?: FromChannel
       botTaskResume?: () => void
       beforeBotSend?: () => void
+      layerNotice?: () => string
     },
   ): Promise<{ itemId: string | null }> {
     this.assertRegistered(sessionId)
@@ -28268,6 +28474,13 @@ ${bounded}
           ? live.pendingInterSession.length === 0 && !this.hasRunnableUserQueue(live)
           : queue.length === 0 || queuePaused)
       ) {
+        if (options?.layerNotice) {
+          requireLayer(
+            bindingOf(live.record) && live.record.origin === 'user' && !kettu && !from,
+            'denied',
+          )
+          options.layerNotice()
+        }
         // At once: another prompt waiting on the same revive must see this turn running.
         this.sendPrompt(
           live,
@@ -28280,9 +28493,12 @@ ${bounded}
           undefined,
           language,
           channel,
+          undefined,
+          options?.layerNotice,
         )
         return { itemId: null }
       }
+      if (options?.layerNotice) requireLayer(false, 'busy')
       if (
         options?.botTaskResume ||
         (!canSend(status) && status !== 'running' && status !== 'awaiting_permission')
@@ -28338,10 +28554,10 @@ ${bounded}
         ...(clearedInterrupted ? { interrupted: null } : {}),
       })
       this.persist(live)
-      if (clearedInterrupted) this.writeIndexNow()
+      if (clearedInterrupted) this.writeIndexNow(live.id)
       this.touch(live.id)
       if (hasArtifactComments) {
-        await this.deps.file.flush()
+        await this.flushIndex(live.id)
         if (queue.length === 0 && !queuePaused && this.canAutoSteer(live)) {
           void this.drainWaitingQueue(live)
         }
@@ -28589,7 +28805,7 @@ ${bounded}
     } else {
       meta?.onDropped?.()
     }
-    if (artifactCommentDeliveries(item.content).length > 0) await this.deps.file.flush()
+    if (artifactCommentDeliveries(item.content).length > 0) await this.flushIndex(sessionId)
   }
 
   private armHeldUnqueuedTimer(sessionId: string, held: HeldUnqueuedPrompt, delayMs: number): void {
@@ -28671,7 +28887,8 @@ ${bounded}
         this.unqueuedUndo.delete(sessionId)
         this.persist(live)
         this.touch(live.id)
-        if (artifactCommentDeliveries(held.item.content).length > 0) await this.deps.file.flush()
+        if (artifactCommentDeliveries(held.item.content).length > 0)
+          await this.flushIndex(sessionId)
         return { restored: true }
       } finally {
         if (held.restoring === run) held.restoring = undefined
@@ -29120,6 +29337,7 @@ ${bounded}
     interSession = false,
     recoverGoneWorktree?: boolean,
     retryNoticeId: string | null = null,
+    layerNotice?: () => string,
   ): void {
     const turn = this.openTurn(
       live,
@@ -29132,6 +29350,7 @@ ${bounded}
       recoverGoneWorktree,
       retryNoticeId,
     )
+    if (layerNotice) turn.layerNotice = layerNotice
     this.deps.agentInbox?.resolveOpenForSessions?.([live.id], {
       kinds: ['report', 'failed'],
       excludeTurnId: turn.turnId,
@@ -29271,7 +29490,7 @@ ${bounded}
       ...(live.thread.session.waitingBackground ? { waitingBackground: false } : {}),
     })
     this.persist(live)
-    if (clearedInterrupted) this.writeIndexNow()
+    if (clearedInterrupted) this.writeIndexNow(live.id)
     this.syncRunningSnapshot()
     this.touch(live.id)
     return turn
@@ -29941,6 +30160,7 @@ ${bounded}
     if (this.recordOf(sessionId).origin === 'subagent') {
       throw new HostError('restricted', t('session.subagent.noFork'))
     }
+    if (this.deps.layers?.index.binding(sessionId)) throw new LayerError('unsupported')
     const source = await this.revive(sessionId)
     await this.ensureWhole(source)
     // Whole-session forks copy the agent's session, so a pending rewind must cut it first.
@@ -31132,10 +31352,30 @@ ${bounded}
           }
           return
         }
+        const layer = bindingOf(live.record)
+        if (layer) {
+          await this.cwdOf(live)
+          const first = await this.deps.layers?.dispatch(live.id)
+          try {
+            if (cancelledBeforePrompt()) {
+              if (first) await this.deps.layers?.unsent(live.id)
+              return
+            }
+            requireLayer(layer.phase === 'ready' && !layer.cancel, 'mount')
+            if (turn.layerNotice) {
+              requireLayer(live.userTurn && !slash, 'denied')
+              wire = [{ type: 'text', text: turn.layerNotice() }, ...wire]
+            }
+          } catch (error) {
+            if (first) await this.deps.layers?.unsent(live.id)
+            throw error
+          }
+        }
         turn.promptDispatched = true
         if (reportId) this.deps.finishBotReportClaim?.(live.id, reportId, true)
         const entryId = turn.entryId
         const sent = (ref: string): void => {
+          if (layer) this.deps.layers?.accepted(live.id)
           // Codex supplies its reference after turn/start replies. Claude supplies a local UUID.
           if (harnessOf(expectedAgentId) === 'codex') recordComments()
           if (!entryId || live.thread.byId[entryId]?.kind !== 'user') return
@@ -31173,6 +31413,7 @@ ${bounded}
         )
           .then(
             (res) => {
+              if (layer) this.deps.layers?.accepted(live.id)
               if (turn.cancelTrace && turn.cancelTrace.promptExitedAt === null) {
                 turn.cancelTrace.promptExitedAt = performance.now()
                 turn.cancelTrace.promptOutcome = res.stopReason
@@ -31181,6 +31422,7 @@ ${bounded}
               return recorded ? recorded.then(() => res) : res
             },
             (err: unknown) => {
+              if (layer) this.deps.layers?.uncertain(live.id)
               if (turn.cancelTrace && turn.cancelTrace.promptExitedAt === null) {
                 turn.cancelTrace.promptExitedAt = performance.now()
                 turn.cancelTrace.promptOutcome = 'error'
@@ -32880,6 +33122,8 @@ ${bounded}
     const turn = record?.lastTurn
     if (!record || turn?.reason !== 'limit' || typeof turn.continuesAt !== 'number') return
     if (
+      visibleFolder(record) === null ||
+      bindingOf(record)?.stage === 'uncertain' ||
       !this.deps.settings().continueAfterLimit ||
       this.isArchived(record) ||
       (record.origin === 'bot_work' && this.deps.botWorkSuperseded?.(sessionId))
@@ -33186,9 +33430,11 @@ ${bounded}
     if (live.thread.session.usage?.cache) this.scheduleCacheRead(live)
     if (harnessOf(live.record.agentId) === 'pi') void this.noteOutsideTail(live.record)
     const git = this.deps.git()
-    if (git) {
-      git.turnEnded(workDir(live.record), live.id)
-      live.record.branch = git.currentBranch(workDir(live.record)) ?? live.record.branch
+    if (bindingOf(live.record)) queueMicrotask(() => this.deps.layers?.turnEnded(live.id))
+    const gitRoot = git ? visibleFolder(live.record) : null
+    if (git && gitRoot !== null) {
+      git.turnEnded(gitRoot, live.id)
+      live.record.branch = git.currentBranch(gitRoot) ?? live.record.branch
     }
     const nowWaiting = this.waitingCountOf(live, now) + (this.deps.cards?.waiting(live.id) ?? 0) > 0
     const alreadyNotifiedByWait =
@@ -33477,9 +33723,9 @@ ${bounded}
 
   private async readListedTitle(live: Live, retry: boolean): Promise<void> {
     const { agentId, acpSessionId } = live.record
-    const projectPath = workDir(live.record)
+    const projectPath = visibleFolder(live.record)
     const connection = live.connection
-    if (!connection) return
+    if (!connection || projectPath === null) return
     let title: string | null
     try {
       const listed = await connection.listSessions(projectPath, null)
@@ -33654,7 +33900,8 @@ ${bounded}
     const targetKey = pathKey(projectPath, this.deps.platform)
     for (const live of this.live.values()) {
       if (!live.turn) continue
-      if (pathKey(workDir(live.record), this.deps.platform) === targetKey) {
+      const folder = visibleFolder(live.record)
+      if (folder !== null && pathKey(folder, this.deps.platform) === targetKey) {
         return true
       }
     }
@@ -33850,7 +34097,8 @@ ${bounded}
   /** The paths a turn's edits touched, relative to the project when they lie inside it. */
   private turnChanges(live: Live, turn: Turn): string[] {
     const api = this.deps.platform === 'win32' ? path.win32 : path.posix
-    const root = workDir(live.record)
+    const root = visibleFolder(live.record)
+    if (root === null) return []
     const paths = new Set<string>()
     for (const entry of this.turnEntries(live, turn)) {
       if (
@@ -39417,7 +39665,8 @@ ${bounded}
   /** Agent-wide or scope-matched fresh catalog options applicable to a detached session, if any. */
   private cachedCatalogFor(record: SessionRecord): readonly ConfigOption[] | null {
     if (record.origin === 'subagent' || record.provider) return null
-    const folder = workDir(record)
+    const folder = visibleFolder(record)
+    if (folder === null) return null
     const refreshed = this.modelsRefreshed.get(this.modelCatalogScopeKey(record.agentId, folder))
     if (refreshed && refreshed.config.length > 0) return refreshed.config
     const entry = this.deps.options?.get(record.agentId)
@@ -39477,11 +39726,15 @@ ${bounded}
   ): void {
     if (fresh.length === 0) return
     const scopeKey = this.modelCatalogScopeKey(agentId, folder)
+    const applies = (record: SessionRecord): boolean => {
+      const cwd = visibleFolder(record)
+      return cwd !== null && this.modelCatalogScopeKey(record.agentId, cwd) === scopeKey
+    }
     for (const other of this.live.values()) {
       if (other.id === excludeSessionId || other.closing || other.prepared) continue
       if (other.connection || other.thread.session.status !== 'closed') continue
       if (other.record.origin === 'subagent' || other.record.provider) continue
-      if (this.modelCatalogScopeKey(other.record.agentId, workDir(other.record)) !== scopeKey) {
+      if (!applies(other.record)) {
         continue
       }
       if (readAt !== null) other.modelsReadAt = readAt
@@ -39494,7 +39747,7 @@ ${bounded}
       if (watchedId === excludeSessionId || ports.size === 0 || this.live.has(watchedId)) continue
       const record = this.records.get(watchedId)
       if (!record || record.origin === 'subagent' || record.provider) continue
-      if (this.modelCatalogScopeKey(record.agentId, workDir(record)) !== scopeKey) continue
+      if (!applies(record)) continue
       void this.readHead(record)
         .catch(() => null)
         .then((stored) => {
@@ -39504,7 +39757,7 @@ ${bounded}
             this.live.has(watchedId) ||
             this.records.get(watchedId) !== record ||
             record.provider ||
-            this.modelCatalogScopeKey(record.agentId, workDir(record)) !== scopeKey
+            !applies(record)
           ) {
             return
           }
@@ -39738,6 +39991,7 @@ ${bounded}
     }
     if (record.archivedAt !== undefined) return
     await this.settled(sessionId)
+    if (bindingOf(record)) await this.deps.layers?.archive(sessionId)
     const left = subSessions ? [] : this.listedSubSessions(sessionId)
     const staying = new Set(
       left.flatMap((child) => [child.id, ...this.descendants(child.id).map((item) => item.id)]),
@@ -40406,6 +40660,8 @@ ${bounded}
   workFolder(sessionId: string): string | null {
     const record = this.live.get(sessionId)?.record ?? this.records.get(sessionId)
     if (!record) return null
+    const layer = bindingOf(record)
+    if (layer) return visibleFolder(record)
     const { worktree } = record
     return worktree && worktree.path !== '' && worktree.removed === undefined
       ? worktree.path
@@ -40447,7 +40703,7 @@ ${bounded}
     if (!value) return
     if (options?.ownSession) {
       this.rename(sessionId, value)
-      if (this.records.has(sessionId)) this.writeIndexNow()
+      if (this.records.has(sessionId)) this.writeIndexNow(sessionId)
       return
     }
     const record = this.recordOf(sessionId)
@@ -40985,6 +41241,7 @@ ${bounded}
   ): Promise<DelegateAgentsResult> {
     const record = this.recordOf(sessionId)
     if (this.live.get(sessionId)?.prepared) throw notFound(t('session.notFound'))
+    if (bindingOf(record)) return { canDelegate: false, agents: [] }
     const reason = this.delegateUnavailableReason(record)
     if (reason !== null) return { canDelegate: false, reason, agents: [] }
 
@@ -41064,6 +41321,7 @@ ${bounded}
   ): Promise<SessionSummary> {
     const parent = this.recordOf(params.sessionId)
     if (this.live.get(params.sessionId)?.prepared) throw notFound(t('session.notFound'))
+    if (bindingOf(parent)) throw new LayerError('unsupported')
     const reason = this.delegateUnavailableReason(parent)
     if (reason === 'not_user_session') {
       throw new HostError('restricted', t('session.delegate.notUserSession'))
@@ -42152,7 +42410,7 @@ ${bounded}
       }
       clearedQueue += this.clearQueuedForStop(item.id)
     }
-    const writingQueue = clearedArtifactComments ? this.deps.file.flush() : null
+    const writingQueue = clearedArtifactComments ? this.flushIndex() : null
 
     // A journal failure must not leave the live turn running after Stop.
     const reportStops = Promise.allSettled(
@@ -42892,20 +43150,16 @@ ${bounded}
 
   /** Whether the session's first message, and what follows it, waits for its worktree. */
   private waitsForWorktree(live: Live): boolean {
-    const { worktree } = live.record
-    if (!worktree || worktree.removed !== undefined) return false
-    const key = pathKey(worktree.path, this.deps.platform)
-    if (!this.preparing.has(key) && !worktree.pending) return false
-    return this.deps.worktrees?.settings(live.record.projectPath).waitForSetup ?? true
+    return this.worktreeWait(live) !== undefined
   }
 
-  /** 判断会话是否正等待工作树处于进行中的 setup 阶段（不含 setup-failed，避免失败后永久阻塞回收）。 */
-  private waitsForWorktreeSetup(live: Live): boolean {
+  private worktreeWait(live: Live): 'setup' | 'setup-failed' | undefined {
     const { worktree } = live.record
-    if (!worktree || worktree.removed !== undefined) return false
-    const key = pathKey(worktree.path, this.deps.platform)
-    if (this.preparing.get(key)?.state !== 'setup') return false
-    return this.deps.worktrees?.settings(live.record.projectPath).waitForSetup ?? true
+    if (!worktree || worktree.removed !== undefined) return
+    const state = this.preparing.get(pathKey(worktree.path, this.deps.platform))?.state
+    if (!state && !worktree.pending) return
+    if (this.deps.worktrees?.settings(live.record.projectPath).waitForSetup === false) return
+    return state === 'setup' ? 'setup' : 'setup-failed'
   }
 
   /**
@@ -42918,6 +43172,16 @@ ${bounded}
     live: Live,
     options?: { recoverGone?: boolean; hintText?: string },
   ): Promise<string> {
+    const layer = bindingOf(live.record)
+    if (layer) {
+      const lease = await this.deps.layers?.roots.acquireRoot(live.id, layer.generation)
+      requireLayer(lease, 'mount')
+      try {
+        return lease.cwd
+      } finally {
+        lease.release()
+      }
+    }
     const { worktree } = live.record
     if (!worktree) return live.record.projectPath
     if (worktree.removed === 'branch') {
@@ -43170,8 +43434,8 @@ ${bounded}
       for (const record of this.worktreeUsers(worktree.path)) {
         const live = this.live.get(record.id)
         if (live) {
-          // 工作树初始化失败后清理 heldFirst 占位并刷新空闲释放，避免内存高压下永久滞留。
-          live.heldFirst = null
+          // Only an interactive session can resume its unsent prompt on Retry or Skip.
+          if (record.origin !== 'user') live.heldFirst = null
           this.refreshRelease(live)
         }
         this.touch(record.id)
@@ -43911,6 +44175,7 @@ ${bounded}
       throw new HostError('restricted', t('session.subagent.deletedWithParent'))
     }
     await this.settled(sessionId)
+    if (bindingOf(record)) await this.deps.layers?.retire(sessionId)
     const all = [...this.descendants(sessionId), record]
     for (const item of all) {
       await this.withdrawSessionDecisions(item.id)
@@ -44024,6 +44289,7 @@ ${bounded}
 
   /** Clears the index; the agents keep their transcripts. */
   async removeAll(): Promise<void> {
+    if (this.deps.layers?.index.bindings.size) throw new LayerError('dirty')
     await Promise.allSettled([...this.reviving.values(), ...this.releasing.values()])
     await Promise.all([...this.live.values()].map((l) => this.dropPrepared(l)))
     const live = [...this.live.values()]
@@ -44057,6 +44323,8 @@ ${bounded}
         .map((l) => this.dropPrepared(l)),
     )
     const inProject = this.list().filter(belongs)
+    for (const row of inProject)
+      if (row.layerfs && row.origin === 'user') await this.deps.layers?.archive(row.id)
     await Promise.all(inProject.map((summary) => this.settled(summary.id)))
     const records = inProject
       .map((summary) => this.live.get(summary.id)?.record ?? this.records.get(summary.id))
@@ -44069,6 +44337,12 @@ ${bounded}
 
   /** Removes a project's sessions from the index, closing live ones first. */
   async removeProject(projectPath: string): Promise<void> {
+    if (
+      [...this.records.values()].some(
+        (row) => bindingOf(row) && samePath(row.projectPath, projectPath, this.deps.platform),
+      )
+    )
+      throw new LayerError('dirty')
     const belongs = this.projectMembership(projectPath)
     await Promise.all(
       [...this.live.values()]
@@ -44119,7 +44393,11 @@ ${bounded}
     const store = this.deps.threads
     if (!store) return
     const candidates = [...this.records.values()].filter(
-      (record) => record.origin !== 'routine' && this.atLaunch.has(record.id) && mayBeEmpty(record),
+      (record) =>
+        !bindingOf(record) &&
+        record.origin !== 'routine' &&
+        this.atLaunch.has(record.id) &&
+        mayBeEmpty(record),
     )
     const empty = new Set<string>()
     await Promise.all(
@@ -44398,7 +44676,7 @@ ${bounded}
       if (changed) {
         await this.deps.projects.add(existing.projectPath)
         this.saveIndex(existing.id)
-        this.writeIndexNow()
+        this.writeIndexNow(existing.id)
         this.touch(existing.id)
       }
       return this.summary(existing.id)
@@ -44466,7 +44744,7 @@ ${bounded}
     this.records.set(record.id, record)
     this.indexRecordLinks(record)
     this.saveIndex(record.id)
-    this.writeIndexNow()
+    this.writeIndexNow(record.id)
     this.touch(record.id)
     return this.summary(record.id)
   }
@@ -44831,7 +45109,7 @@ ${bounded}
 
     const sessions = this.activeRunningSnapshots(
       gracefulShutdown && process.env.TUTTI_WORKSPACE === '1',
-    )
+    ).filter((snapshot) => !this.deps.layers?.index.binding(snapshot.sessionId))
     if (gracefulShutdown || sessions.length === 0) {
       this.stopRunningHeartbeat()
     } else if (this.runningHeartbeatTimer === null && this.timings.runningHeartbeatMs > 0) {
@@ -44991,7 +45269,7 @@ ${bounded}
 
     if (marked.length > 0) {
       this.saveIndex()
-      await this.deps.file.flush()
+      await this.flushIndex()
       for (const sessionId of marked) {
         this.touch(sessionId)
       }
@@ -45034,7 +45312,7 @@ ${bounded}
     }
     if (options.save !== false) {
       this.saveIndex(sessionId)
-      this.writeIndexNow()
+      this.writeIndexNow(sessionId)
     }
     if (options.touch !== false) {
       this.touch(sessionId)

@@ -227,6 +227,13 @@ function programTitle(title: string): string {
 
 /** Owns every pty: spawning, output batching, flow control, replay, titles and exit. */
 export class TerminalManager {
+  // A killed shell can outlive its tab. Keep the lease until the actual PTY exit.
+  private readonly layerPtys = new Map<PtyProcess, string>()
+  privateLayer(id: string): boolean {
+    const info = this.terminals.get(id)?.info
+    return !!info && this.options.projects.managed(info.projectPath)
+  }
+
   private readonly restarts = new Map<string, Promise<TerminalInfo>>()
   private readonly terminals = new Map<string, Terminal>()
   private shellPath: string | null = null
@@ -411,6 +418,8 @@ export class TerminalManager {
 
   /** Hands the project's terminals that belong to no session yet to `sessionId`. */
   async assign(projectPath: string, sessionId: string): Promise<void> {
+    if (!this.options.projects.compatible(projectPath, sessionId))
+      throw new TerminalError('restricted', t('terminal.unknownProject'))
     const project = await this.options.projects.match(projectPath)
     if (!project) return
     for (const terminal of this.terminals.values()) {
@@ -495,6 +504,16 @@ export class TerminalManager {
   async agentCall(call: TerminalCall): Promise<TerminalCallAnswer> {
     try {
       switch (call.kind) {
+        case 'workspaceIdle': {
+          const projects = this.options.projects
+          const expected =
+            call.inspect === true
+              ? projects.mountedFor(call.folder, call.sessionId)
+              : projects.revoked(call.folder)
+          if (!expected || [...this.layerPtys.values()].includes(call.folder))
+            return failure('restricted', t('terminal.unknownProject'))
+          return { result: { kind: 'closed' } }
+        }
         case 'run':
           return await this.agentRun(call)
         case 'reply':
@@ -1347,6 +1366,12 @@ export class TerminalManager {
 
   private async spawn(terminal: Terminal, expectedGeneration?: number): Promise<void> {
     const spawnPty = await this.loadPty()
+    const { projects } = this.options
+    const { projectPath, sessionId } = terminal.info
+    if (projects.managed(projectPath) || projects.managedSession(sessionId)) {
+      if (!(await projects.allowSpawn(projectPath, sessionId)) || projects.revoked(projectPath))
+        throw new TerminalError('restricted', t('terminal.unknownProject'))
+    }
     if (
       expectedGeneration !== undefined &&
       (expectedGeneration !== terminal.generation ||
@@ -1381,10 +1406,12 @@ export class TerminalManager {
       )
     }
     terminal.pty = pty
+    if (projects.managed(projectPath)) this.layerPtys.set(pty, projectPath)
     pty.onData((data) => {
       if (terminal.generation === generation) this.receive(terminal, data)
     })
     pty.onExit(({ exitCode, signal }) => {
+      this.layerPtys.delete(pty)
       if (terminal.generation === generation) this.exited(terminal, exitCode, signal)
     })
     if (terminal.command) {

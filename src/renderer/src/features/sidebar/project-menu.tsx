@@ -1,3 +1,4 @@
+import { useLayerSupport } from '@renderer/features/session/new-session/use-layer-launch'
 import {
   Add01Icon,
   Archive01Icon,
@@ -123,6 +124,7 @@ export function ProjectMenuItems({
     return s.status[project.path]?.repo !== null
   })
   const hostVersion = useProjectHostVersion(hostId)
+  const layerEnabled = useLayerSupport(hostId)
   const worktreeSettings = hostSupportsWorktreeSettings(hostVersion)
   const pinned = project.pinnedAt != null
   const sortMode = projectSessionSort(project)
@@ -228,7 +230,7 @@ export function ProjectMenuItems({
             onClick={() => openWorktreeSettings(project)}
           >
             <MenuGlyph icon={GitBranchIcon} />
-            {t('project.menu.worktreeSettings')}
+            {t(layerEnabled ? 'project.menu.workspaceSettings' : 'project.menu.worktreeSettings')}
           </DropdownMenuItem>
         )
       case 'archiveFinished':

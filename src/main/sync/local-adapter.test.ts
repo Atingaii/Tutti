@@ -846,6 +846,32 @@ function makeStandardPackages(): Record<string, MarketPackageSpec> {
 }
 
 describe('file-backed sync snapshots', () => {
+  it('keeps a LayerFS selection made during a pending settings import', async () => {
+    const dir = path.join(root, 'workspace-settings')
+    const settings = await SettingsStore.load(dir)
+    const adapter = new DesktopLocalSyncAdapter({ userDataPath: dir, settings })
+    const imported = !settings.get().git.backgroundFetch
+    const job = adapter.applyRemoteChanges({
+      settings: { 'git.newSessionWorkspace': 'worktree', 'git.backgroundFetch': imported },
+      upserts: [
+        {
+          domain: 'commands-roles',
+          itemId: 'command:sample',
+          value: { kind: 'command', name: 'sample', content: '# Sample\n' },
+        },
+      ],
+      deletes: [],
+    })
+    settings.update({ git: { newSessionWorkspace: 'layerfs' } })
+    await job
+    await settings.flush()
+    const saved = await SettingsStore.load(dir)
+    expect(saved.get().git).toMatchObject({
+      newSessionWorkspace: 'layerfs',
+      backgroundFetch: imported,
+    })
+  })
+
   const permissionsApply = process.platform !== 'win32' && process.getuid?.() !== 0
 
   async function withDevices(

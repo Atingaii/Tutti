@@ -107,6 +107,9 @@ export interface PortDevice {
   imageRefs?: true
   /** The device's pages hold long tool outputs and inputs as digests (`TOOL_DIGESTS_FEATURE`). */
   toolDigests?: true
+  layerfsV1?: true
+  /** Opaque scope from a managed browser's authenticated workspace binding. */
+  workspaceOwner?: string
   /** 设备支持增量命令输出补丁（`TOOL_OUTPUT_APPEND_FEATURE`）。 */
   toolOutputAppend?: true
   /** The device natively consumes structured diff hunks (`STRUCTURED_DIFF_FEATURE`). */
@@ -160,6 +163,8 @@ export function parsePortDevice(value: unknown): PortDevice | null {
     browser,
     imageRefs,
     toolDigests,
+    layerfsV1,
+    workspaceOwner,
     toolOutputAppend,
     structuredDiff,
     deviceListWatch,
@@ -174,6 +179,13 @@ export function parsePortDevice(value: unknown): PortDevice | null {
     ...(browser === true ? { browser } : {}),
     ...(imageRefs === true ? { imageRefs } : {}),
     ...(toolDigests === true ? { toolDigests } : {}),
+    ...(layerfsV1 === true ? { layerfsV1 } : {}),
+    ...(layerfsV1 === true &&
+    workspaceHostId === undefined &&
+    typeof workspaceOwner === 'string' &&
+    /^[a-f0-9]{64}$/.test(workspaceOwner)
+      ? { workspaceOwner }
+      : {}),
     ...(toolOutputAppend === true ? { toolOutputAppend } : {}),
     ...(structuredDiff === true ? { structuredDiff } : {}),
     ...(deviceListWatch === true ? { deviceListWatch } : {}),

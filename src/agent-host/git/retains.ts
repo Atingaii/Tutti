@@ -36,6 +36,12 @@ export class GitRetains {
     return this.projects.get(key)?.ports.keys() ?? []
   }
 
+  dropProject(key: string): string[] {
+    const project = this.projects.get(key)
+    this.projects.delete(key)
+    return [...(project?.ports.keys() ?? [])]
+  }
+
   dropPort(portId: string): void {
     for (const [key, project] of this.projects) {
       if (project.ports.delete(portId) && project.ports.size === 0) this.projects.delete(key)

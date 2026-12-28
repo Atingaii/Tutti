@@ -54,6 +54,7 @@ export interface FakeAgentModule {
     env?: Env
     exit?: (code: number) => void
     log?: (line: string) => void
+    onUserPrompt?: (cwd: string, text: string) => Promise<void>
     oneSession?: boolean
   }): AgentApp
 }
@@ -279,6 +280,7 @@ export class TestPort implements PortChannel<FromPort<HostEvent>> {
 }
 
 export interface TestHostOptions {
+  promptSuggestions?: boolean
   userDataPath?: string
   agentEnv?: Env
   settings?: HostSettings
@@ -398,7 +400,7 @@ export async function startTestHost(options: TestHostOptions = {}): Promise<Test
       startedSessions: options.startedSessions ?? DEFAULT_SETTINGS.startedSessions,
       usage: { fromComputer: false },
       sessionTitles: true,
-      promptSuggestions: true,
+      promptSuggestions: options.promptSuggestions ?? true,
       continueAfterLimit: true,
       agentPasswords: false,
       lightModel: { mode: 'small' },

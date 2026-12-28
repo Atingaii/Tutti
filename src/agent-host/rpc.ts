@@ -26,6 +26,7 @@ import { forbiddenToDevices } from '@shared/remote/allow-list'
 import type { PortDevice } from '@shared/remote/device'
 import { findPlaces, isBinary } from '@shared/remote/places'
 import type { DigestedThreadEntry, ThreadEntry } from '@shared/thread'
+import type { LayerGate } from './layerfs/gate'
 import { HostError, isHostError } from './errors'
 import { t } from './i18n'
 
@@ -46,6 +47,7 @@ export type Handlers = {
 export type Validators = { [M in HostMethod]: (params: unknown) => HostParams<M> }
 
 export interface PortHubDeps {
+  layers?: LayerGate
   handlers: Handlers
   validators: Validators
   /** A port closed: its watches and retains go with it. */
@@ -352,6 +354,7 @@ export class PortHub {
       this.pacers.delete(portId)
       this.takes.delete(portId)
       this.forgetLoad(portId)
+      this.deps.layers?.close(portId)
       this.deps.closed(portId)
     })
     return portId
@@ -398,11 +401,15 @@ export class PortHub {
     const cache: OutboundEventCache = {}
     for (const [portId, channel] of this.ports) {
       if (!this.takesEvent(portId, event)) continue
+      const eligible = this.deps.layers
+        ? this.deps.layers.event(this.devices.get(portId), event)
+        : event
+      if (!eligible) continue
       const sent = adaptOutboundEvent(
-        event,
+        eligible,
         this.readsImageRefs(portId),
         this.readsStructuredDiffs(portId),
-        cache,
+        eligible === event ? cache : {},
       )
       const pacer = this.pacers.get(portId)
       if (pacer) pacer.enqueue(sent)
@@ -414,11 +421,15 @@ export class PortHub {
     const cache: OutboundEventCache = {}
     for (const portId of portIds) {
       if (!this.takesEvent(portId, event)) continue
+      const eligible = this.deps.layers
+        ? this.deps.layers.event(this.devices.get(portId), event)
+        : event
+      if (!eligible) continue
       const sent = adaptOutboundEvent(
-        event,
+        eligible,
         this.readsImageRefs(portId),
         this.readsStructuredDiffs(portId),
-        cache,
+        eligible === event ? cache : {},
       )
       const pacer = this.pacers.get(portId)
       if (pacer) pacer.enqueue(sent)
@@ -485,6 +496,7 @@ export class PortHub {
       this.takes.delete(portId)
       this.forgetLoad(portId)
       channel.close()
+      this.deps.layers?.close(portId)
       this.deps.closed(portId)
     }
     this.windowPaces.clear()
@@ -711,6 +723,7 @@ export class PortHub {
       throw new HostError('invalid_params', (error as Error).message)
     }
     logRequest(method, params, ctx.device?.id ?? null)
-    return this.deps.handlers[method](params, ctx)
+    const run = () => this.deps.handlers[method](params, ctx)
+    return this.deps.layers ? this.deps.layers.run(method, params, ctx, run) : run()
   }
 }

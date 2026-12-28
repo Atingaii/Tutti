@@ -335,7 +335,7 @@ function TerminalBottomHeader({
         `${item.id}|${item.name}|${item.selected}|${item.control}|${item.dot?.tone}|${item.code}`,
     )
     .join('\n')
-  const { stripRef, tight } = useTabRowFit(`${signature}|${starting}`)
+  const { stripRef, tight } = useTabRowFit(`${signature}|${starting}`, panel, items)
 
   const drop = useCallback((item: TerminalTabItem) => {
     if (item.terminal.stale) forgetTerminal(item.id)
@@ -580,10 +580,6 @@ function BottomTerminalTab({
     },
     [handleRef],
   )
-
-  useEffect(() => {
-    if (item.selected) button.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [item.selected])
 
   useEffect(() => {
     if (editing || !refocus.current) return

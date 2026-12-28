@@ -679,6 +679,18 @@ export function SidePanelArea({
   // that finishes after the panel or pane changed, leaves the pane as it is.
   useEffect(() => {
     const now = { panel: terminalPanel ?? '', open: terminalOpen }
+    // Saving withdraws the folder briefly. Restoring it is not a request to
+    // start a terminal or move keyboard focus out of the workspace popover.
+    if (
+      !terminalProjectPath &&
+      terminalPanel &&
+      previous.current.panel === terminalPanel &&
+      previous.current.open &&
+      useSessionsStore.getState().byId[terminalPanel]?.layerfs
+    ) {
+      opening.current = false
+      return
+    }
     const tracked = trackTerminalOpen(previous.current, now, opening.current)
     opening.current = tracked.opening
     previous.current = now

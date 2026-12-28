@@ -9959,7 +9959,8 @@ export class AgentHost {
         ...(await sessions.requests(sessionId, imagesFor(device))),
         suggestions: await this.workflowSuggestions.waitingFor(sessionId),
       }),
-      'sessions.outline': ({ sessionId }) => sessions.outline(sessionId),
+      'sessions.outline': ({ sessionId, includeDelegated }) =>
+        sessions.outline(sessionId, includeDelegated),
       'sessions.modelRequests': ({ sessionId, before }) =>
         sessions.modelRequests(sessionId, before ?? null),
       'sessions.modelRequestsOverview': ({ sessionId }) =>

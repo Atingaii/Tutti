@@ -183,6 +183,16 @@ describe('createValidators', () => {
     }
   })
 
+  it('requires explicit opt-in for cross-session prompts in an outline', () => {
+    const outline = posix['sessions.outline']
+    expect(outline({ sessionId: 's' })).toEqual({ sessionId: 's' })
+    for (const includeDelegated of [true, false]) {
+      const query = { sessionId: 's', includeDelegated }
+      expect(outline({ ...query, from: 'other' })).toEqual(query)
+    }
+    rejects(() => outline({ sessionId: 's', includeDelegated: 'true' }))
+  })
+
   it('returns only the known fields', () => {
     expect(posix['sessions.open']({ sessionId: 's', other: 'x' })).toEqual({ sessionId: 's' })
     expect(posix['agents.check']({})).toEqual({})

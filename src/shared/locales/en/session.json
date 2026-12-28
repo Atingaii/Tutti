@@ -1898,6 +1898,8 @@
     "outline": {
       "label_one": "Outline, {{count}} message",
       "label_other": "Outline, {{count}} messages",
+      "from": "From {{name}}",
+      "delegated": "From another session",
       "noText": "No text",
       "matches_one": "{{count}} match",
       "matches_other": "{{count}} matches",

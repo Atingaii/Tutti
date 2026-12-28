@@ -664,6 +664,83 @@ describe('the thread database', () => {
     again.close()
   })
 
+  it('lists cross-session prompts in an outline on request, never internal reports or reminders', () => {
+    const file = tempFile()
+    const db = open(file)
+    const from = { sessionId: 'upstream', title: 'Review\nqueue', hostName: 'Other' }
+    const message = (id: string) => ({
+      kind: 'user' as const,
+      id,
+      from,
+      content: [{ type: 'text' as const, text: id }],
+    })
+    const entries: ThreadEntry[] = [
+      user('manual'),
+      message('Review this'),
+      {
+        ...message('Inspect again'),
+        from: { ...from, bot: { id: 'b', name: 'Atlas', level: 'commands' } },
+        at: 12,
+      },
+      {
+        ...message('Report'),
+        from: { ...from, ended: { agent: 'Codex', stopReason: 'end_turn' } },
+      },
+      { ...message('Wake'), from: { ...from, event: { kind: 'retried' } } },
+      {
+        ...message('Delivery'),
+        from: {
+          ...from,
+          handoff: {
+            id: 'h',
+            botId: 'b',
+            name: 'Atlas',
+            title: 'Done',
+            status: 'completed',
+            result: null,
+            tookMs: 10,
+          },
+        },
+      },
+      { ...message('Approval'), approval: true },
+      { ...message('Reminder'), kettu: true },
+      { kind: 'session_message', id: 'receipt', senderId: 'upstream', content: [] },
+      user('manual-again'),
+    ]
+    db.write('s1', { head, entries: entries.map((entry, pos) => ({ pos, entry })) })
+    db.setOutlineTitles('s1', [{ pos: 1, title: 'Review request' }])
+    const local = [
+      { pos: 0, entryId: 'manual', text: 'manual', title: null },
+      { pos: 9, entryId: 'manual-again', text: 'manual-again', title: null },
+    ]
+    const expected = [
+      local[0],
+      {
+        pos: 1,
+        entryId: 'Review this',
+        text: 'Review this',
+        senderName: 'Review queue',
+        title: 'Review request',
+      },
+      {
+        pos: 2,
+        entryId: 'Inspect again',
+        text: 'Inspect again',
+        senderName: 'Atlas',
+        title: null,
+        at: 12,
+      },
+      local[1],
+    ]
+    expect(db.outline('s1')?.entries).toStrictEqual(local)
+    expect(db.outline('s1', true)?.entries).toStrictEqual(expected)
+    db.close()
+    const reopened = open(file)
+    expect(reopened.outline('s1', true)?.entries).toStrictEqual(expected)
+    expect(reopened.outline('s1', false)?.entries).toStrictEqual(local)
+    reopened.close()
+  })
+
   it('reads when each outline message was sent, and leaves it out when it was stored without one', () => {
     const file = tempFile()
     const db = open(file)

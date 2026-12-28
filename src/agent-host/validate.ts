@@ -4270,7 +4270,10 @@ export function createValidators(platform: Platform): Validators {
       return { sessionId: sessionId(o), entryId: string(o, 'entryId', ACP_ID_CHARS) }
     },
     'sessions.requests': session,
-    'sessions.outline': session,
+    'sessions.outline': (params) => {
+      const includeDelegated = optionalFlag(fields(params), 'includeDelegated')
+      return { ...session(params), ...(includeDelegated !== undefined && { includeDelegated }) }
+    },
     'sessions.modelRequests': (params) => {
       const o = fields(params)
       // A byte offset into a session file, or OpenCode's base64url cursor.

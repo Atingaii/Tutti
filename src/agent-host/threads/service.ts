@@ -229,7 +229,7 @@ function runPlain(
     case 'mentions':
       return db.mentions(request.sessionId, request.text)
     case 'outline':
-      return db.outline(request.sessionId)
+      return db.outline(request.sessionId, request.includeDelegated)
     case 'usages':
       return db.usages(request.sessionIds)
     case 'search':

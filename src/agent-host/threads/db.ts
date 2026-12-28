@@ -21,7 +21,7 @@ import { type ArtifactTypeInfo, isArtifactTypeName } from '@shared/artifact-type
 import type { SessionOutputs } from '@shared/agent-host'
 import type { ArtifactBrief } from '@shared/host-control'
 import { githubReferenceFromLink, schemelessGitHubLinks } from '@shared/git'
-import { OUTLINE_TEXT } from '@shared/outline'
+import { outlineSender, OUTLINE_TEXT } from '@shared/outline'
 import { isRoutineRun, type RoutineRun } from '@shared/routines'
 import { countMatchSpans, foldBulk } from '@shared/search-fold'
 import {
@@ -909,11 +909,12 @@ function prepareAll(db: DatabaseSync) {
     turnFrom: sql(
       'SELECT turn FROM entries WHERE session_id = ? AND pos >= ? ORDER BY pos LIMIT 1',
     ),
-    // A message's text as `outlineText` reads it, in two parts: the length, then the session.
+    // Keep the stored prompt filter in step with isOutlinePrompt in shared/outline.
     // Legacy Bot prompts that start with `<kettu-bot-context>` are read uncut here so JS can strip
     // a preamble longer than `OUTLINE_TEXT` before slicing the actual user message.
     userMessages: sql(`
-      SELECT e.pos, e.entry_id, t.title, json_extract(e.json, '$.at') AS at,
+      SELECT json_extract(e.json, '$.from.title') AS sender_title,
+        json_extract(e.json, '$.from.bot.name') AS sender_bot, e.pos, e.entry_id, t.title, json_extract(e.json, '$.at') AS at,
         json_extract(e.json, '$.steered') AS steered,
         CASE WHEN instr(e.json, '<kettu-bot-context>') > 0
           THEN (SELECT group_concat(json_extract(part.value, '$.text'), char(10))
@@ -930,7 +931,12 @@ function prepareAll(db: DatabaseSync) {
           WHERE json_extract(part.value, '$.type') = 'ref') AS names
       FROM entries e LEFT JOIN outline_titles t ON t.session_id = e.session_id AND t.pos = e.pos
       WHERE e.session_id = ? AND e.kind = 'user'
-        AND json_extract(e.json, '$.from') IS NULL
+        AND (json_extract(e.json, '$.from') IS NULL OR (
+          ? AND json_type(e.json, '$.from.sessionId') = 'text'
+          AND json_type(e.json, '$.from.title') = 'text'
+          AND json_type(e.json, '$.from.ended') IS NULL
+          AND json_type(e.json, '$.from.handoff') IS NULL
+          AND json_type(e.json, '$.from.event') IS NULL))
         AND json_extract(e.json, '$.approval') IS NULL
         AND json_extract(e.json, '$.kettu') IS NULL ORDER BY e.pos`),
     // Searchable entries in a range of positions, parsed with the same extractor used for live writes.
@@ -1788,25 +1794,30 @@ export class ThreadDb {
   }
 
   /** The session's user messages with their titles, oldest first; null without a stored thread. */
-  outline(sessionId: string): StoredOutline | null {
+  outline(sessionId: string, includeDelegated = false): StoredOutline | null {
     return this.guard((sql) => {
       const head = this.headOf(sql, sessionId)
       if (!head) return null
-      const entries: OutlineRow[] = sql.userMessages.all(OUTLINE_TEXT, sessionId).map((row) => {
-        const rawText = optionalText(row.text)
-        const text = rawText !== null ? stripLegacyBotContext(rawText).slice(0, OUTLINE_TEXT) : ''
-        const rawTitle = optionalText(row.title)
-        const title = rawTitle === null ? null : titleWithoutAhead(rawTitle).trim() || null
-        const at = typeof row.at === 'number' && Number.isFinite(row.at) ? row.at : undefined
-        return {
-          pos: Number(row.pos),
-          entryId: String(row.entry_id),
-          ...(row.steered === 1 && { steered: true }),
-          text: text || (optionalText(row.names) ?? ''),
-          title,
-          ...(at !== undefined && { at }),
-        }
-      })
+      const entries: OutlineRow[] = sql.userMessages
+        .all(OUTLINE_TEXT, sessionId, Number(includeDelegated))
+        .map((row) => {
+          const rawText = optionalText(row.text)
+          const text = rawText !== null ? stripLegacyBotContext(rawText).slice(0, OUTLINE_TEXT) : ''
+          const rawTitle = optionalText(row.title)
+          const title = rawTitle === null ? null : titleWithoutAhead(rawTitle).trim() || null
+          const at = typeof row.at === 'number' && Number.isFinite(row.at) ? row.at : undefined
+          return {
+            pos: Number(row.pos),
+            entryId: String(row.entry_id),
+            ...(typeof row.sender_title === 'string' && {
+              senderName: outlineSender(row.sender_title, optionalText(row.sender_bot)),
+            }),
+            ...(row.steered === 1 && { steered: true }),
+            text: text || (optionalText(row.names) ?? ''),
+            title,
+            ...(at !== undefined && { at }),
+          }
+        })
       const { session, ...rest } = head
       return { head: rest, session, entries }
     }, null)

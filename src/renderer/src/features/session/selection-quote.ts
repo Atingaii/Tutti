@@ -1,6 +1,7 @@
 // Formatting and source-turn lookup for quoting a selected message passage into the composer.
 
 import type { OutlineEntry } from '@shared/agent-host'
+import { isOutlinePrompt } from '@shared/outline'
 import type { ThreadState } from '@shared/thread'
 
 /** Normalizes line breaks, collapses excessive blank lines, and trims outer whitespace. */
@@ -44,7 +45,7 @@ export function turnNumberOfEntry(
         older: number | null
       }
     | undefined,
-  outline: readonly Pick<OutlineEntry, 'entryId' | 'pos'>[] | null,
+  outline: readonly Pick<OutlineEntry, 'entryId' | 'pos' | 'steered'>[] | null,
   entryId: string,
 ): number | undefined {
   const state = replica?.state
@@ -53,7 +54,7 @@ export function turnNumberOfEntry(
   if (targetIndex < 0) return undefined
   const isTurnStart = (id: string): boolean => {
     const entry = state.byId[id]
-    return entry?.kind === 'user' && !entry.from && !entry.approval && !entry.kettu
+    return isOutlinePrompt(entry, true) && !entry.steered
   }
   let turnsInLoaded = 0
   let lastTurnStartId: string | null = null
@@ -68,12 +69,13 @@ export function turnNumberOfEntry(
     return turnsInLoaded > 0 ? turnsInLoaded : state.byId[entryId]?.kind === 'agent' ? 1 : undefined
   }
   if (!outline || outline.length === 0) return undefined
+  const turns = outline.filter((item) => !item.steered)
   if (lastTurnStartId) {
-    const idx = outline.findIndex((item) => item.entryId === lastTurnStartId)
+    const idx = turns.findIndex((item) => item.entryId === lastTurnStartId)
     if (idx >= 0) return idx + 1
-    const olderTurns = outline.filter((item) => item.pos < replica.older!).length
+    const olderTurns = turns.filter((item) => item.pos < replica.older!).length
     return olderTurns + turnsInLoaded
   }
-  const olderTurns = outline.filter((item) => item.pos < replica.older!).length
+  const olderTurns = turns.filter((item) => item.pos < replica.older!).length
   return olderTurns > 0 ? olderTurns : undefined
 }

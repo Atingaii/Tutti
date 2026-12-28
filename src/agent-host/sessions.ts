@@ -166,7 +166,13 @@ import {
   turnsFrom,
   usedAtEnd,
 } from '@shared/rewind'
-import { firstLine, OUTLINE_TEXT, outlineText } from '@shared/outline'
+import {
+  firstLine,
+  isOutlinePrompt,
+  OUTLINE_TEXT,
+  outlineSender,
+  outlineText,
+} from '@shared/outline'
 import {
   selectLimitBackupAccount,
   type SelectedLimitBackupAccount,
@@ -15106,8 +15112,8 @@ ${bounded}
   // The message outline.
 
   /** The session's user messages, oldest first: first line, the text a filter reads, time and title. */
-  async outline(sessionId: string): Promise<{ entries: OutlineEntry[] }> {
-    const { rows } = await this.outlineRows(sessionId)
+  async outline(sessionId: string, includeDelegated = false): Promise<{ entries: OutlineEntry[] }> {
+    const { rows } = await this.outlineRows(sessionId, includeDelegated)
     return { entries: rows.map((row) => ({ ...row, text: firstLine(row.text), body: row.text })) }
   }
 
@@ -15235,12 +15241,13 @@ ${bounded}
 
   private async outlineRows(
     sessionId: string,
+    includeDelegated = false,
   ): Promise<{ rows: OutlineRow[]; model: string | null }> {
     const live = this.live.get(sessionId)
     const record = live?.record ?? this.recordOf(sessionId)
     // 仅当存在会影响大纲行的脏变更时先触发落盘，流式工具/回复输出期间不强刷 writer。
     if (live && this.hasOutlineChanges(live)) await this.flushed(live)
-    const stored = await this.readOutline(record)
+    const stored = await this.readOutline(record, includeDelegated)
     const current = this.live.get(sessionId)
     if (!current) {
       return stored
@@ -15252,18 +15259,11 @@ ${bounded}
     for (const id of current.thread.order) {
       const entry = current.thread.byId[id]
       const pos = current.positions.get(id)
-      if (
-        entry?.kind !== 'user' ||
-        entry.from ||
-        entry.approval ||
-        entry.kettu ||
-        pos === undefined
-      ) {
-        continue
-      }
+      if (pos === undefined || !isOutlinePrompt(entry, includeDelegated)) continue
       rows.push({
         pos,
         entryId: id,
+        ...(entry.from && { senderName: outlineSender(entry.from.title, entry.from.bot?.name) }),
         ...(entry.steered === true && { steered: true }),
         text: outlineText(entry.content),
         title: titles.get(pos) ?? null,
@@ -15350,11 +15350,14 @@ ${bounded}
     return run
   }
 
-  private async readOutline(record: SessionRecord): Promise<StoredOutline | null> {
+  private async readOutline(
+    record: SessionRecord,
+    includeDelegated: boolean,
+  ): Promise<StoredOutline | null> {
     const store = this.deps.threads
     if (!store || !record.acpSessionId) return null
     try {
-      const outline = await store.outline(record.id)
+      const outline = await store.outline(record.id, includeDelegated)
       if (!outline || !this.isCurrent(record, outline.head)) return null
       return {
         ...outline,

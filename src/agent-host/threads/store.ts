@@ -591,8 +591,8 @@ export class ThreadStore {
   }
 
   /** The user messages of the stored thread, with their titles; null when it has none. */
-  outline(sessionId: string): Promise<StoredOutline | null> {
-    return this.read({ op: 'outline', sessionId }, sessionId)
+  outline(sessionId: string, includeDelegated = false): Promise<StoredOutline | null> {
+    return this.read({ op: 'outline', sessionId, includeDelegated }, sessionId)
   }
 
   /** The stored usage of each requested session, read after any writes in flight for them. */

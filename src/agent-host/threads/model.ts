@@ -324,6 +324,7 @@ export interface StoredEntry {
 }
 
 export interface OutlineRow {
+  senderName?: string
   pos: number
   steered?: boolean
   entryId: string

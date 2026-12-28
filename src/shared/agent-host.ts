@@ -551,6 +551,8 @@ export interface SessionBranchesResult {
 
 /** A user message in the message outline: its first line and the title a model wrote, if any. */
 export interface OutlineEntry {
+  /** Present only for messages another session sent, when explicitly requested. */
+  senderName?: string
   pos: number
   steered?: boolean
   entryId: string
@@ -3214,7 +3216,10 @@ export interface HostContract extends CardContract {
       suggestions?: WorkflowSuggestion[]
     }
   }
-  'sessions.outline': { params: { sessionId: string }; result: { entries: OutlineEntry[] } }
+  'sessions.outline': {
+    params: { sessionId: string; includeDelegated?: boolean }
+    result: { entries: OutlineEntry[] }
+  }
   // The session's requests to its model, read from the agent's own record of the session: the
   // newest page, or the one before `before`. Null when Tutti cannot read this agent's record.
   'sessions.modelRequests': {

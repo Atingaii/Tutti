@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { firstLine, outlineText, resolveOutlineTotalTurns } from '@shared/outline'
+import {
+  firstLine,
+  isOutlinePrompt,
+  outlineSender,
+  outlineText,
+  resolveOutlineTotalTurns,
+} from '@shared/outline'
 import type { ThreadState } from '@shared/thread'
 import { errorMessage, host } from '@renderer/lib/host'
 import { useSettingsStore } from '@renderer/stores/settings'
@@ -25,7 +32,7 @@ function userIdsOf(state: ThreadState | null | undefined): string[] {
   const next: string[] = []
   for (const id of state.order) {
     const entry = state.byId[id]
-    if (entry?.kind === 'user' && !entry.from && !entry.approval && !entry.kettu) {
+    if (isOutlinePrompt(entry, true)) {
       next.push(id)
     }
   }
@@ -62,6 +69,7 @@ export function useOutline(sessionId: string): {
   /** Refreshes the outline rows from local storage without triggering an LLM title request. */
   refresh: () => void
 } {
+  const { t } = useTranslation('session')
   const hasState = useThreadsStore((s) => s.replicas[sessionId]?.state !== undefined)
   const older = useThreadsStore((s) => s.replicas[sessionId]?.older ?? null)
   const gap = useThreadsStore((s) => s.replicas[sessionId]?.gap)
@@ -86,7 +94,10 @@ export function useOutline(sessionId: string): {
       if (!force && hasFreshOutline(sessionId)) return
       void runOutlineFetch(
         sessionId,
-        () => host('sessions.outline', { sessionId }).then(({ entries }) => entries),
+        () =>
+          host('sessions.outline', { sessionId, includeDelegated: true }).then(
+            ({ entries }) => entries,
+          ),
         (error: unknown) => {
           console.warn(`Could not list the outline of ${sessionId}: ${errorMessage(error)}`)
         },
@@ -114,32 +125,52 @@ export function useOutline(sessionId: string): {
   }, [needsRefresh, userIds, refresh])
 
   const rows = useMemo(() => {
+    function label(text: string, senderName?: string) {
+      if (senderName === undefined) return text
+      const source = senderName
+        ? t('thread.outline.from', { name: senderName })
+        : t('thread.outline.delegated')
+      return text ? [source, text].join(' · ') : source
+    }
     const out: OutlineRow[] = (listed ?? []).map((entry) => ({
       entryId: entry.entryId,
       pos: entry.pos,
-      label: entry.title ?? entry.text,
-      titled: entry.title !== null,
+      label: label(entry.title ?? entry.text, entry.senderName),
+      // Keep delegated prompts out of automatic title requests.
+      titled: entry.title !== null || entry.senderName !== undefined,
       text: entry.body ?? entry.text,
       at: entry.at ?? null,
     }))
     const byId = useThreadsStore.getState().replicas[sessionId]?.state?.byId
+    // Older hosts omit delegated messages. Keep loaded ones next to the right turn.
+    const before = new Map<string, OutlineRow[]>()
+    let pending: OutlineRow[] = []
     for (const id of userIds) {
-      const entry = byId?.[id]
-      if (known.has(id) || entry?.kind !== 'user' || entry.from || entry.approval || entry.kettu) {
+      if (known.has(id)) {
+        if (pending.length) {
+          before.set(id, pending)
+          pending = []
+        }
         continue
       }
+      const entry = byId?.[id]
+      if (!isOutlinePrompt(entry, true)) continue
       const text = outlineText(entry.content)
-      out.push({
+      const sender = entry.from ? outlineSender(entry.from.title, entry.from.bot?.name) : undefined
+      pending.push({
         entryId: id,
         pos: null,
-        label: firstLine(text),
-        titled: false,
+        label: label(firstLine(text), sender),
+        titled: sender !== undefined,
         text,
         at: entry.at ?? null,
       })
     }
-    return out
-  }, [sessionId, listed, known, userIds])
+    const merged = before.size
+      ? out.flatMap((row) => [...(before.get(row.entryId) ?? []), row])
+      : out
+    return pending.length ? merged.concat(pending) : merged
+  }, [sessionId, listed, known, userIds, t])
 
   const totalTurns = useMemo(() => {
     const byId = useThreadsStore.getState().replicas[sessionId]?.state?.byId

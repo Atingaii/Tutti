@@ -1,6 +1,23 @@
 // The text the message outline shows for a user message, the same in the host and the renderer.
 
-import { stripLegacyBotContextFromContent, type UserContent } from './thread'
+import { stripLegacyBotContextFromContent, type ThreadEntry, type UserContent } from './thread'
+
+/** Include other sessions' prompts on request, never generated reports or approval responses. */
+export function isOutlinePrompt(
+  entry: ThreadEntry | undefined,
+  includeDelegated: boolean,
+): entry is Extract<ThreadEntry, { kind: 'user' }> {
+  if (entry?.kind !== 'user' || entry.approval || entry.kettu) return false
+  const { from } = entry
+  return !from || (includeDelegated && !from.ended && !from.handoff && !from.event)
+}
+
+/** Send only a compact display label. Empty means an unnamed sending session. */
+export function outlineSender(title: string, botName?: string | null): string {
+  return Array.from((botName?.trim() || title.trim()).replace(/\s+/g, ' '))
+    .slice(0, 48)
+    .join('')
+}
 
 /** How much of a message's text the outline reads: enough for its summary. */
 export const OUTLINE_TEXT = 500

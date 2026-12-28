@@ -1,6 +1,226 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Bot instructions": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "职责说明"
+          }
+        }
+      }
+    },
+    "No instructions yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有填写职责说明"
+          }
+        }
+      }
+    },
+    "Role templates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "角色模板"
+          }
+        }
+      }
+    },
+    "My templates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我的模板"
+          }
+        }
+      }
+    },
+    "Plugin templates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件模板"
+          }
+        }
+      }
+    },
+    "No templates yet": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有模板"
+          }
+        }
+      }
+    },
+    "Show all Bots": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部 Bot"
+          }
+        }
+      }
+    },
+    "Use template": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用模板"
+          }
+        }
+      }
+    },
+    "Use role template": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用角色模板"
+          }
+        }
+      }
+    },
+    "Manage templates…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理模板…"
+          }
+        }
+      }
+    },
+    "Templates saved on %@ appear here.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存在 %@ 上的模板会出现在这里。"
+          }
+        }
+      }
+    },
+    "Choose a template for this session": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为这个会话选择一个模板"
+          }
+        }
+      }
+    },
+    "New template": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建模板"
+          }
+        }
+      }
+    },
+    "Delete template": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除模板"
+          }
+        }
+      }
+    },
+    "Couldn’t load templates": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载模板"
+          }
+        }
+      }
+    },
+    "This template changed. Choose it again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模板已更改，请重新选择。"
+          }
+        }
+      }
+    },
+    "Reuse instructions in Bots and new sessions. Editing a template leaves existing Bots unchanged.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建 Bot 或会话时可以复用这里的说明。修改模板不会影响已有的 Bot。"
+          }
+        }
+      }
+    },
+    "Copy the instructions into this Bot. Its model, tools and access stay the same.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只复制职责说明，保留这个 Bot 的模型、工具和访问权限。"
+          }
+        }
+      }
+    },
+    "Shorten the template to 20,000 characters to use it in a Bot.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先将模板精简到 20,000 个字符以内，再用于 Bot。"
+          }
+        }
+      }
+    },
+    "Bot instructions can be up to 20,000 characters.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bot 职责说明不能超过 20,000 个字符。"
+          }
+        }
+      }
+    },
+    "Replace Bot instructions?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换 Bot 的职责说明？"
+          }
+        }
+      }
+    },
+    "Replace the current text with “%@”? You can review it before saving.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要用“%@”替换当前的职责说明吗？保存前还可以查看和修改。"
+          }
+        }
+      }
+    },
     "": {
       "shouldTranslate": false
     },

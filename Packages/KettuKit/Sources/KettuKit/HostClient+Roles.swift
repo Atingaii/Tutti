@@ -59,7 +59,9 @@ public struct EditableRoles: Codable, Hashable, Sendable {
 }
 
 /// What a role's editor saves.
-public struct RoleDraft: Hashable, Sendable {
+public struct RoleDraft: Hashable, Sendable, Decodable {
+  /// Pin edits and deletions to the exact contents the editor opened.
+  public var version: String?
   public var slug: String
   /// The file being edited, even if its name stays the same. Omit for new roles and copies.
   public var previousSlug: String?
@@ -69,7 +71,8 @@ public struct RoleDraft: Hashable, Sendable {
   public var needs: EditableRole.Needs
   public var body: String
 
-  /// The most instructions a role holds, in bytes.
+  /// The host checks Bot instructions in UTF-16 units and templates in bytes.
+  public static let botInstructionLimit = 20_000
   public static let maxBodyBytes = 32 * 1024
 
   public init(
@@ -98,7 +101,11 @@ public struct RoleDraft: Hashable, Sendable {
       ],
       "body": .string(body),
     ]
-    if let previousSlug { object["previousSlug"] = .string(previousSlug) }
+    if let version {
+      object["version"] = .string(version)
+    } else if let previousSlug {
+      object["previousSlug"] = .string(previousSlug)
+    }
     return .object(object)
   }
 
@@ -112,12 +119,39 @@ public struct RoleDraft: Hashable, Sendable {
   }
 }
 
+public enum RoleTemplateError: Error, Equatable, Sendable {
+  case changed
+}
+
 extension HostClient {
+  /// Read instructions only after selection. A plugin template can only seed a copy.
+  public func roleDraft(for role: KettuRole) async throws -> RoleDraft {
+    do {
+      let draft: RoleDraft = try await call("roles.read", ["name": .string(role.ref)])
+      guard (draft.version != nil) == (role.origin == .user),
+        role.version == nil || role.version == draft.version,
+        role.ref == draft.slug || role.ref == role.origin.qualifier + ":" + draft.slug,
+        draft.title == role.title
+      else { throw RoleTemplateError.changed }
+      return draft
+    } catch let error as HostRequestError where error.isUnsupportedMethod && role.version == nil {
+      // Older upstream hosts only know the bulk editor request.
+      let original = try await editableRoles()
+      guard let selected = original.roles.first(where: { $0.ref == role.ref && $0.origin == role.origin })
+      else { throw RoleTemplateError.changed }
+      return RoleDraft(
+        slug: selected.slug, previousSlug: selected.origin == .user ? selected.slug : nil, title: selected.title,
+        description: selected.description, suggests: selected.suggests, needs: selected.needs, body: selected.body)
+    }
+  }
+
   public func editableRoles() async throws -> EditableRoles { try await call("roles.listEditable") }
 
   public func saveRole(_ draft: RoleDraft) async throws { try await send("roles.save", draft.json) }
 
-  public func deleteRole(_ slug: String) async throws {
-    try await send("roles.delete", ["slug": .string(slug)])
+  public func deleteRole(_ slug: String, version: String?) async throws {
+    var params: JSONObject = ["slug": .string(slug)]
+    if let version { params["version"] = .string(version) }
+    try await send("roles.delete", .object(params))
   }
 }

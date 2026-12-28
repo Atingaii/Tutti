@@ -137,7 +137,7 @@ struct BotIdentityPage: View {
       BotRoleCard(bot: bot)
     } header: {
       HStack {
-        Text("Role")
+        Text("Bot instructions")
         Spacer()
         NavigationLink(value: AppRoute.botSettings(BotSettingsRoute(hostId: host.id, botId: bot.id, tab: .role))) {
           Text(bot.roleMarkdown.isEmpty ? "Write" : "Edit").fontWeight(.regular).foregroundStyle(Palette.primaryInk)
@@ -190,7 +190,7 @@ private struct BotRoleCard: View {
 
   var body: some View {
     if role.isEmpty {
-      Text("No role yet").foregroundStyle(Palette.ink3)
+      Text("No instructions yet").foregroundStyle(Palette.ink3)
     } else {
       VStack(alignment: .leading, spacing: 10) {
         Text(Self.words(role)).font(Typography.scaled(15, relativeTo: .subheadline)).lineSpacing(3)
@@ -231,10 +231,20 @@ struct BotRolePage: View {
   let host: HostModel
   let bot: BotView
 
+  @State private var original: String
+  @State private var revision: String?
+
+  init(host: HostModel, bot: BotView) {
+    self.host = host
+    self.bot = bot
+    _original = State(initialValue: bot.roleMarkdown)
+    _revision = State(initialValue: bot.roleHash)
+  }
+
   var body: some View {
-    BotRoleEditor(name: bot.name, role: bot.roleMarkdown, online: host.state.isConnected) { text in
+    BotRoleEditor(host: host, name: bot.name, role: original, online: host.state.isConnected) { text in
       do {
-        _ = try await host.updateBot(bot.id, changes: BotChanges(roleMarkdown: text))
+        _ = try await host.updateBot(bot.id, changes: BotChanges(roleMarkdown: text, expectedRoleHash: revision))
         return true
       } catch {
         host.actionError = host.words(for: error)
@@ -246,6 +256,7 @@ struct BotRolePage: View {
 
 /// The page a role is written on, of a Bot that is there or one being made.
 struct BotRoleEditor: View {
+  let host: HostModel?
   let name: String
   let role: String
   var online = true
@@ -258,7 +269,8 @@ struct BotRoleEditor: View {
   @FocusState private var typing: Bool
   @Environment(\.dismiss) private var dismiss
 
-  init(name: String, role: String, online: Bool = true, save: @escaping (String) async -> Bool) {
+  init(host: HostModel?, name: String, role: String, online: Bool = true, save: @escaping (String) async -> Bool) {
+    self.host = host
     self.name = name
     self.role = role
     self.online = online
@@ -295,6 +307,22 @@ struct BotRoleEditor: View {
       }
       .background { Color.clear.raised(.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous)) }
       .padding(.horizontal, 16)
+      if let host, host.isMine {
+        NavigationLink {
+          RolesPage(
+            host: host, currentInstructions: text,
+            use: { _, instructions in
+              text = instructions
+              preview = true
+            })
+        } label: {
+          Label("Use role template", image: .users)
+        }
+        .disabled(!host.state.isConnected || saving)
+      }
+      if text.utf16.count > RoleDraft.botInstructionLimit {
+        Text("Bot instructions can be up to 20,000 characters.").foregroundStyle(Palette.danger)
+      }
       Text("The first sentence is its summary. Every session it opens starts with it.")
         .font(Typography.facts).foregroundStyle(Palette.ink3)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -308,7 +336,8 @@ struct BotRoleEditor: View {
     .toolbar {
       ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
       ToolbarItem(placement: .confirmationAction) {
-        Button("Save", action: keep).disabled(text == role || saving || !online)
+        Button("Save", action: keep).disabled(
+          text == role || saving || !online || text.utf16.count > RoleDraft.botInstructionLimit)
       }
     }
     .onAppear { if text.isEmpty { typing = true } }

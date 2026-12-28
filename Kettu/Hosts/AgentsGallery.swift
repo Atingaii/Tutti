@@ -154,6 +154,8 @@
           let servers = Self.list(vault["servers"]).filter { !ids.contains($0["id"]?.stringValue ?? "") }
           return Self.merged(vault, ["servers": .array(servers)])
         }
+      case "roles.list":
+        return answers.withLock { $0["roles.listEditable"] ?? ["roles": []] }
       case "roles.save":
         return .null
       case "memory.setEnabled", "memory.setBotEnabled":
@@ -292,7 +294,6 @@
       "providers.test": {"outcome": "ok", "latencyMs": 640, "probe": "models"},
       "providers.syncModels": {"added": [], "removed": [], "updated": []},
       "providers.refreshBalance": {"total": 82.4, "currency": "CNY", "fetchedAt": 1795361880000},
-      "roles.list": [],
       "roles.listEditable": {"occupiedSlugs": ["reviewer", "translator"], "roles": [
         {"ref": "reviewer", "slug": "reviewer", "title": "Reviewer", "description": "Reads a change and says what breaks",
           "suggests": {"agent": "codex", "effort": "high"}, "needs": {"skills": ["code-review"], "mcp": []},

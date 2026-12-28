@@ -26,6 +26,66 @@ private func json(_ text: String) throws -> JSONValue {
 
 /// What the agents' settings pages read from a host and send back.
 @Suite struct AgentSettingsTests {
+  @Test func loadsOnlyTheChosenTemplateAndKeepsItsRevision() async throws {
+    let revision = String(repeating: "a", count: 64)
+    let channel = StubChannel([
+      "roles.list": try json(
+        """
+        {"roles":[{"ref":"user:reviewer","title":"Reviewer","description":"","suggests":{},
+        "origin":{"kind":"user"},"version":"\(revision)"}]}
+        """),
+      "roles.read": try json(
+        """
+        {"slug":"reviewer","version":"\(revision)","title":"Reviewer","description":"","suggests":{},
+        "needs":{"skills":["review"],"mcp":[]},"body":"Read it."}
+        """),
+    ])
+    let client = HostClient(channel: channel)
+    let roles = try await client.kettuRoles()
+    #expect(channel.requests.map(\.method) == ["roles.list"])
+    var summary = try #require(roles.first)
+    var draft = try await client.roleDraft(for: summary)
+    #expect(draft.body == "Read it.")
+    #expect(draft.needs.skills == ["review"])
+    #expect(draft.version == revision)
+    draft.title = "Review changes"
+    try await client.saveRole(draft)
+    try await client.deleteRole(draft.slug, version: draft.version)
+    let requests = channel.requests
+    #expect(requests.map(\.method) == ["roles.list", "roles.read", "roles.save", "roles.delete"])
+    #expect(requests[1].params["name"]?.stringValue == "user:reviewer")
+    for request in requests.suffix(2) {
+      #expect(request.params["slug"]?.stringValue == "reviewer")
+      #expect(request.params["version"]?.stringValue == revision)
+      #expect(request.params["previousSlug"] == nil)
+    }
+    summary.version = String(repeating: "b", count: 64)
+    await #expect(throws: RoleTemplateError.changed) { try await client.roleDraft(for: summary) }
+    #expect(channel.requests.last?.method == "roles.read")
+  }
+
+  @Test func userTemplateWithoutRevisionCannotBeOpenedForEditing() async throws {
+    let channel = StubChannel([
+      "roles.list": try json(
+        """
+        {"roles":[{"ref":"reviewer","title":"Reviewer","description":"","suggests":{},"origin":{"kind":"user"}}]}
+        """),
+      "roles.read": try json(
+        """
+        {"slug":"reviewer","title":"Reviewer","description":"","suggests":{},
+         "needs":{"skills":[],"mcp":[]},"body":"Read it."}
+        """),
+    ])
+    let client = HostClient(channel: channel)
+    let roles = try await client.kettuRoles()
+    var role = try #require(roles.first)
+    await #expect(throws: RoleTemplateError.changed) { try await client.roleDraft(for: role) }
+    role.origin = .plugin(id: "review", name: "review", title: "Reviews")
+    let source = try await client.roleDraft(for: role)
+    #expect(source.body == "Read it.")
+    #expect(source.version == nil)
+  }
+
   @Test func readsEditableRoles() async throws {
     let channel = StubChannel([
       "roles.listEditable": try json(

@@ -101,7 +101,7 @@ struct AgentPanel: View {
         ScrollView {
           VStack(spacing: 3) {
             if pickRole != nil {
-              slot(.roles, label: String(localized: "Roles")) {
+              slot(.roles, label: String(localized: "Templates")) {
                 Image(icon: .userStar).font(Typography.icon(20)).foregroundStyle(Palette.ink2)
               }
               Rectangle().fill(Palette.line).frame(width: 26, height: 0.5).padding(.vertical, 3)
@@ -613,10 +613,10 @@ struct AgentPanel: View {
 
   @ViewBuilder private var rolesList: some View {
     HStack(spacing: 6) {
-      Text("Roles").fontWeight(.semibold).foregroundStyle(Palette.ink)
+      Text("Role templates").fontWeight(.semibold).foregroundStyle(Palette.ink)
       Text(roles.count, format: .number).foregroundStyle(Palette.ink3)
       Spacer(minLength: 0)
-      Button("Manage roles…") { open(.roles) }
+      Button("Manage templates…") { open(.roles) }
         .buttonStyle(.plain)
         .font(Typography.scaled(13, relativeTo: .footnote))
         .foregroundStyle(Palette.control)
@@ -629,9 +629,9 @@ struct AgentPanel: View {
     .padding(.bottom, 4)
     if roles.isEmpty {
       VStack(spacing: 3) {
-        Text("No roles yet").font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
+        Text("No templates yet").font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
           .foregroundStyle(Palette.ink)
-        Text("A role you make on \(host.displayName) shows here.").font(Typography.facts)
+        Text("Templates saved on \(host.displayName) appear here.").font(Typography.facts)
           .foregroundStyle(Palette.ink3).multilineTextAlignment(.center)
       }
       .padding(20)
@@ -642,7 +642,7 @@ struct AgentPanel: View {
       }
       .scrollBounceBehavior(.basedOnSize)
     }
-    foot(Text("Pick a role to set up this session"))
+    foot(Text("Choose a template for this session"))
   }
 
   private func roleRow(_ role: KettuRole) -> some View {

@@ -44,7 +44,8 @@ struct NewBotPage: View {
   }
 
   private var host: HostModel? {
-    app.host(home) ?? app.hosts.first { $0.state.isConnected } ?? app.hosts.first
+    if !home.isEmpty { return app.host(home) }
+    return app.hosts.first { $0.state.isConnected } ?? app.hosts.first
   }
 
   private var online: Bool { host?.state.isConnected == true }
@@ -90,7 +91,7 @@ struct NewBotPage: View {
       }
     }
     .navigationDestination(isPresented: $writing) {
-      BotRoleEditor(name: trimmedName, role: role) { text in
+      BotRoleEditor(host: host, name: trimmedName, role: role) { text in
         role = text
         return true
       }
@@ -107,6 +108,7 @@ struct NewBotPage: View {
     }
     .task(id: "\(host?.id ?? "")/\(online)") {
       guard let host, online else { return }
+      if home.isEmpty { home = host.id }
       if host.agentOptions.isEmpty { await host.refreshAgentOptions() }
       await host.refreshBotTargets()
     }
@@ -118,6 +120,23 @@ struct NewBotPage: View {
     if prefill == nil {
       Section {
         starts.formBareRow()
+        if let host, host.isMine {
+          SetPush {
+            RolesPage(
+              host: host, currentInstructions: customInstructions,
+              use: { title, instructions in
+                guard self.host?.id == host.id else { return }
+                if trimmedName.isEmpty || name == example.map({ BotV2Labels.exampleName($0.id) }) {
+                  name = title.utf16.count <= 60 ? title : ""
+                }
+                example = nil
+                role = instructions
+              })
+          } label: {
+            SetRow(Text("Use role template"), lead: .icon(.users)) {}
+          }
+          .disabled(!online || creating)
+        }
       } header: {
         Text("Start from")
       }
@@ -137,7 +156,7 @@ struct NewBotPage: View {
         writing = true
       } label: {
         HStack(spacing: 12) {
-          BotRowText(Text("Role"), note: Text(verbatim: roleLine))
+          BotRowText(Text("Bot instructions"), note: Text(verbatim: roleLine))
             .frame(maxWidth: .infinity, alignment: .leading)
           Image(icon: .chevronRight).font(Typography.icon(14)).foregroundStyle(Palette.faint)
         }
@@ -256,6 +275,10 @@ struct NewBotPage: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+  }
+
+  private var customInstructions: String {
+    role == example.map({ BotV2Labels.exampleRoleMarkdown($0.id) }) ? "" : role
   }
 
   private var roleLine: String {

@@ -42,6 +42,7 @@ import Testing
             "createdAt": 1700000000000,
             "updatedAt": 1700000500000,
             "roleMarkdown": "# Dev Manager\nKeep builds green.",
+            "roleHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "status": "needs_you",
             "activeCount": 2,
             "needsYouCount": 1,
@@ -158,6 +159,10 @@ import Testing
     let list = try JSONDecoder().decode(BotList.self, from: Data(json.utf8))
     #expect(list.bots.count == 1)
     let bot = try #require(list.bots.first)
+    #expect(bot.roleHash == String(repeating: "a", count: 64))
+    let changedRole = try JSONValue(encoding: BotChanges(roleMarkdown: "Review it.", expectedRoleHash: bot.roleHash))
+    #expect(changedRole["expectedRoleHash"]?.stringValue == bot.roleHash)
+    #expect(try JSONValue(encoding: BotChanges(name: "Review"))["expectedRoleHash"] == nil)
     #expect(bot.id == "bot-1")
     #expect(bot.handle == "dev")
     #expect(bot.status == .needsYou)

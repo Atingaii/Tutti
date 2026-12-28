@@ -1201,6 +1201,7 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
   public var createdAt: Double
   public var updatedAt: Double
   public var roleMarkdown: String
+  public var roleHash: String?
   public var status: BotStatus
   /// Work it finished that the user has not seen since last opening it.
   public var unread: Bool
@@ -1347,6 +1348,7 @@ public struct BotView: Codable, Hashable, Sendable, Identifiable {
     createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
     updatedAt = try c.decodeIfPresent(Double.self, forKey: .updatedAt) ?? 0
     roleMarkdown = try c.decodeIfPresent(String.self, forKey: .roleMarkdown) ?? ""
+    roleHash = try c.decodeIfPresent(String.self, forKey: .roleHash)
     status = try c.decodeIfPresent(BotStatus.self, forKey: .status) ?? (paused ? .paused : .idle)
     unread = try c.decodeIfPresent(Bool.self, forKey: .unread) ?? false
     activeCount = try c.decodeIfPresent(Int.self, forKey: .activeCount) ?? 0
@@ -1674,6 +1676,7 @@ public struct BotChanges: Codable, Hashable, Sendable {
   public var limits: BotLimits?
   public var channels: BotChannelsConfig?
   public var roleMarkdown: String?
+  public var expectedRoleHash: String?
   public var paused: Bool?
   public var chatLevel: BotGrantLevel?
   public var notify: BotNotify?
@@ -1682,7 +1685,8 @@ public struct BotChanges: Codable, Hashable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case name, handle, description, avatar, agentId, model, effort, grants, authorizedHosts, unassignedTargetPolicy,
-      targetMode, targets, scope, ownerPermissionMode, limits, channels, roleMarkdown, paused, chatLevel, notify,
+      targetMode, targets, scope, ownerPermissionMode, limits, channels, roleMarkdown, expectedRoleHash, paused,
+      chatLevel, notify,
       collab, showWorkInProjects
   }
 
@@ -1693,6 +1697,7 @@ public struct BotChanges: Codable, Hashable, Sendable {
     unassignedTargetPolicy: BotUnassignedTargetPolicy? = nil, targetMode: BotTargetMode? = nil,
     targets: [BotTargetRef]? = nil, scope: PermissionScope? = nil, ownerPermissionMode: String? = nil,
     limits: BotLimits? = nil, channels: BotChannelsConfig? = nil, roleMarkdown: String? = nil,
+    expectedRoleHash: String? = nil,
     paused: Bool? = nil, chatLevel: BotGrantLevel? = nil, notify: BotNotify? = nil, collab: BotCollab? = nil,
     showWorkInProjects: Bool? = nil
   ) {
@@ -1715,6 +1720,7 @@ public struct BotChanges: Codable, Hashable, Sendable {
     self.limits = limits
     self.channels = channels
     self.roleMarkdown = roleMarkdown
+    self.expectedRoleHash = expectedRoleHash
     self.paused = paused
     self.chatLevel = chatLevel
     self.notify = notify
@@ -1743,6 +1749,7 @@ public struct BotChanges: Codable, Hashable, Sendable {
     limits = try c.decodeIfPresent(BotLimits.self, forKey: .limits)
     channels = try c.decodeIfPresent(BotChannelsConfig.self, forKey: .channels)
     roleMarkdown = try c.decodeIfPresent(String.self, forKey: .roleMarkdown)
+    expectedRoleHash = try c.decodeIfPresent(String.self, forKey: .expectedRoleHash)
     paused = try c.decodeIfPresent(Bool.self, forKey: .paused)
     chatLevel = try? c.decodeIfPresent(BotGrantLevel.self, forKey: .chatLevel)
     notify = try? c.decodeIfPresent(BotNotify.self, forKey: .notify)
@@ -1777,6 +1784,7 @@ public struct BotChanges: Codable, Hashable, Sendable {
     try c.encodeIfPresent(limits, forKey: .limits)
     try c.encodeIfPresent(channels, forKey: .channels)
     try c.encodeIfPresent(roleMarkdown, forKey: .roleMarkdown)
+    try c.encodeIfPresent(expectedRoleHash, forKey: .expectedRoleHash)
     try c.encodeIfPresent(paused, forKey: .paused)
     try c.encodeIfPresent(chatLevel, forKey: .chatLevel)
     try c.encodeIfPresent(notify, forKey: .notify)

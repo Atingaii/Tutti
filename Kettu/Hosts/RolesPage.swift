@@ -4,25 +4,34 @@ import SwiftUI
 /// The roles of a computer: the owner's own, the plugins' to copy, and three to start from.
 struct RolesPage: View {
   let host: HostModel
-  @State private var roles: EditableRoles?
+  var currentInstructions: String = ""
+  var use: ((String, String) -> Void)?
+  @Environment(\.dismiss) private var dismiss
+  @State private var roles: [KettuRole]?
+  @State private var reading: KettuRole?
+  @State private var duplicating = false
+  @State private var confirm: Confirmation?
   @State private var unsupported = false
   @State private var readError: String?
   @State private var editing: RoleEdit?
   @State private var failure: String?
 
   var body: some View {
-    let custom = (roles?.roles ?? []).filter { $0.origin == .user }
-    let plugins = (roles?.roles ?? []).filter { $0.origin != .user }
+    let custom = (roles ?? []).filter { $0.origin == .user }
+    let plugins = (roles ?? []).filter { $0.origin != .user }
     Form {
       Section {
-        SetLeadText(text: Text("Instructions you can put on any session: a reviewer, a translator, an architect."))
+        SetLeadText(
+          text: use == nil
+            ? Text("Reuse instructions in Bots and new sessions. Editing a template leaves existing Bots unchanged.")
+            : Text("Copy the instructions into this Bot. Its model, tools and access stay the same."))
       }
       if unsupported {
         Section { NeedsNewerKettu(host: host, icon: .user) }
       } else if let readError, roles == nil {
         Section {
           SetRow(
-            Text("The roles could not be read"), note: Text(verbatim: readError), lead: .icon(.alertCircle),
+            Text("Couldn’t load templates"), note: Text(verbatim: readError), lead: .icon(.alertCircle),
             noteLines: nil
           ) {}
           Button("Try again") { Task { await read() } }
@@ -34,43 +43,47 @@ struct RolesPage: View {
           Section {
             ForEach(custom) { role in
               SetAction {
-                editing = RoleEdit(role: role, taken: taken)
+                open(role)
               } row: {
                 SetRow(
                   Text(verbatim: role.title), note: Self.note(role.description), lead: .icon(.user),
                   value: suggested(role))
               }
               .contextMenu {
-                Button("Duplicate", image: .copy) { editing = RoleEdit(copying: role, taken: taken) }
-                Button("Delete role", image: .trash, role: .destructive) { remove(role) }
+                if use == nil {
+                  Button("Duplicate", image: .copy) { open(role, copy: true) }
+                }
               }
             }
           } header: {
-            SetHead(Text("Custom roles"), count: custom.count)
+            SetHead(Text("My templates"), count: custom.count)
           }
         }
         if !plugins.isEmpty {
           Section {
             ForEach(plugins) { role in
               SetAction {
-                editing = RoleEdit(copying: role, taken: taken)
+                open(role, copy: true)
               } row: {
                 SetRow(Text(verbatim: role.title), note: Self.plugin(role), lead: .icon(.user)) {}
               }
-              .accessibilityHint(Text("Makes a copy of your own"))
+              .accessibilityHint(use == nil ? Text("Makes a copy of your own") : Text("Use template"))
             }
           } header: {
-            SetHead(Text("Roles from plugins"), count: plugins.count)
+            SetHead(Text("Plugin templates"), count: plugins.count)
           } footer: {
-            FormFootnoteMark { Text("Copy one to make it your own.") }
+            if use == nil { FormFootnoteMark { Text("Copy one to make it your own.") } }
           }
         }
         Section {
           ForEach(RoleStarter.all) { starter in
             SetRow(Text(starter.title), note: Text(starter.line), lead: .icon(starter.icon)) {
-              Button("Use") { editing = RoleEdit(starter: starter, taken: taken) }
-                .buttonStyle(.secondary(.small))
-                .accessibilityLabel(Text("Use \(String(localized: starter.title))"))
+              Button("Use") {
+                let next = RoleEdit(starter: starter, taken: taken)
+                if use != nil { choose(next.draft) } else { editing = next }
+              }
+              .buttonStyle(.secondary(.small))
+              .accessibilityLabel(Text("Use \(String(localized: starter.title))"))
             }
           }
         } header: {
@@ -78,17 +91,24 @@ struct RolesPage: View {
         }
       }
     }
-    .disabled(roles != nil && !host.state.isConnected)
-    .formPage(Text("Roles"), computer: host)
+    .disabled(reading != nil || !host.state.isConnected)
+    .formPage(Text("Role templates"), computer: host)
     .toolbar {
-      if roles != nil {
+      if reading != nil {
+        ToolbarItem(placement: .topBarTrailing) { ProgressView() }
+      } else if roles != nil, use == nil {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("New role", image: .plus) { editing = RoleEdit(taken: taken) }
+          Button("New template", image: .plus) { editing = RoleEdit(taken: taken) }
             .disabled(!host.state.isConnected)
         }
       }
     }
     .refreshable { await read() }
+    .confirmation($confirm)
+    .task(id: reading) {
+      guard let item = reading else { return }
+      await load(item)
+    }
     .task(id: host.state.isConnected) { await follow() }
     .sheet(item: $editing) { edit in
       RoleEditor(host: host, edit: edit) { await read() }.kettuSheet()
@@ -97,18 +117,18 @@ struct RolesPage: View {
   }
 
   private var taken: Set<String> {
-    Set((roles?.occupiedSlugs ?? []) + (roles?.roles.filter { $0.origin == .user }.map(\.slug) ?? []))
+    Set((roles ?? []).compactMap { $0.ref.split(separator: ":").last.map(String.init) })
   }
 
   /// The agent a role suggests, by its name on the computer.
-  private func suggested(_ role: EditableRole) -> Text {
+  private func suggested(_ role: KettuRole) -> Text {
     guard let id = role.suggests.agent else { return Text("Any agent") }
     return Text(verbatim: host.agentName(id))
   }
 
   private static func note(_ line: String) -> Text? { line.isEmpty ? nil : Text(verbatim: line) }
 
-  private static func plugin(_ role: EditableRole) -> Text? {
+  private static func plugin(_ role: KettuRole) -> Text? {
     if case .plugin(_, _, let title) = role.origin { return Text(verbatim: title) }
     return nil
   }
@@ -124,7 +144,9 @@ struct RolesPage: View {
   private func read() async {
     guard host.state.isConnected else { return }
     do {
-      roles = try await host.client.editableRoles()
+      let list = try await host.client.kettuRoles()
+      try Task.checkCancellation()
+      roles = list
       unsupported = false
       readError = nil
     } catch let error as HostRequestError where error.isUnsupportedMethod {
@@ -132,20 +154,56 @@ struct RolesPage: View {
     } catch is CancellationError {
       return
     } catch {
-      readError = error.localizedDescription
+      if roles == nil { readError = error.localizedDescription } else { failure = error.localizedDescription }
     }
   }
 
-  private func remove(_ role: EditableRole) {
-    Task {
-      do {
-        try await host.client.deleteRole(role.slug)
-        await read()
-      } catch {
-        failure = error.localizedDescription
+  private func open(_ item: KettuRole, copy: Bool = false) {
+    duplicating = copy
+    reading = item
+  }
+
+  private func load(_ item: KettuRole) async {
+    defer { if reading == item { reading = nil } }
+    do {
+      let draft = try await host.client.roleDraft(for: item)
+      try Task.checkCancellation()
+      guard reading == item, host.state.isConnected else { return }
+      if use != nil {
+        choose(draft)
+      } else {
+        editing = RoleEdit(source: draft, copy: duplicating || item.origin != .user, taken: taken)
       }
+    } catch is CancellationError {
+      return
+    } catch RoleTemplateError.changed {
+      failure = String(localized: "This template changed. Choose it again.")
+      await read()
+    } catch {
+      failure = error.localizedDescription
     }
   }
+
+  private func choose(_ draft: RoleDraft) {
+    guard let use else { return }
+    guard draft.body.utf16.count <= RoleDraft.botInstructionLimit else {
+      failure = String(localized: "Shorten the template to 20,000 characters to use it in a Bot.")
+      return
+    }
+    let apply = {
+      use(draft.title, draft.body)
+      dismiss()
+    }
+    if !currentInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, currentInstructions != draft.body {
+      confirm = Confirmation(
+        title: String(localized: "Replace Bot instructions?"),
+        message: String(localized: "Replace the current text with “\(draft.title)”? You can review it before saving."),
+        action: String(localized: "Replace"), run: apply)
+    } else {
+      apply()
+    }
+  }
+
 }
 
 /// A role Kettu hands out to start from.
@@ -193,18 +251,15 @@ struct RoleEdit: Identifiable {
     self.taken = taken
   }
 
-  init(role: EditableRole, taken: Set<String>) {
-    slug = role.slug
-    draft = RoleDraft(
-      slug: role.slug, previousSlug: role.slug, title: role.title, description: role.description,
-      suggests: role.suggests, needs: role.needs, body: role.body)
-    self.taken = taken
-  }
-
-  init(copying role: EditableRole, taken: Set<String>) {
-    draft = RoleDraft(
-      slug: "", title: String(localized: "\(role.title) (Copy)"), description: role.description,
-      suggests: role.suggests, needs: role.needs, body: role.body)
+  init(source: RoleDraft, copy: Bool, taken: Set<String>) {
+    if copy {
+      draft = RoleDraft(
+        slug: "", title: String(localized: "\(source.title) (Copy)"), description: source.description,
+        suggests: source.suggests, needs: source.needs, body: source.body)
+    } else {
+      slug = source.slug
+      draft = source
+    }
     self.taken = taken
   }
 
@@ -238,7 +293,8 @@ private struct RoleEditor: View {
   private var title: String { draft.title.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var bytes: Int { draft.body.utf8.count }
   private var ready: Bool {
-    !title.isEmpty && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !title.isEmpty && title.utf16.count <= 100 && draft.description.utf16.count <= 500
+      && !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && bytes <= RoleDraft.maxBodyBytes && (edit.slug == nil || draft != edit.draft)
   }
 
@@ -269,10 +325,10 @@ private struct RoleEditor: View {
           }
         }
         if let slug = edit.slug {
-          Section { SetDanger(title: Text("Delete role")) { askRemove(slug) } }
+          Section { SetDanger(title: Text("Delete template")) { askRemove(slug) } }
         }
       }
-      .formPage(edit.slug == nil ? Text("New role") : Text(verbatim: title))
+      .formPage(edit.slug == nil ? Text("New template") : Text(verbatim: title))
       .scrollDismissesKeyboard(.interactively)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -399,7 +455,7 @@ private struct RoleEditor: View {
     ) {
       Task {
         do {
-          try await host.client.deleteRole(slug)
+          try await host.client.deleteRole(slug, version: edit.draft.version)
           await saved()
           dismiss()
         } catch {

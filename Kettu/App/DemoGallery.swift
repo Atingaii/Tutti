@@ -35,7 +35,7 @@
           "market.": channel(market), "plugins.": channel(market), "mcp.": channel(market),
           "skills.": channel(market), "workflows.": channel(market), "tasks.": tasks.mac, "git.": channel(panel),
           "git.tools": channel(agents), "providers.": channel(agents), "agentProviders.": channel(agents),
-          "sshVault.": channel(agents), "ssh.": channel(agents), "roles.listEditable": channel(agents),
+          "sshVault.": channel(agents), "ssh.": channel(agents), "roles.": channel(agents),
         ].compactMapValues { $0 }.merging(itself(.macbook, like: channel(market))) { $1 },
         // The Bots' own chats and work are sessions of theirs, and what made an artifact is one too.
         joined: [

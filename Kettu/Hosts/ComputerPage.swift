@@ -379,6 +379,7 @@ struct ComputerSections: View {
   @Binding var asking: ComputerAsk?
   @Environment(AppModel.self) private var app
   @State private var facts = Facts()
+  @State private var showAllBots = false
   @State private var failure: String?
 
   /// Counts the rows end with that nothing else keeps, for the computer they were read from.
@@ -448,6 +449,7 @@ struct ComputerSections: View {
     agents
     if host.isMine {
       Group {
+        bots
         tools
         computer
       }
@@ -467,7 +469,6 @@ struct ComputerSections: View {
       if host.isMine {
         row("All agents", .layers, to: .manage(host.id, .agents)) { count(list.count) }
         row("Model providers", .plug, to: .manage(host.id, .providers)) { count(admin.providers?.count) }
-        row("Roles", .users, to: .manage(host.id, .roles)) { count(facts.roles, zero: false) }
         row("Harnesses", .command, to: .manage(host.id, .harnesses)) {
           let installed = host.harnessStatuses.count { $0.uninstalled != true && $0.canStart }
           if installed > 0 { Text("\(installed) installed") }
@@ -478,6 +479,27 @@ struct ComputerSections: View {
       }
     } header: {
       Text("Agents and models")
+    }
+  }
+
+  private var bots: some View {
+    Section {
+      row("New Bot", .plus, to: .newBot(NewBotRoute(hostId: host.id))) { EmptyView() }
+      row("Role templates", .users, to: .manage(host.id, .roles)) { count(facts.roles, zero: false) }
+      ForEach(host.bots.prefix(showAllBots ? host.bots.count : 3)) { bot in
+        SetLink(.botSettings(BotSettingsRoute(hostId: host.id, botId: bot.id))) {
+          SetRow(
+            Text(verbatim: bot.name), note: Text(verbatim: "@" + bot.handle),
+            lead: .view(
+              BotAvatarView(avatar: bot.avatar, size: 24, host: host, botId: bot.id, fallbackName: bot.name))
+          ) {}
+        }
+      }
+      if host.bots.count > 3 {
+        Button(showAllBots ? "Show fewer" : "Show all Bots") { showAllBots.toggle() }
+      }
+    } header: {
+      SetHead(Text("Bots"), count: host.bots.count)
     }
   }
 

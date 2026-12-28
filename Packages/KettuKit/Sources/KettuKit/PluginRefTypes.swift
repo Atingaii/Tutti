@@ -163,6 +163,8 @@ extension RoleSuggests {
 
 /// One of Kettu's roles that a file holds, a plugin's or the user's own.
 public struct KettuRole: Hashable, Sendable, Codable, Identifiable {
+  /// Present on newer hosts for the user's own templates.
+  public var version: String?
   /// What names it where a session starts as it: its own name, qualified when two share it.
   public var ref: String
   public var title: String

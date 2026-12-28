@@ -52,7 +52,7 @@
     "unpin": "Unpin",
     "pinned": "Pinned",
     "search": "Find a room or member",
-    "find": "Find a Bot by name or handle",
+    "find": "Find by name, role or computer",
     "empty": "Bring Bots together",
     "hint": "The host replies unless you address a member with @. Inviting a Bot starts no work.",
     "none": "No matching rooms",
@@ -103,7 +103,10 @@
     "failed": "Failed",
     "archivedEmpty": "No archived rooms",
     "removed": "No longer a member",
-    "recheck": "Check the selected Bot, membership and connection. Your draft is saved."
+    "recheck": "Check the selected Bot, membership and connection. Your draft is saved.",
+    "inviteNewBot": "New Bot for this room",
+    "inviteNote": "The new Bot will be selected. Save the room to add it.",
+    "createAndSelect": "Create and select"
   },
   "taskUsage": {
     "title": "Task usage",
@@ -973,7 +976,7 @@
     "role": "Role",
     "fromExample": "Use template",
     "blank": "Start blank",
-    "exampleNote": "Built-in examples also suggest work limits. Templates grant no access.",
+    "exampleNote": "Examples also suggest work limits. Set permissions separately.",
     "rolePlaceholder": "For the agents: what it handles, what it leaves alone, and how it hands work back.",
     "roleSummary": "The first sentence is its summary",
     "roleEvery": "Every session it opens starts with it",
@@ -1590,7 +1593,9 @@
     "toggleRoutine": "Enable {{name}}",
     "templateNote": "Only the instructions change. Name, model and access stay the same.",
     "templatePreview": "Previewing instructions from “{{name}}”. Save to apply them.",
-    "saveRole": "Save role"
+    "saveRole": "Save role",
+    "saveTemplate": "Save as template",
+    "templateUnavailable": "Update Tutti on this computer to save role templates."
   },
   "picker": {
     "label": "Agent and model: {{agent}}, {{model}}",

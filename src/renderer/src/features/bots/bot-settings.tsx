@@ -2,6 +2,8 @@
 
 import {
   Fragment,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -88,6 +90,8 @@ import { DangerButton, Pill, SetButton, SettingSwitch } from '@renderer/features
 import { EmptyRow, GroupLabel, GroupNote, RowGroup } from '@renderer/features/settings/rows'
 import { ensureBotHostRoute } from '@renderer/lib/bot-ui-state'
 import { mediumAgo, storageBytes } from '@renderer/lib/format'
+import type { MarketRoleItem } from '@shared/marketplace'
+import { HostScopeContext, hostScope, LOCAL_SCOPE } from '@renderer/stores/host-scope'
 import { botHost, errorMessage, host } from '@renderer/lib/host'
 import { onHost } from '@renderer/lib/host-paths'
 import { fileManagerName, isWeb } from '@renderer/lib/platform'
@@ -838,6 +842,61 @@ function BotIdentity({ bot, homeName }: { bot: BotView; homeName: string }) {
   )
 }
 
+const SaveBotTemplate = lazy(() =>
+  import('../settings/role-library').then(({ SaveBotTemplate }) => ({ default: SaveBotTemplate })),
+)
+
+function SaveTemplateButton({ bot, home }: { bot: BotView; home: string | null }) {
+  const { t } = useTranslation('bots')
+  const scope = home === null ? LOCAL_SCOPE : hostScope(home)
+  const [reading, setReading] = useState(false)
+  const [source, setSource] = useState<{ roles: MarketRoleItem[]; body: string } | null>(null)
+  async function open() {
+    if (reading || !bot.roleMarkdown) return
+    setReading(true)
+    try {
+      const data = await scope.request('market.commandsAndRoles', undefined)
+      if (!data.roleEditing) throw new Error(t('manage.templateUnavailable'))
+      setSource({ roles: data.roles, body: bot.roleMarkdown })
+    } catch (e) {
+      toast(errorMessage(e), undefined, { tone: 'warning' })
+    } finally {
+      setReading(false)
+    }
+  }
+  return (
+    <>
+      <SetButton
+        variant="ghost"
+        disabled={reading || !!source}
+        loading={reading}
+        onClick={() => void open()}
+      >
+        {t('manage.saveTemplate')}
+      </SetButton>
+      {source && (
+        <HostScopeContext value={scope}>
+          <Suspense
+            fallback={
+              <span role="status" className="text-small text-secondary">
+                {t('create.readingTemplate')}
+              </span>
+            }
+          >
+            <SaveBotTemplate
+              name={bot.name}
+              handle={bot.handle}
+              body={source.body}
+              roles={source.roles}
+              close={() => setSource(null)}
+            />
+          </Suspense>
+        </HostScopeContext>
+      )}
+    </>
+  )
+}
+
 function RoleSection({
   bot,
   homeName,
@@ -951,17 +1010,22 @@ function RoleSection({
                 </SetButton>
               </>
             ) : (
-              <SetButton
-                icon={<Icon icon={Edit02Icon} size={14} />}
-                onClick={() => {
-                  setRole(currentRole)
-                  baseRoleHashRef.current = bot.roleHash
-                  setRoleConflict(false)
-                  setEditing(true)
-                }}
-              >
-                {t('manage.roleEdit')}
-              </SetButton>
+              <>
+                {currentRole.trim() && (
+                  <SaveTemplateButton bot={bot} home={home} key={home ?? ''} />
+                )}
+                <SetButton
+                  icon={<Icon icon={Edit02Icon} size={14} />}
+                  onClick={() => {
+                    setRole(currentRole)
+                    baseRoleHashRef.current = bot.roleHash
+                    setRoleConflict(false)
+                    setEditing(true)
+                  }}
+                >
+                  {t('manage.roleEdit')}
+                </SetButton>
+              </>
             ),
           }}
         />

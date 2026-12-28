@@ -16,7 +16,7 @@ import { toast } from '@renderer/components/ui/toast'
 import { errorMessage } from '@renderer/lib/host'
 import { isWeb } from '@renderer/lib/platform'
 import { loadKettuRoles } from '@renderer/stores/tutti-roles'
-import { useHostScope } from '@renderer/stores/host-scope'
+import { useHostScope, type HostScope } from '@renderer/stores/host-scope'
 import { openBotEditor } from '@renderer/stores/view'
 import { ArrowDown01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -40,7 +40,7 @@ const blank: RoleDraft = {
   needs: { skills: [], mcp: [] },
   body: '',
 }
-type Editor = { kind: 'new' | 'edit' | 'copy'; initial: RoleDraft }
+type Editor = { kind: 'new' | 'edit' | 'copy' | 'bot'; initial: RoleDraft }
 type Selection = Editor | { kind: 'delete'; role: MarketRoleItem }
 
 function freeSlug(source: string, roles: MarketRoleItem[]) {
@@ -52,6 +52,62 @@ function freeSlug(source: string, roles: MarketRoleItem[]) {
   let index = 2
   while (taken.has(stem.toLowerCase() + '-' + index)) index++
   return stem + '-' + index
+}
+
+async function refreshRoles(scope: HostScope) {
+  await Promise.all([
+    scope.useMarketplaceStore.getState().loadCommandsAndRoles(),
+    loadKettuRoles(scope.hostId, { refresh: true }),
+  ])
+}
+
+/** A new, independent template. Only user-reviewable instructions cross from the Bot. */
+export function SaveBotTemplate({
+  name,
+  handle,
+  body,
+  roles,
+  close,
+}: {
+  name: string
+  handle: string
+  body: string
+  roles: MarketRoleItem[]
+  close: () => void
+}) {
+  const scope = useHostScope()
+  const { t } = useTranslation('settings')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [editor] = useState<Editor>(() => ({
+    kind: 'bot',
+    initial: { ...blank, slug: freeSlug(handle, roles), title: name, body },
+  }))
+  async function save(draft: RoleDraft) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await scope.request('roles.save', draft)
+      await refreshRoles(scope)
+      toast(t('roles.toast.created'))
+      close()
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <RoleEditor
+      editor={editor}
+      roles={roles}
+      busy={busy}
+      error={error}
+      close={close}
+      save={(draft) => void save(draft)}
+    />
+  )
 }
 
 export default function RoleLibrary({
@@ -127,10 +183,7 @@ export default function RoleLibrary({
       } else if (draft) {
         await scope.request('roles.save', draft)
       } else return
-      await Promise.all([
-        scope.useMarketplaceStore.getState().loadCommandsAndRoles(),
-        loadKettuRoles(scope.hostId, { refresh: true }),
-      ])
+      await refreshRoles(scope)
       toast(
         t(
           item.kind === 'delete'
@@ -426,7 +479,13 @@ function RoleEditor({
             )}
           </DialogTitle>
           <DialogDescription className="mt-1">
-            {t(editor.kind === 'copy' ? 'roles.library.copyHint' : 'roles.editor.subtitle')}
+            {t(
+              editor.kind === 'bot'
+                ? 'roles.editor.botHint'
+                : editor.kind === 'copy'
+                  ? 'roles.library.copyHint'
+                  : 'roles.editor.subtitle',
+            )}
           </DialogDescription>
         </div>
         <div className="min-h-0 overflow-y-auto px-1 py-1">

@@ -145,7 +145,7 @@ export function RoomEditor({
     const b = choices.get(memberKey(m))?.bot
     return (
       !query.trim() ||
-      [b?.name, b?.handle, m.botId, label(clientHost(m.hostId, home))]
+      [b?.name, b?.handle, b?.description, m.botId, label(clientHost(m.hostId, home))]
         .join(' ')
         .toLowerCase()
         .includes(query.trim().toLowerCase())

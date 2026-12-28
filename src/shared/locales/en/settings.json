@@ -5949,7 +5949,8 @@
       "saving": "Saving…",
       "delete": "Delete role",
       "advanced": "More options",
-      "advancedHint": "The ID identifies this template. Agent, model and tool preferences apply to sessions and workflows. Set the model and access separately for each Bot."
+      "advancedHint": "The ID identifies this template. Agent, model and tool preferences apply to sessions and workflows. Set the model and access separately for each Bot.",
+      "botHint": "Only the Bot’s name and instructions are copied. Remove anything specific to this Bot before saving."
     },
     "deleteConfirm": {
       "title": "Delete the “{{title}}” template?",

@@ -5870,7 +5870,8 @@
       "saving": "保存中…",
       "delete": "删除角色",
       "advanced": "更多设置",
-      "advancedHint": "标识用于引用模板。推荐模型和工具供会话与工作流使用，Bot 的模型和权限单独设置。"
+      "advancedHint": "标识用于引用模板。推荐模型和工具供会话与工作流使用，Bot 的模型和权限单独设置。",
+      "botHint": "只复制 Bot 的名称和职责。保存前，请去掉只适用于这个 Bot 的内容。"
     },
     "deleteConfirm": {
       "title": "删除模板「{{title}}」？",

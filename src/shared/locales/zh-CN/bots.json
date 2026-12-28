@@ -52,7 +52,7 @@
     "unpin": "取消固定",
     "pinned": "已固定",
     "search": "查找房间或成员",
-    "find": "按名称或用户名查找 Bot",
+    "find": "按名字、职责或电脑查找",
     "empty": "邀请 Bot 一起协作",
     "hint": "默认由主持 Bot 回复。用 @ 点名其他成员，邀请本身不会启动任务。",
     "none": "没有匹配的房间",
@@ -102,7 +102,10 @@
     "failed": "失败",
     "archivedEmpty": "暂无已归档的房间",
     "removed": "已移除",
-    "recheck": "请检查点名的 Bot、成员资格和连接状态。草稿已保留。"
+    "recheck": "请检查点名的 Bot、成员资格和连接状态。草稿已保留。",
+    "inviteNewBot": "为房间新建 Bot",
+    "inviteNote": "新 Bot 会自动选中，保存房间后加入。",
+    "createAndSelect": "创建并选中"
   },
   "taskUsage": {
     "title": "任务用量",
@@ -966,7 +969,7 @@
     "role": "职责",
     "fromExample": "选择模板",
     "blank": "从空白开始",
-    "exampleNote": "示例包含建议的工作限制。选择模板不会授予权限。",
+    "exampleNote": "示例还会建议工作限制。权限需单独设置。",
     "rolePlaceholder": "描述这个 Bot 负责什么、有哪些限制，以及如何交付结果。",
     "roleSummary": "第一句会当作简介",
     "roleEvery": "每次新对话都会使用这份职责说明",
@@ -1583,7 +1586,9 @@
     "toggleRoutine": "启用「{{name}}」",
     "templateNote": "只替换职责，不会更改名称、模型或权限。",
     "templatePreview": "正在预览「{{name}}」的职责，保存后生效。",
-    "saveRole": "保存职责"
+    "saveRole": "保存职责",
+    "saveTemplate": "存为模板",
+    "templateUnavailable": "请先更新这台电脑上的 Tutti，再保存角色模板。"
   },
   "picker": {
     "label": "智能体和模型：{{agent}}，{{model}}",

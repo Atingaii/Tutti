@@ -228,7 +228,11 @@ export default function NewBotPage({
 
   const leave = () => {
     if (invitation) return invitation.cancel()
-    if (prefill?.proposal && useViewStore.getState().history.back.length > 0) {
+    const previous = useViewStore.getState().history.back.at(-1)
+    if (
+      previous &&
+      (prefill?.proposal || previous.settings?.open || previous.place.kind === 'rooms')
+    ) {
       back()
       return
     }
@@ -298,7 +302,9 @@ export default function NewBotPage({
             void create()
           }}
         >
-          <div className="kbn__eyebrow">{t('create.eyebrow')}</div>
+          <div className="kbn__eyebrow">
+            {t(invitation ? 'rooms.inviteNewBot' : 'create.eyebrow')}
+          </div>
 
           <div className="kbn-ident">
             <span className="ui-as-anchor">
@@ -434,9 +440,7 @@ export default function NewBotPage({
           <section className="k-group kbn-group">
             <header className="ui-sg-head ui-ss-head">
               <span>
-                <h2>
-                  {t('create.role')} <span className="kbn-file">ROLE.md</span>
-                </h2>
+                <h2>{t('create.role')}</h2>
               </span>
               <span className="k-head-actions">
                 <BotTemplateMenu home={home} disabled={saving} picker={picker} />
@@ -512,7 +516,9 @@ export default function NewBotPage({
           </div>
 
           <footer className="kbn__foot">
-            <span className="kbn__note">{problem ?? t('create.footNote')}</span>
+            <span className="kbn__note">
+              {problem ?? t(invitation ? 'rooms.inviteNote' : 'create.footNote')}
+            </span>
             <Button type="button" variant="secondary" onClick={leave}>
               {t('create.cancel')}
             </Button>
@@ -522,7 +528,7 @@ export default function NewBotPage({
               loading={saving}
               title={problem ?? undefined}
             >
-              {t('create.create')}
+              {t(invitation ? 'rooms.createAndSelect' : 'create.create')}
             </Button>
           </footer>
         </form>

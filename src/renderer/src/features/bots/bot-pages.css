@@ -189,13 +189,6 @@
   color: var(--shell-faint);
 }
 
-/* The role's file name after its heading */
-.kbn-file {
-  font-family: var(--font-mono);
-  font-weight: var(--weight-normal);
-  color: var(--muted);
-}
-
 /* The resources' heading over its three groups */
 .kbn .kbn-res-head {
   margin: 26px 0 -6px;

@@ -3,7 +3,109 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BOT_AVATAR_MAX_BYTES } from '@shared/bots'
-import { BotStorage } from './storage'
+import { BotStorage, emptyBotRuntimeState } from './storage'
+
+describe('Bot recovery files', () => {
+  let dir: string
+  let store: BotStorage
+
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-recovery-'))
+    await mkdir(path.join(dir, 'state'))
+    store = new BotStorage(dir, () => {})
+  })
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  const paused = {
+    id: 'req-paused',
+    botId: 'bot-abcdef',
+    title: 'Verify upgrade',
+    prompt: 'Check the previous release',
+    projectPath: '/app',
+    projectName: 'App',
+    agentId: 'codex',
+    status: 'paused',
+    updatedAt: 1,
+  }
+
+  it('retains resumable work when newer deliveries exceed the history limit', async () => {
+    const recent = Array.from({ length: 500 }, (_, i) => ({
+      ...paused,
+      id: 'req-' + i,
+      status: 'delivered',
+      updatedAt: i + 2,
+    }))
+    await writeFile(
+      store.requestsFile,
+      JSON.stringify({ version: 1, requests: [paused, ...recent] }),
+    )
+    await store.saveRequests(await store.loadRequests())
+    const reopened = await new BotStorage(dir, () => {}).loadRequests()
+    expect(reopened.find((request) => request.id === paused.id)).toMatchObject(paused)
+    expect(reopened).toHaveLength(500)
+  })
+
+  it.each([
+    ['requests', JSON.stringify({ version: 1, requests: [{ ...paused, status: 'unknown' }] })],
+    ['requests', ''],
+    ['requests', '{"version":1,"requests":['],
+    ['requests', '{"version":2,"requests":[]}'],
+    ['requests', '{"version":1,"requests":[{}]}'],
+    ['requests', '{"version":1,"requests":[],"held":[{}]}'],
+    ['requests', '{"version":1,"requests":[],"reports":{"members":[{}]}}'],
+    ['handoffs', '{"version":1,"handoffs":{}}'],
+    ['runtime', '{"version":1,"pendingReports":42}'],
+    ['runtime', '{"version":1,"pendingReports":{"bot-abcdef":["ready",null]}}'],
+    ['runtime', '{"version":1,"mainTurnQueues":{"bot-abcdef":[{"kind":"handoff_initial"}]}}'],
+    ['runtime', '{"version":1,"channelReplies":{"bot-abcdef":[{}]}}'],
+    ['runtime', '{"version":1,"workWaits":[{"phase":"waiting"}]}'],
+    ['requests', '{"version":1,"requests":[],"reports":{"members":[],"waits":[{}]}}'],
+    ['requests', '{"version":1,"requests":[],"reports":{"members":[],"rounds":{"bot-abcdef":-1}}}'],
+    ['runtime', '{"version":2}'],
+  ] as const)('never replaces invalid %s state with an empty queue (%#)', async (kind, text) => {
+    const file = path.join(dir, 'state', 'bots-' + kind + '.json')
+    await writeFile(file, text)
+    const load = {
+      requests: () => store.loadRequestLedger(),
+      handoffs: () => store.loadHandoffLedger(),
+      runtime: () => store.loadRuntime(),
+    }
+    await expect(load[kind]()).rejects.toThrow(path.basename(file))
+    await expect(store.saveRequests([])).rejects.toThrow()
+    await expect(store.saveRuntime(emptyBotRuntimeState())).rejects.toThrow()
+    await expect(store.saveHandoffs([])).rejects.toThrow()
+    expect(await readFile(file, 'utf8')).toBe(text)
+  })
+
+  it('rejects a partially damaged work wait instead of resuming only its surviving tasks', async () => {
+    const wait = {
+      botId: 'bot-abcdef',
+      sessionId: 'main',
+      phase: 'waiting',
+      revisions: { a: 1, b: 'missing' },
+    }
+    const damaged = JSON.stringify({ version: 1, workWaits: [wait] })
+    await writeFile(store.runtimeFile, damaged)
+    await expect(store.loadRuntime()).rejects.toThrow('bots-runtime.json')
+    await expect(store.saveRuntime(emptyBotRuntimeState())).rejects.toThrow()
+    expect(await readFile(store.runtimeFile, 'utf8')).toBe(damaged)
+  })
+
+  it('allows a first run and reads prior versions with absent optional fields', async () => {
+    expect(await store.loadRequests()).toEqual([])
+    expect(await store.loadHandoffs()).toEqual([])
+    expect(await store.loadRuntime()).toEqual(emptyBotRuntimeState())
+    await writeFile(store.requestsFile, '{"version":1,"requests":[]}')
+    await writeFile(store.handoffsFile, '{"version":1,"handoffs":[]}')
+    await writeFile(store.runtimeFile, '{"version":1,"unattendedRounds":{}}')
+    expect(await store.loadRequests()).toEqual([])
+    expect(await store.loadHandoffLedger()).toEqual({ handoffs: [], history: [] })
+    expect(await store.loadRuntime()).toEqual(emptyBotRuntimeState())
+  })
+})
 
 describe('Bot avatar storage', () => {
   const bot = 'bot-abcdef'

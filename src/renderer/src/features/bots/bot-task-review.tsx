@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  DEFAULT_BOT_COORDINATION,
   botReviewProgress,
+  supportsReadOnlyReview,
   type BotAcceptance,
   type BotEvidence,
   type BotGate,
@@ -26,7 +28,7 @@ import { openSession } from '@renderer/stores/view'
 import { BotItemDisclosure } from './bot-item-disclosure'
 import { usePersonalBotChat } from './bot-page-model'
 import { RequirementsEditor } from './bot-requirements-editor'
-import { isOwnerTask, supportsReview } from './bot-tasks'
+import { isOwnerTask } from './bot-tasks'
 import { openBotChat } from './open-bot-chat'
 
 function Dependency({ bot, gate }: { bot: BotView; gate: BotGate }) {
@@ -249,14 +251,16 @@ function Acceptance({
   const [historyOpen, setHistoryOpen] = useState(false)
   const reviewerId = acceptance.reviewerId
   const { revision, supplements, reworks } = acceptance
-  const maxSupplements = bot.coordination?.maxSupplements ?? 2
-  const maxRework = bot.coordination?.maxRework ?? 2
+  const maxSupplements = bot.coordination?.maxSupplements ?? DEFAULT_BOT_COORDINATION.maxSupplements
+  const maxRework = bot.coordination?.maxRework ?? DEFAULT_BOT_COORDINATION.maxRework
   const canRevise = bot.coordination?.enabled && !bot.paused && !request.supersededBy
   const canReview = canRevise && request.status === 'delivered'
   const canSend = request.archivedAt === null && !!request.sessionId
   const reviewer = bot.coordination?.reviewer
-  const reviewHere =
-    supportsReview(reviewer) && !request.workspace && acceptance.proof?.hostId === null
+  const canStartReview = reviewer
+    ? supportsReadOnlyReview(reviewer.agentId)
+    : bot.coordinationVersion === 2 && supportsReadOnlyReview(bot.agentId)
+  const reviewHere = canStartReview && !request.workspace && acceptance.proof?.hostId === null
   const failed =
     acceptance.proof?.result?.state === 'failed' ||
     acceptance.criteria.some((c) => c.required && c.outcome === 'failed')
@@ -398,7 +402,7 @@ function Acceptance({
           </div>
           {!reviewHere && !acceptance.reviewerId && (
             <p className="text-caption text-secondary">
-              {reviewer ? t('requirements.local') : t('requirements.choose')}
+              {canStartReview ? t('requirements.local') : t('requirements.choose')}
             </p>
           )}
           <p className="text-caption text-secondary">{t('review.cost')}</p>

@@ -1952,6 +1952,7 @@ export class BotTools {
       const view = botForResult(bot)
       delete view.coordination
       delete view.coordinationSupported
+      delete view.coordinationVersion
       return view
     })
     return okResult(lines.join('\n'), { bots: [...local, ...peers] })

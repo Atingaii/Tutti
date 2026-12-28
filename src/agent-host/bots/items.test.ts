@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -1075,6 +1075,162 @@ describe('private Bot item storage', () => {
       ).constraints,
     ).toEqual(['Research only'])
   })
+
+  it('keeps a return brief timeline bounded and scoped to the owner after compaction', async () => {
+    const work = ctx.requests[0]!
+    const item = (await items.apply({ kind: 'create', title: 'Upgrade', requestId: work.id }, ctx))
+      .item!
+    await items.checkpoint(item.id, ctx)
+    const detail = { kind: 'detail', itemId: item.id } as const
+    const reopened = new BotItems(folder)
+    expect((await reopened.apply(detail, ctx)).item?.activity).toEqual([
+      {
+        requestId: work.id,
+        at: work.updatedAt,
+        status: 'delivered',
+        review: 'passed',
+        progress: '2/2',
+      },
+    ])
+    for (let i = 0; i < 21; i++) {
+      work.updatedAt++
+      work.acceptance!.state = i % 2 ? 'passed' : 'blocked'
+      work.acceptance!.revision++
+      await reopened.record(work, ctx)
+    }
+    const recent = (await reopened.apply(detail, ctx)).item!.activity!
+    expect(recent).toHaveLength(20)
+    expect(recent.at(-1)?.review).toBe('blocked')
+    expect((await reopened.apply(detail, { ...ctx, user: false })).item?.activity).toBeUndefined()
+    expect((await reopened.apply({ kind: 'list' }, ctx)).items[0]?.activity).toBeUndefined()
+    await expect(reopened.apply(detail, { ...ctx, requests: [] })).rejects.toThrow()
+    const json = await readFile(path.join(folder, 'items', 'items.json'), 'utf8')
+    expect(json).not.toContain('"activity"')
+  })
+
+  it('replays a return brief until the owner sees it and keeps later changes unread', async () => {
+    ctx.briefs = true
+    ctx.briefMinutes = 60
+    const work = ctx.requests[0]!
+    const item = (await items.apply({ kind: 'create', title: 'Upgrade', requestId: work.id }, ctx))
+      .item!
+    const visit = { kind: 'return', itemId: item.id, deferRead: true } as const
+    const receipt = { kind: 'read_brief', itemId: item.id, through: item.revision } as const
+    expect((await items.apply(visit, ctx)).brief).toContain('passed')
+    const restarted = new BotItems(folder)
+    expect((await restarted.apply(visit, ctx)).brief).toContain('passed')
+    work.acceptance!.state = 'blocked'
+    work.acceptance!.revision++
+    work.updatedAt++
+    await restarted.record(work, ctx)
+    await restarted.apply(receipt, ctx)
+    await restarted.apply(receipt, ctx)
+    const changed = await restarted.apply(visit, ctx)
+    expect(changed.brief).toContain('blocked')
+    expect(changed.brief).not.toContain('passed')
+    const newer = { ...receipt, through: changed.item!.revision }
+    expect(newer.through).toBeGreaterThan(receipt.through)
+    await restarted.apply(newer, ctx)
+    await restarted.apply(receipt, ctx)
+    expect((await new BotItems(folder).apply(visit, ctx)).brief).toBeUndefined()
+  })
+
+  it('validates a return brief receipt against the owner and the current item before writing', async () => {
+    ctx.briefs = true
+    const item = (await items.apply({ kind: 'create', title: 'Upgrade', requestId: 'one' }, ctx))
+      .item!
+    const visit = { kind: 'return', itemId: item.id, deferRead: true } as const
+    const receipt = { kind: 'read_brief', itemId: item.id, through: item.revision } as const
+    expect(parseBotItemAction(receipt)).toEqual(receipt)
+    for (const invalid of [
+      { ...visit, deferRead: 'true' },
+      { ...receipt, through: 0 },
+      { ...receipt, through: 1.5 },
+      { ...receipt, user: true },
+    ])
+      expect(parseBotItemAction(invalid)).toBeNull()
+    for (const other of [
+      { ...ctx, owner: false },
+      { ...ctx, user: false },
+      { ...ctx, briefs: false },
+      { ...ctx, roomItem: item.id },
+      { ...ctx, requests: [] },
+      { ...ctx, refreshSearch: () => ({ ...ctx, requests: [] }) },
+      { ...ctx, refreshSearch: () => ({ ...ctx, briefs: false }) },
+    ])
+      await expect(items.apply(receipt, other)).rejects.toThrow()
+    await expect(items.apply({ ...receipt, through: item.revision + 1 }, ctx)).rejects.toThrow()
+    const tmp = path.join(folder, 'items', 'items.json.tmp')
+    await mkdir(tmp)
+    await expect(items.apply(receipt, ctx)).rejects.toThrow()
+    await rm(tmp, { recursive: true })
+    expect((await new BotItems(folder).apply(visit, ctx)).brief).toContain('passed')
+  })
+
+  it('protects the original journal from trimming after a folder identity mismatch', async () => {
+    await items.apply({ kind: 'create', title: 'Upgrade', requestId: 'one' }, ctx)
+    await expect(items.pinnedIds('bot-other')).rejects.toThrow()
+    await expect(items.mergeHeld('bot-other', 'one')).rejects.toThrow()
+    expect(await items.pinnedIds(botId)).toEqual(['one'])
+  })
+
+  it('does not consume a return brief when a write fails and preserves it across restart', async () => {
+    ctx.briefs = true
+    const item = (await items.apply({ kind: 'create', title: 'Upgrade', requestId: 'one' }, ctx))
+      .item!
+    const file = path.join(folder, 'items', 'items.json')
+    const before = await readFile(file, 'utf8')
+    const action = { kind: 'return', itemId: item.id } as const
+    await mkdir(file + '.tmp')
+    await expect(items.apply(action, ctx)).rejects.toThrow()
+    expect(await readFile(file, 'utf8')).toBe(before)
+    await rm(file + '.tmp', { recursive: true })
+    const restarted = new BotItems(folder)
+    expect((await restarted.apply(action, ctx)).brief).toContain('one')
+    expect((await new BotItems(folder).apply(action, ctx)).brief).toBeUndefined()
+  })
+
+  it('recovers a delivery saved before its item journal without repeating the return brief', async () => {
+    ctx.briefs = true
+    const work = ctx.requests[0]!
+    const item = (await items.apply({ kind: 'create', title: 'Upgrade', requestId: work.id }, ctx))
+      .item!
+    const action = { kind: 'return', itemId: item.id } as const
+    await items.apply(action, ctx)
+    await items.checkpoint(item.id, ctx)
+    work.acceptance!.state = 'blocked'
+    work.acceptance!.revision++
+    work.updatedAt++
+    // Only the request ledger made it to disk before the host stopped.
+    const reopened = new BotItems(folder)
+    const result = await reopened.apply(action, ctx)
+    expect(result.brief).toContain('blocked')
+    expect(result.item?.revision).toBe(item.revision + 1)
+    await reopened.record(work, ctx)
+    const next = await new BotItems(folder).apply(action, ctx)
+    expect(next.brief).toBeUndefined()
+    expect(next.item?.revision).toBe(result.item?.revision)
+  })
+
+  it.each(['duplicate', 'future position', 'inverted checkpoint'])(
+    'protects the original journal if it contains a %s',
+    async (fault) => {
+      const item = (await items.apply({ kind: 'create', title: 'First', requestId: 'one' }, ctx))
+        .item!
+      await items.checkpoint(item.id, ctx)
+      const file = path.join(folder, 'items', 'items.json')
+      const saved = JSON.parse(await readFile(file, 'utf8'))
+      if (fault === 'duplicate') saved.items.push(saved.items[0])
+      if (fault === 'future position') saved.items[0].readRevision = item.revision + 1
+      if (fault === 'inverted checkpoint') saved.items[0].checkpoint.from = item.revision + 1
+      const broken = JSON.stringify(saved)
+      await writeFile(file, broken)
+      await expect(
+        new BotItems(folder).apply({ kind: 'create', title: 'Other' }, ctx),
+      ).rejects.toThrow()
+      expect(await readFile(file, 'utf8')).toBe(broken)
+    },
+  )
 
   it('keeps unreadable storage intact and limits degraded recall to authorized history', async () => {
     await items.apply(

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { reportExcerpt } from './report-queue'
 import { includesOwnerQuotes } from './owner-input'
-import { harnessOf } from '@shared/agents'
 import {
   BOT_RESULT_PREVIEW_LIMIT,
   botMaterialKey,
@@ -9,7 +8,9 @@ import {
   type BotResultBatch,
 } from '@shared/bot-delivery'
 import {
+  DEFAULT_BOT_COORDINATION,
   parseBotReviewAction,
+  supportsReadOnlyReview,
   type BotAcceptance,
   type BotCoordination,
   type BotProof,
@@ -200,7 +201,7 @@ export class WorkReviews {
       r.requestedMode !== 'read-only' ||
       r.targetHostId !== null ||
       !this.host.access(bot, origin) ||
-      !['codex', 'deepseek'].includes(harnessOf(r.agentId))
+      !supportsReadOnlyReview(r.agentId)
     ) {
       throw new HostError('conflict', 'Cannot guarantee a read-only review of this snapshot.')
     }
@@ -563,8 +564,9 @@ export class WorkReviews {
           : result?.state === 'unverified' || a.proof?.coverage
         if (!gaps.length && !resultGap) throw invalidParams('No matching unresolved requirements.')
         const exhausted = repair
-          ? a.reworks >= (bot.coordination.maxRework ?? 2)
-          : a.supplements >= (bot.coordination.maxSupplements ?? 2)
+          ? a.reworks >= (bot.coordination.maxRework ?? DEFAULT_BOT_COORDINATION.maxRework)
+          : a.supplements >=
+            (bot.coordination.maxSupplements ?? DEFAULT_BOT_COORDINATION.maxSupplements)
         const signature = createHash('sha256')
           .update(
             JSON.stringify([
@@ -645,6 +647,8 @@ export class WorkReviews {
         break
       }
       case 'review':
+        if (caller !== undefined && !bot.coordination.independentReview)
+          throw new HostError('forbidden', 'Only the owner can request an extra review.')
         await this.requestIndependentReview(bot, r)
         break
     }
@@ -700,13 +704,12 @@ export class WorkReviews {
   }
 
   private async startReview(bot: Bot, r: BotRequest): Promise<void> {
-    const selection = bot.coordination?.reviewer
-    if (
-      !selection ||
-      !['codex', 'deepseek'].includes(harnessOf(selection.agentId)) ||
-      r.workspace ||
-      r.targetHostId !== null
-    )
+    const selection = bot.coordination?.reviewer ?? {
+      agentId: bot.agentId,
+      model: bot.model ?? undefined,
+      effort: bot.effort ?? undefined,
+    }
+    if (!supportsReadOnlyReview(selection.agentId) || r.workspace || r.targetHostId !== null)
       throw new HostError(
         'conflict',
         'A verified read-only agent on the same project snapshot is required.',

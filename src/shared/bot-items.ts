@@ -1,3 +1,6 @@
+import type { BotRequestStatus } from './bots'
+import type { BotReviewState } from './bot-review'
+
 export const BOT_BRIEF_SECTIONS = [
   'latest',
   'advice',
@@ -83,7 +86,18 @@ export interface BotItemDelegation {
   status: 'pending' | 'running' | 'completed' | 'failed' | 'uncertain'
 }
 
+export interface BotItemActivity {
+  requestId: string
+  /** Earlier hosts omitted the event time from their textual progress log. */
+  at?: number
+  status: BotRequestStatus
+  review?: BotReviewState
+  progress?: string
+}
+
 export interface BotItem {
+  /** Recent transitions for the owner's detail view, derived from the journal. */
+  activity?: BotItemActivity[]
   /** Derived from this chat's outbound assignments. Never the recipient's private requests. */
   delegations?: BotItemDelegation[]
   id: string
@@ -134,7 +148,8 @@ export type BotItemAction =
       offset?: number
     }
   | { kind: 'detail'; itemId: string }
-  | { kind: 'return'; itemId: string }
+  | { kind: 'return'; itemId: string; deferRead?: true }
+  | { kind: 'read_brief'; itemId: string; through: number }
   | { kind: 'original'; itemId: string; sessionId: string; messageId: string }
   | { kind: 'create'; title: string; requestId?: string }
   | { kind: 'publish'; items: BotItemRef[] }
@@ -152,6 +167,8 @@ export interface BotItemResult {
   unavailable?: boolean
   affectedRequestIds?: string[]
   brief?: string
+  /** Stable links only. Resolve the labels from the owner's current view. */
+  briefChanges?: { requestIds: string[]; decisionIds: string[] }
   orderedList?: BotItemOrderedList
   display?: string
   shownRevision?: number
@@ -248,8 +265,15 @@ function validAction(
     case 'create':
       return only('title', 'requestId') && text(value.title, 200) && optionalId(value.requestId)
     case 'detail':
-    case 'return':
       return only('itemId') && id(value.itemId)
+    case 'return':
+      return (
+        only('itemId', 'deferRead') &&
+        id(value.itemId) &&
+        (value.deferRead === undefined || value.deferRead === true)
+      )
+    case 'read_brief':
+      return only('itemId', 'through') && id(value.itemId) && revision(value.through)
     case 'original':
       return (
         only('itemId', 'sessionId', 'messageId') &&

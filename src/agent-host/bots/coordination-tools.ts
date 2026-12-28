@@ -310,6 +310,7 @@ export function isCoordinationTool(name: string): boolean {
 export function itemAction(input: unknown, sessionId: string): BotItemAction | null {
   const action = parseBotItemAction(input)
   if (!action || !itemActions.includes(action.kind)) return null
+  if (action.kind === 'return' && action.deferRead) return null
   if (
     action.kind === 'decide' &&
     ((action.state !== 'proposal' && action.state !== 'pending') ||

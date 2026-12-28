@@ -2340,6 +2340,29 @@ describe('Bot acceptance and execution order', () => {
     expect(r.acceptance?.state).not.toBe('passed')
   })
 
+  it('only uses a supported Bot model for an owner-requested read-only review', async () => {
+    checkCount = 2
+    const r = await manager.dispatch({ ...job(), level: 'read', acceptance: requirements })
+    await finish(r.sessionId!)
+    const review = { kind: 'review' as const, requestId: r.id, revision: 1 }
+    await expect(manager.reviewWork(botId, review)).rejects.toThrow(/read-only/)
+    await manager.update(botId, { agentId: 'codex', model: 'review-model' })
+    expect((await manager.get(botId)).coordinationVersion).toBe(2)
+    await expect(manager.reviewWork(botId, review, sessionId)).rejects.toThrow(/owner/)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    await manager.reviewWork(botId, review)
+    expect(h.bridge.createWorkSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        agentId: 'codex',
+        model: 'review-model',
+        level: 'read',
+        mode: 'read-only',
+      }),
+    )
+    expect((await manager.get(botId)).coordination?.reviewer).toBeUndefined()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
+  })
+
   it('records the independent review before the worker can start', async () => {
     await manager.update(botId, {
       coordination: { enabled: true, independentReview: true, reviewer: { agentId: 'codex' } },
@@ -3415,7 +3438,7 @@ describe('Bot acceptance and execution order', () => {
     const park = (h.bridge.parkBotTurn = vi.fn(async () => {
       throw new Error('unsupported')
     }))
-    await manager.update(botId, { coordination: { enabled: true } })
+    await manager.update(botId, { coordination: { enabled: true, batchReports: false } })
     await manager.dispatch({ ...job(), acceptance: requirements })
     await expect(manager.waitForBotWork(sessionId)).rejects.toThrow()
     expect(park).not.toHaveBeenCalled()
@@ -5104,6 +5127,81 @@ describe('Bot acceptance and execution order', () => {
       options: { from: { sessionId } },
     })
   })
+
+  it('loads a corrupt operational ledger only once across concurrent Bot calls', async () => {
+    await h.disposeAll()
+    const store = new BotStorage(dir, () => {})
+    await writeFile(store.runtimeFile, '{')
+    manager = h.makeManager()
+    const reads = vi.spyOn(manager['storage'], 'loadRequestLedger')
+    try {
+      await Promise.all([
+        manager.start(),
+        expect(manager.list()).rejects.toThrow('bots-runtime.json'),
+      ])
+      await expect(manager.get(botId)).rejects.toThrow('bots-runtime.json')
+      expect(reads).toHaveBeenCalledTimes(1)
+    } finally {
+      reads.mockRestore()
+    }
+  })
+
+  it('does not dispatch from corrupt operational state and recovers the original after repair', async () => {
+    const first = await manager.dispatch({ ...job(), level: 'read' })
+    await finish(first.sessionId!)
+    await h.disposeAll()
+    const storage = new BotStorage(dir, () => {})
+    const saved = await readFile(storage.requestsFile)
+    const damaged = '{"version":1,"requests":[{"prompt":"sensitive fragment'
+    await writeFile(storage.requestsFile, damaged)
+    const calls = vi.mocked(h.bridge.createWorkSession).mock.calls.length
+    manager = h.makeManager()
+    await manager.start()
+    await expect(manager.load()).rejects.toThrow('bots-requests.json')
+    await expect(manager.dispatch(job('Next'))).rejects.toMatchObject({ code: 'conflict' })
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(calls)
+    await h.disposeAll()
+    expect(await readFile(storage.requestsFile, 'utf8')).toBe(damaged)
+    await writeFile(storage.requestsFile, saved)
+    manager = h.makeManager()
+    expect((await manager.workOf(botId)).map((r) => r.id)).toEqual([first.id])
+  })
+
+  it.each(['disabled', 'unreadable'])(
+    'retains sources while a journal is %s at startup',
+    async (condition) => {
+      const first = await manager.dispatch({ ...job(), level: 'read' })
+      await finish(first.sessionId!)
+      const item = (
+        await manager.items(botId, { kind: 'create', title: 'Keep', requestId: first.id })
+      ).item!
+      if (condition === 'disabled') await manager.update(botId, { coordination: null })
+      await h.disposeAll()
+
+      const storage = new BotStorage(dir, () => {})
+      const file = path.join(storage.botDir(botId), 'items', 'items.json')
+      const original = await readFile(file)
+      if (condition === 'unreadable') await writeFile(file, '{')
+      const [saved] = await storage.loadRequests()
+      const more = Array.from({ length: 500 }, (_, i) => ({
+        ...saved!,
+        id: 'past-' + i,
+        updatedAt: saved!.updatedAt + 1,
+        archivedAt: saved!.updatedAt + 1,
+      }))
+      await storage.saveRequests([saved!, ...more], new Set([first.id, ...more.map((r) => r.id)]))
+      manager = h.makeManager()
+      await manager.load()
+      await manager.dispatch({ ...job('Next'), level: 'read' })
+      await h.disposeAll()
+      expect((await storage.loadRequests()).some((r) => r.id === first.id)).toBe(true)
+      if (condition === 'unreadable') await writeFile(file, original)
+      manager = h.makeManager()
+      await manager.load()
+      const restored = await manager.items(botId, { kind: 'detail', itemId: item.id })
+      expect(restored.item?.requestIds).toEqual([first.id])
+    },
+  )
 
   it('does not silently reattach work after the owner removes the item link', async () => {
     await manager.update(botId, { coordination: { enabled: true } })

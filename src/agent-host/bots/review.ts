@@ -6,6 +6,7 @@ import {
   type BotWorkReceipt,
 } from '@shared/bots'
 import {
+  BOT_REVIEW_STATES,
   type BotAcceptance,
   type BotCriterion,
   type BotEvidence,
@@ -103,11 +104,7 @@ function round(value: unknown): value is BotRound {
     count(value.revision) &&
     value.revision > 0 &&
     count(value.since) &&
-    (value.state === 'reviewing' ||
-      value.state === 'pending' ||
-      value.state === 'needs_rework' ||
-      value.state === 'blocked' ||
-      value.state === 'passed') &&
+    BOT_REVIEW_STATES.some((state) => state === value.state) &&
     (value.conflict === undefined || text(value.conflict)) &&
     (value.proof === undefined || validProof(value.proof)) &&
     (value.verification === undefined || storedVerification(value.verification)) &&

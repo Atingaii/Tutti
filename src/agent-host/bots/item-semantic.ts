@@ -1,5 +1,6 @@
 import { setImmediate } from 'node:timers/promises'
-import { effective, forEachToken, type Candidate } from './items-recall'
+import { effective } from '@shared/bot-item-brief'
+import { forEachToken, type Candidate } from './items-recall'
 
 interface ItemDocument {
   readonly id: string

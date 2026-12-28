@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { PencilEdit01Icon } from '@hugeicons/core-free-icons'
+import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
+  PencilEdit01Icon,
+  RefreshIcon,
+} from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  BOT_BRIEF_SECTIONS,
-  type BotBriefSection,
   type BotItem,
   type BotItemAction,
   type BotItemDecision,
@@ -23,6 +26,7 @@ import { fullTime, monthDayTime } from '@renderer/lib/format'
 import { errorCode, errorMessage, hostAt } from '@renderer/lib/host'
 import { openBotTask, setBotPanelOverlay, setBotRecord } from '@renderer/stores/bot-panel'
 import { requestsOfBot, useBotsStore } from '@renderer/stores/bots'
+import { ItemNotes } from './bot-item-brief'
 import { BotResultMaterials, BotResultMetadata } from './bot-result-metadata'
 import { isOwnerTask } from './bot-tasks'
 import { LevelMenu } from './grant-rows'
@@ -34,6 +38,13 @@ type Change<T = Extract<BotItemAction, { revision: number }>> = T extends unknow
   ? Omit<T, 'itemId' | 'revision'>
   : never
 type Save = (change: Change) => Promise<boolean>
+
+type BriefMode = 'detail' | 'legacy' | 'deferred'
+
+function openItem(itemId: string, mode: BriefMode): BotItemAction {
+  if (mode === 'detail') return { kind: 'detail', itemId }
+  return { kind: 'return', itemId, ...(mode === 'deferred' ? { deferRead: true } : {}) }
+}
 
 export default function BotItems({
   bot,
@@ -55,6 +66,10 @@ export default function BotItems({
   const [title, setTitle] = useState('')
   const [creating, setCreating] = useState(false)
   const enabled = !!bot.coordination?.enabled
+  const briefs = enabled && !!bot.coordination?.briefs
+  // Older hosts mark a brief read on fetch. Only request those on an explicit list selection.
+  const autoRead = briefs && bot.coordinationVersion === 2 ? 'deferred' : 'detail'
+  const selection: BriefMode = briefs && bot.coordinationVersion !== 2 ? 'legacy' : autoRead
   const botId = bot.id
   const item = result?.item
   const chats = botChats(bot).flatMap((chat) =>
@@ -70,9 +85,7 @@ export default function BotItems({
 
   useEffect(() => {
     let active = true
-    const action: BotItemAction = initialId
-      ? { kind: 'detail', itemId: initialId }
-      : { kind: 'list' }
+    const action: BotItemAction = initialId ? openItem(initialId, autoRead) : { kind: 'list' }
     void hostAt(home, 'bots.items', { botId, action })
       .then((response) => {
         if (active) setResult(response)
@@ -86,7 +99,7 @@ export default function BotItems({
     return () => {
       active = false
     }
-  }, [botId, home, initialId])
+  }, [botId, home, initialId, autoRead])
 
   const run: Run = async (action) => {
     if (busy) return false
@@ -148,7 +161,7 @@ export default function BotItems({
             size="xs"
             variant="outline"
             disabled={busy}
-            onClick={() => void run(reloadId ? { kind: 'detail', itemId: reloadId } : page)}
+            onClick={() => void run(reloadId ? openItem(reloadId, autoRead) : page)}
           >
             {t('items.reload')}
           </Button>
@@ -158,10 +171,16 @@ export default function BotItems({
         <div className="grid min-w-0 gap-3" inert={busy}>
           {item ? (
             <>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1 border-b border-subtle pb-2">
                 {!initialId && (
-                  <Button size="xs" variant="ghost" onClick={() => void run(page)}>
-                    {t('items.back')}
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={t('items.back')}
+                    title={t('items.back')}
+                    onClick={() => void run(page)}
+                  >
+                    <Glyph icon={ArrowLeft01Icon} size={14} />
                   </Button>
                 )}
                 <ItemHeading
@@ -173,11 +192,13 @@ export default function BotItems({
                   {t('review.revision', { revision: item.revision })}
                 </span>
                 <Button
-                  size="xs"
+                  size="icon-xs"
                   variant="ghost"
-                  onClick={() => void run({ kind: 'detail', itemId: item.id })}
+                  aria-label={t('items.reload')}
+                  title={t('items.reload')}
+                  onClick={() => void run(openItem(item.id, item.archived ? 'detail' : autoRead))}
                 >
-                  {t('items.reload')}
+                  <Glyph icon={RefreshIcon} size={14} />
                 </Button>
                 {enabled && (
                   <Button
@@ -195,8 +216,8 @@ export default function BotItems({
                   </Button>
                 )}
               </div>
-              {result.brief && (
-                <p className="rounded-md bg-subtle p-2 whitespace-pre-wrap">{result.brief}</p>
+              {result.brief && !result.briefChanges && (
+                <p className="border-s-2 border-primary ps-3 font-medium">{t('items.changed')}</p>
               )}
               {!!result.affectedRequestIds?.length && (
                 <p role="status">
@@ -205,6 +226,7 @@ export default function BotItems({
               )}
               <ItemDetails
                 key={item.id}
+                changes={autoRead === 'deferred' ? result.briefChanges : undefined}
                 bot={bot}
                 home={home}
                 item={item}
@@ -330,13 +352,7 @@ export default function BotItems({
                         type="button"
                         className="flex w-full flex-wrap items-center gap-2 rounded-md p-2 text-left focus-ring hover:bg-accent"
                         onClick={() =>
-                          void run({
-                            kind:
-                              enabled && bot.coordination?.briefs && !entry.archived
-                                ? 'return'
-                                : 'detail',
-                            itemId: entry.id,
-                          })
+                          void run(openItem(entry.id, entry.archived ? 'detail' : selection))
                         }
                       >
                         <span className="min-w-0 flex-auto truncate font-medium">
@@ -413,8 +429,10 @@ function ItemHeading({ item, rename }: { item: BotItem; rename?: Run }) {
     )
   }
   return (
-    <div className="flex min-w-0 flex-auto items-center gap-1">
-      <h3 className="min-w-0 font-medium">{item.title}</h3>
+    <div className="flex min-w-0 flex-1 items-center gap-1">
+      <h3 className="line-clamp-2 min-w-0 font-semibold" title={item.title}>
+        {item.title}
+      </h3>
       {rename && (
         <Button
           type="button"
@@ -431,12 +449,14 @@ function ItemHeading({ item, rename }: { item: BotItem; rename?: Run }) {
 }
 
 function ItemDetails({
+  changes,
   bot,
   home,
   item,
   byId,
   save,
 }: {
+  changes?: BotItemResult['briefChanges']
   bot: BotView
   home: string | null
   item: BotItem
@@ -444,12 +464,11 @@ function ItemDetails({
   save?: Save
 }) {
   const { t } = useTranslation('bots')
-  const [editing, setEditing] = useState<BotBriefSection | null>(null)
-  const [text, setText] = useState('')
   const [filter, setFilter] = useState('')
   const [unlinking, setUnlinking] = useState<string | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
   const [decision, setDecision] = useState<BotItemDecision | 'new' | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [shownDecisions, setShownDecisions] = useState(8)
   const linked = new Set(item.requestIds)
   const sources = new Map(item.sources?.map((ref) => [ref.requestId, ref]))
@@ -465,62 +484,7 @@ function ItemDetails({
     .slice(0, 8)
   return (
     <>
-      <dl className="divide-y divide-subtle">
-        {BOT_BRIEF_SECTIONS.map((section) => (
-          <div key={section} className="grid gap-1 py-2">
-            <dt className="flex flex-wrap items-center justify-between gap-1 font-medium">
-              {t(`items.sections.${section}`)}
-              {save && !editing && (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => {
-                    setEditing(section)
-                    setText(item.manual[section] ?? '')
-                  }}
-                >
-                  {t('items.editNote')}
-                </Button>
-              )}
-            </dt>
-            <dd className="grid gap-1 whitespace-pre-wrap select-text">
-              {item.automatic[section] && (
-                <p className="text-secondary">{item.automatic[section]}</p>
-              )}
-              {save && editing === section ? (
-                <>
-                  <Textarea
-                    value={text}
-                    maxLength={4000}
-                    aria-label={t(`items.sections.${section}`)}
-                    onChange={(event) => setText(event.target.value)}
-                  />
-                  <div className="flex flex-wrap gap-1">
-                    <Button
-                      size="xs"
-                      onClick={async () => {
-                        if (await save({ kind: 'edit', section, text: text.trim() }))
-                          setEditing(null)
-                      }}
-                    >
-                      {t('items.save')}
-                    </Button>
-                    <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
-                      {t('work.cancel')}
-                    </Button>
-                  </div>
-                </>
-              ) : item.manual[section] ? (
-                <p>{t('items.note', { note: item.manual[section] })}</p>
-              ) : (
-                !item.automatic[section] && (
-                  <span className="text-tertiary">{t('items.blank')}</span>
-                )
-              )}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <ItemNotes home={home} botId={bot.id} item={item} byId={byId} changes={changes} save={save} />
       {!!item.delegations?.length && (
         <details>
           <summary className="cursor-pointer font-medium focus-ring">
@@ -673,7 +637,23 @@ function ItemDetails({
         </div>
       </details>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-medium">{t('items.history')}</h4>
+        {item.decisions.length ? (
+          <button
+            type="button"
+            aria-expanded={historyOpen}
+            className="flex min-h-6 items-center gap-1 font-medium focus-ring hover:text-primary"
+            onClick={() => setHistoryOpen(!historyOpen)}
+          >
+            <Glyph
+              icon={ArrowRight01Icon}
+              size={13}
+              className={historyOpen ? 'rotate-90' : undefined}
+            />
+            {t('items.history')} · {item.decisions.length}
+          </button>
+        ) : (
+          <h4 className="font-medium">{t('items.history')}</h4>
+        )}
         {save && !decision && (
           <Button size="xs" variant="outline" onClick={() => setDecision('new')}>
             {t('items.addDecision')}
@@ -690,39 +670,40 @@ function ItemDetails({
           close={() => setDecision(null)}
         />
       )}
-      {item.decisions
-        .slice(-shownDecisions)
-        .reverse()
-        .map((entry) => (
-          <div key={entry.id} className="grid min-w-0 gap-1 border-t border-subtle pt-2">
-            <div className="flex flex-wrap items-center gap-2 text-small text-secondary">
-              <b>{t(`items.states.${entry.state}`)}</b>
-              <span>
-                {fullTime(entry.at)} · {t('review.revision', { revision: entry.revision })}
-              </span>
-              {entry.expiresAt && (
-                <span>{t('items.expires', { at: fullTime(entry.expiresAt) })}</span>
-              )}
-              {entry.requestId && <span>{byId.get(entry.requestId)?.title}</span>}
-              {save && entry.state !== 'revoked' && entry.state !== 'superseded' && (
-                <Button size="xs" variant="ghost" onClick={() => setDecision(entry)}>
-                  {t('items.correct')}
-                </Button>
+      {historyOpen &&
+        item.decisions
+          .slice(-shownDecisions)
+          .reverse()
+          .map((entry) => (
+            <div key={entry.id} className="grid min-w-0 gap-1 border-t border-subtle pt-2">
+              <div className="flex flex-wrap items-center gap-2 text-small text-secondary">
+                <b>{t(`items.states.${entry.state}`)}</b>
+                <span>
+                  {fullTime(entry.at)} · {t('review.revision', { revision: entry.revision })}
+                </span>
+                {entry.expiresAt && (
+                  <span>{t('items.expires', { at: fullTime(entry.expiresAt) })}</span>
+                )}
+                {entry.requestId && <span>{byId.get(entry.requestId)?.title}</span>}
+                {save && entry.state !== 'revoked' && entry.state !== 'superseded' && (
+                  <Button size="xs" variant="ghost" onClick={() => setDecision(entry)}>
+                    {t('items.correct')}
+                  </Button>
+                )}
+              </div>
+              <p className="whitespace-pre-wrap select-text">{entry.text}</p>
+              {entry.messageId && (
+                <Original
+                  bot={bot}
+                  home={home}
+                  itemId={item.id}
+                  sessionId={entry.sessionId}
+                  messageId={entry.messageId}
+                />
               )}
             </div>
-            <p className="whitespace-pre-wrap select-text">{entry.text}</p>
-            {entry.messageId && (
-              <Original
-                bot={bot}
-                home={home}
-                itemId={item.id}
-                sessionId={entry.sessionId}
-                messageId={entry.messageId}
-              />
-            )}
-          </div>
-        ))}
-      {item.decisions.length > shownDecisions && (
+          ))}
+      {historyOpen && item.decisions.length > shownDecisions && (
         <Button size="xs" variant="ghost" onClick={() => setShownDecisions(shownDecisions + 8)}>
           {t('items.older')}
         </Button>

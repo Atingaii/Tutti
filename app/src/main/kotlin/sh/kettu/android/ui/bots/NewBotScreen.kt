@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,7 +58,6 @@ import cn.sparkon.tutti.theme.KettuMonoFont
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
-import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.DropdownMenu
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
@@ -71,7 +69,6 @@ import sh.kettu.kit.client.answerBotChange
 import sh.kettu.kit.model.BotAvatar
 import sh.kettu.kit.model.BotChangeEntry
 import sh.kettu.kit.model.BotDraft
-import sh.kettu.kit.model.BotExampleSpec
 import sh.kettu.kit.model.BotGrant
 import sh.kettu.kit.model.BotGrantLevel
 import sh.kettu.kit.model.BotLimits
@@ -81,7 +78,7 @@ import sh.kettu.kit.model.menuAgents
 
 /**
  * Push-style Bot creation wizard matching iOS `NewBotPage.swift`:
- * - Top `Examples` menu with 3 built-in starter templates (`BotExampleSpec.ALL`)
+ * - Shared gallery for built-in and personal Bot templates
  * - Avatar picker (`BotAvatarPickerSheet`), Home computer picker, name / `@handle` / summary
  * - Agent, model, default chat level, initial resources (`BotAddResourceSheet`), and `ROLE.md`
  * - Supports `bot_change` `"Edit first"` prefill and confirms the card upon creation
@@ -134,7 +131,11 @@ fun NewBotScreen(
     var roleMarkdown by remember(prefill) { mutableStateOf(prefill?.roleMarkdown.orEmpty()) }
     val source = prefill.takeIf { initialHostId == host?.id }
     var grants by remember(host?.id, source) { mutableStateOf(source?.grants.orEmpty()) }
-    var limits by remember { mutableStateOf(BotLimits.STANDARD) }
+    var avatarPicked by remember(prefill) { mutableStateOf(prefill?.avatar != null) }
+    var typedName by remember(prefill) { mutableStateOf(name.isNotBlank()) }
+    var typedHandle by remember(prefill) { mutableStateOf(handle.isNotBlank()) }
+    var typedDescription by remember(prefill) { mutableStateOf(description.isNotBlank()) }
+    var pickedLevel by remember(prefill) { mutableStateOf(prefill?.defaultChatLevel != null) }
     var defaultChatLevel by remember(prefill) { mutableStateOf(prefill?.defaultChatLevel ?: BotGrantLevel.COMMANDS) }
 
     val availableAgents = remember(hostState?.agents) {
@@ -152,8 +153,6 @@ fun NewBotScreen(
     var model by remember(host?.id, source) { mutableStateOf(source?.model.orEmpty()) }
     var effort by remember(host?.id, source) { mutableStateOf(source?.effort.orEmpty()) }
 
-    var examplesMenuOpen by remember { mutableStateOf(false) }
-    var pendingExample by remember(host?.id) { mutableStateOf<BotExampleSpec?>(null) }
     var hostMenuOpen by remember { mutableStateOf(false) }
     var agentMenuOpen by remember { mutableStateOf(false) }
     var modelMenuOpen by remember { mutableStateOf(false) }
@@ -162,16 +161,6 @@ fun NewBotScreen(
     var addResourceOpen by remember(host?.id) { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-
-    fun applyExample(spec: BotExampleSpec) {
-        avatar = spec.avatar
-        name = BotV2Labels.exampleTitle(spec)
-        handle = spec.defaultHandle
-        description = BotV2Labels.exampleSubtitle(spec)
-        roleMarkdown = BotV2Labels.exampleRoleMarkdown(spec)
-        defaultChatLevel = spec.defaultChatLevel
-        limits = spec.limits
-    }
 
     val agentEntry = remember(hostState?.agentOptions, agentId) {
         hostState?.agentOptions?.firstOrNull { it.agentId == agentId }
@@ -185,7 +174,6 @@ fun NewBotScreen(
             .fillMaxSize()
             .background(colors.app),
     ) {
-        // Top bar with Examples menu
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -207,64 +195,16 @@ fun NewBotScreen(
                     color = colors.ink,
                     modifier = Modifier.weight(1f),
                 )
-                Box {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.subtle)
-                            .clickable { examplesMenuOpen = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        KettuIconView(icon = KettuIcon.Sparkles, size = 14.dp, tint = colors.control)
-                        Text(
-                            text = KettuStrings.t("Examples"),
-                            style = KettuType.tag.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.ink,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = examplesMenuOpen,
-                        onDismissRequest = { examplesMenuOpen = false },
-                        containerColor = colors.raised,
-                    ) {
-                        BotExampleSpec.ALL.forEach { spec ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        BotAvatarView(
-                                            avatar = spec.avatar,
-                                            name = BotV2Labels.exampleTitle(spec),
-                                            size = 28.dp,
-                                        )
-                                        Column {
-                                            Text(
-                                                text = BotV2Labels.exampleTitle(spec),
-                                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp),
-                                                color = colors.ink,
-                                            )
-                                            Text(
-                                                text = "@${spec.defaultHandle}",
-                                                style = KettuType.tag.copy(fontFamily = KettuMonoFont),
-                                                color = colors.ink3,
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    examplesMenuOpen = false
-                                    if (name.isNotBlank() || description.isNotBlank() || handle.isNotBlank() || roleMarkdown.isNotBlank()) {
-                                        pendingExample = spec
-                                    } else {
-                                        applyExample(spec)
-                                    }
-                                },
-                            )
+                if (host != null) {
+                    BotTemplateButton(host, name, roleMarkdown, !creating) { draft, starter ->
+                        if (!typedName) name = draft.title.takeIf { it.length <= BOT_NAME_MAX_CHARS }.orEmpty()
+                        if (!typedHandle) handle = starter?.defaultHandle.orEmpty()
+                        if (!typedDescription) description = draft.description.takeIf { it.length <= 200 }.orEmpty()
+                        if (!avatarPicked) avatar = starter?.avatar ?: BotAvatar.DEFAULT
+                        if (!pickedLevel && starter != null) {
+                            defaultChatLevel = BotGrantLevel.minLevel(defaultChatLevel, starter.defaultChatLevel)
                         }
+                        roleMarkdown = draft.body
                     }
                 }
             }
@@ -305,12 +245,16 @@ fun NewBotScreen(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 BotInlineField(
                                     value = name,
-                                    onValueChange = { name = it.take(48) },
+                                    onValueChange = {
+                                        typedName = true
+                                        name = it.take(BOT_NAME_MAX_CHARS)
+                                    },
                                     placeholder = KettuStrings.t("Bot name"),
                                 )
                                 BotInlineField(
                                     value = handle,
                                     onValueChange = { raw ->
+                                        typedHandle = true
                                         handle = raw.lowercase().filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(24)
                                     },
                                     placeholder = "@handle",
@@ -320,7 +264,10 @@ fun NewBotScreen(
                         }
                         BotInlineField(
                             value = description,
-                            onValueChange = { description = it.take(200) },
+                            onValueChange = {
+                                typedDescription = true
+                                description = it.take(200)
+                            },
                             placeholder = KettuStrings.t("Short description (optional)"),
                         )
                     }
@@ -514,6 +461,7 @@ fun NewBotScreen(
                                         { KettuIconView(icon = KettuIcon.Check, size = 14.dp, tint = colors.control) }
                                     } else null,
                                     onClick = {
+                                        pickedLevel = true
                                         defaultChatLevel = lvl
                                         levelMenuOpen = false
                                     },
@@ -616,14 +564,6 @@ fun NewBotScreen(
             item(key = "newbot_role") {
                 BotFormSectionCard(
                     title = KettuStrings.t("Bot instructions"),
-                    headerTrailing = {
-                        if (host != null) {
-                            BotTemplateButton(host, roleMarkdown, host.isOnline && !creating) { title, instructions ->
-                                if (name.isBlank() && title.length <= BOT_NAME_MAX_CHARS) name = title
-                                roleMarkdown = instructions
-                            }
-                        }
-                    },
                 ) {
                     Box(
                         modifier = Modifier
@@ -691,7 +631,7 @@ fun NewBotScreen(
                                 model = model.trim().takeIf { it.isNotEmpty() },
                                 effort = effort.trim().takeIf { it.isNotEmpty() },
                                 grants = grants,
-                                limits = limits,
+                                limits = BotLimits.STANDARD,
                                 roleMarkdown = roleMarkdown.trim(),
                                 chatLevel = defaultChatLevel,
                             )
@@ -721,27 +661,14 @@ fun NewBotScreen(
         }
     }
 
-    pendingExample?.let { example ->
-        AlertDialog(
-            onDismissRequest = { pendingExample = null },
-            title = { Text(KettuStrings.t("Use this example?")) },
-            text = { Text(KettuStrings.t("This replaces the Bot’s identity, instructions, limits and chat access.")) },
-            dismissButton = {
-                TextButton(onClick = { pendingExample = null }) { Text(KettuStrings.t("Cancel")) }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    applyExample(example)
-                    pendingExample = null
-                }) { Text(KettuStrings.t("Use example")) }
-            },
-        )
-    }
     if (avatarPickerOpen) {
         BotAvatarPickerSheet(
             initialAvatar = avatar,
             botName = name.ifBlank { "B" },
-            onPick = { avatar = it },
+            onPick = {
+                avatarPicked = true
+                avatar = it
+            },
             onDismiss = { avatarPickerOpen = false },
         )
     }

@@ -25,7 +25,6 @@ import sh.kettu.kit.model.ExternalSkillConflictStrategy
 import sh.kettu.kit.model.ExternalSkillImportResult
 import sh.kettu.kit.model.InstalledKettuPlugin
 import sh.kettu.kit.model.KettuCommand
-import sh.kettu.kit.model.CommandOrigin
 import sh.kettu.kit.model.KettuRole
 import sh.kettu.kit.model.ListingChange
 import sh.kettu.kit.model.PublishVisibility
@@ -559,24 +558,3 @@ suspend fun HostClient.kettuCommands(): List<KettuCommand> =
 
 suspend fun HostClient.kettuRoles(): List<KettuRole> =
     pluginCall<RoleListWire>("roles.list").roles
-
-@Serializable
-private data class BotTemplateWire(
-    val slug: String,
-    val title: String,
-    val body: String,
-    val version: String? = null,
-)
-
-/** A copy of the selected instructions only. Keep the Bot's own model and grants. */
-suspend fun HostClient.botInstructions(role: KettuRole): String {
-    val draft = call<BotTemplateWire>("roles.read", buildJsonObject { put("name", role.ref) })
-    if ((draft.version != null) != (role.origin == CommandOrigin.User) ||
-        (role.version != null && draft.version != role.version) ||
-        (role.ref != draft.slug && role.ref != role.origin.qualifier + ":" + draft.slug) ||
-        role.title != draft.title
-    ) {
-        throw HostRpcException("template_changed", "The role template has changed.")
-    }
-    return draft.body
-}

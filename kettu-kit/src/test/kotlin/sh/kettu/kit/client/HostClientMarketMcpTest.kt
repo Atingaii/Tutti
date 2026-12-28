@@ -36,6 +36,66 @@ import sh.kettu.kit.model.PluginViewResult
 class HostClientMarketMcpTest {
 
     @Test
+    fun personalTemplatesUseCreateOnlyWritesAndKeepTheEditedRevision() = runTest {
+        val revision = "c".repeat(64)
+        val channel = FixtureChannel()
+            .respondJson("market.commandsAndRoles", """{"roleEditing":true}""")
+            .respondJson(
+                "roles.list",
+                """{"roles":[{"ref":"user:review","origin":{"kind":"user"},"title":"Review","version":"$revision"}]}""",
+            )
+            .respondJson(
+                "roles.read",
+                """{"slug":"review","title":"Review","version":"$revision","body":"Review it.","suggests":{"agent":"pi"},"needs":{"skills":["docs"],"mcp":["ci"]}}""",
+            )
+            .respondOk("roles.save")
+            .respondOk("roles.delete")
+        val client = HostClient(channel)
+        assertTrue(client.commandsAndRoles().roleEditing)
+        val source = client.botTemplate(client.kettuRoles().single())
+        client.createBotTemplate("review-2", "My review", "Report issues", source.body)
+        assertEquals("roles.save", channel.lastRequest?.method)
+        val created = checkNotNull(channel.lastRequest).params
+        assertEquals(setOf("slug", "title", "description", "body", "suggests", "needs"), created.keys)
+        assertEquals("review-2", created.str("slug"))
+        assertEquals("My review", created.str("title"))
+        assertEquals("Report issues", created.str("description"))
+        assertEquals("Review it.", created.str("body"))
+        assertEquals(JsonObject(emptyMap()), created["suggests"])
+        assertEquals(JsonArray(emptyList()), created["needs"]?.jsonObject?.get("skills"))
+        assertEquals(JsonArray(emptyList()), created["needs"]?.jsonObject?.get("mcp"))
+
+        client.updateBotTemplate(source, "Review", "Report", "Updated instructions")
+        assertEquals("roles.save", channel.lastRequest?.method)
+        val update = checkNotNull(channel.lastRequest).params
+        assertEquals(revision, update.str("version"))
+        assertEquals("review", update.str("slug"))
+        assertEquals("pi", update["suggests"]?.jsonObject?.str("agent"))
+        assertEquals(JsonArray(listOf(JsonPrimitive("docs"))), update["needs"]?.jsonObject?.get("skills"))
+        assertEquals(JsonArray(listOf(JsonPrimitive("ci"))), update["needs"]?.jsonObject?.get("mcp"))
+        client.deleteBotTemplate(source)
+        assertEquals("roles.delete", channel.lastRequest?.method)
+        assertEquals(buildJsonObject { put("slug", "review"); put("version", revision) }, channel.lastRequest?.params)
+    }
+
+    @Test
+    fun unsupportedHostsAndPluginTemplatesStayReadOnly() = runTest {
+        val channel = FixtureChannel()
+            .respondJson("market.commandsAndRoles", """{}""")
+            .respondJson(
+                "roles.list",
+                """{"roles":[{"ref":"p:review","origin":{"kind":"plugin","id":"a","name":"p","title":"Pack"},"title":"Review"}]}""",
+            )
+            .respondJson("roles.read", """{"slug":"review","title":"Review","body":"Check it."}""")
+        val client = HostClient(channel)
+        assertFalse(client.commandsAndRoles().roleEditing)
+        val plugin = client.botTemplate(client.kettuRoles().single())
+        assertTrue(runCatching { client.updateBotTemplate(plugin, "A", "", "Not allowed") }.isFailure)
+        assertTrue(runCatching { client.deleteBotTemplate(plugin) }.isFailure)
+        assertEquals("roles.read", channel.lastRequest?.method)
+    }
+
+    @Test
     fun roleTemplatesReadOnlyTheSelectedBodyAndCheckRevision() = runTest {
         val revision = "a".repeat(64)
         val channel = FixtureChannel()

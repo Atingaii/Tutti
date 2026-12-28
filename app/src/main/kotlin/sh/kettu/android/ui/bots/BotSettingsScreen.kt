@@ -1267,8 +1267,8 @@ private fun BotRoleEditorSheet(
                     )
                 }
             }
-            BotTemplateButton(host, roleText, isOnline && !saving) { _, instructions ->
-                roleText = instructions
+            BotTemplateButton(host, bot.name, roleText, !saving) { draft, _ ->
+                roleText = draft.body
                 failure = null
             }
             if (roleText.length > BOT_ROLE_MAX_CHARS) {

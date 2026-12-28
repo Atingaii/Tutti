@@ -340,47 +340,13 @@ object BotV2Labels {
         else -> KettuStrings.t("Delivered")
     }
 
-    fun exampleTitle(spec: BotExampleSpec): String = when (spec.id) {
-        "dev-manager" -> KettuStrings.t("Dev Manager")
-        "pr-reviewer" -> KettuStrings.t("PR Reviewer")
-        "ci-oncall" -> KettuStrings.t("CI On-Call")
-        else -> spec.defaultHandle
-    }
+    fun exampleTitle(spec: BotExampleSpec): String = KettuStrings.t("bot.template.${spec.id}.name")
 
-    fun exampleSubtitle(spec: BotExampleSpec): String = when (spec.id) {
-        "dev-manager" -> KettuStrings.t("Coordinate tasks, review progress, and keep branches moving across projects.")
-        "pr-reviewer" -> KettuStrings.t("Inspect pull requests, catch regressions, and report concrete findings.")
-        "ci-oncall" -> KettuStrings.t("Watch failing builds and webhook alerts, diagnose causes, and propose fixes.")
-        else -> ""
-    }
+    fun exampleSubtitle(spec: BotExampleSpec): String = KettuStrings.t("bot.template.${spec.id}.description")
 
-    fun exampleRoleMarkdown(spec: BotExampleSpec): String = when (spec.id) {
-        "dev-manager" -> """
-            # Role
-            Coordinate engineering work across authorized projects. Break requests into focused tasks, verify tests before delivering, and summarize progress concisely.
+    fun exampleRoleMarkdown(spec: BotExampleSpec): String = KettuStrings.t("bot.template.${spec.id}.role")
 
-            ## Delivery
-            - Create a branch per task and verify build and tests before reporting back.
-            - Ask before merging or pushing to protected branches.
-        """.trimIndent()
-        "pr-reviewer" -> """
-            # Role
-            Review pull requests and diffs for correctness, regressions, edge cases, and maintainability.
-
-            ## Guidelines
-            - Prioritize concrete findings with file and line references.
-            - Stay read-only unless explicitly asked to apply a fix.
-        """.trimIndent()
-        "ci-oncall" -> """
-            # Role
-            Investigate failing builds, test regressions, and webhook alerts.
-
-            ## Guidelines
-            - Reproduce failures first and isolate root cause before proposing a minimal fix.
-            - Report clear impact and verification steps.
-        """.trimIndent()
-        else -> ""
-    }
+    fun exampleGroup(group: BotExampleSpec.Group): String = KettuStrings.t("bot.template.group.${group.name.lowercase()}")
 
     fun grantTitle(grant: BotGrant): String = when (grant) {
         is BotGrant.Project -> grant.displayName

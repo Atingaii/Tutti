@@ -857,6 +857,7 @@ data class CommandsAndRolesResult(
     val roles: List<MarketRoleItem> = emptyList(),
     val commandsDir: String = "",
     val rolesDir: String = "",
+    val roleEditing: Boolean = false,
 )
 
 /** 全部目录与 Agent 自带 Skills 汇总。 */

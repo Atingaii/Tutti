@@ -1705,39 +1705,41 @@ data class BotCopiedSessionResult(
     val hostId: String? = null,
 )
 
-/** Built-in starter template specification for the "Start from example" flow. */
+/** The order and stable IDs match the Bot gallery in the workspace. */
 data class BotExampleSpec(
     val id: String,
     val defaultHandle: String,
     val avatar: BotAvatar,
     val defaultChatLevel: BotGrantLevel,
     val limits: BotLimits,
+    val group: Group = Group.BUILD,
 ) {
+    enum class Group { BUILD, QUALITY, TEAM, WRITING }
+
     companion object {
-        val ALL: List<BotExampleSpec>
-            get() = listOf(
-                BotExampleSpec(
-                    id = "dev-manager",
-                    defaultHandle = "dev",
-                    avatar = BotAvatar.Preset(BotAvatarPreset.Fox, BotAvatarPalette.FOX),
-                    defaultChatLevel = BotGrantLevel.COMMANDS,
-                    limits = BotLimits.STANDARD,
-                ),
-                BotExampleSpec(
-                    id = "pr-reviewer",
-                    defaultHandle = "reviewer",
-                    avatar = BotAvatar.Preset(BotAvatarPreset.Owl, BotAvatarPalette.INDIGO),
-                    defaultChatLevel = BotGrantLevel.READ,
-                    limits = BotLimits.STANDARD,
-                ),
-                BotExampleSpec(
-                    id = "ci-oncall",
-                    defaultHandle = "oncall",
-                    avatar = BotAvatar.Preset(BotAvatarPreset.Penguin, BotAvatarPalette.AMBER),
-                    defaultChatLevel = BotGrantLevel.COMMANDS,
-                    limits = BotLimits.STANDARD,
-                ),
-            )
+        private fun starter(
+            id: String,
+            group: Group,
+            handle: String,
+            preset: BotAvatarPreset,
+            palette: BotAvatarPalette,
+            level: BotGrantLevel,
+        ) = BotExampleSpec(id, handle, BotAvatar.Preset(preset, palette), level, BotLimits.STANDARD, group)
+
+        val ALL: List<BotExampleSpec> = listOf(
+            starter("dev-manager", Group.BUILD, "dev", BotAvatarPreset.Fox, BotAvatarPalette.FOX, BotGrantLevel.COMMANDS),
+            starter("pr-reviewer", Group.QUALITY, "reviewer", BotAvatarPreset.Owl, BotAvatarPalette.INDIGO, BotGrantLevel.READ),
+            starter("ci-oncall", Group.QUALITY, "oncall", BotAvatarPreset.Penguin, BotAvatarPalette.AMBER, BotGrantLevel.COMMANDS),
+            starter("architect", Group.BUILD, "architect", BotAvatarPreset.Elephant, BotAvatarPalette.CYAN, BotGrantLevel.READ),
+            starter("code-reviewer", Group.QUALITY, "code-review", BotAvatarPreset.Bear, BotAvatarPalette.SAGE, BotGrantLevel.READ),
+            starter("test-engineer", Group.BUILD, "tester", BotAvatarPreset.Rabbit, BotAvatarPalette.ROSE, BotGrantLevel.COMMANDS),
+            starter("product-planner", Group.TEAM, "planner", BotAvatarPreset.Lion, BotAvatarPalette.AMBER, BotGrantLevel.READ),
+            starter("design-reviewer", Group.TEAM, "ux", BotAvatarPreset.Bat, BotAvatarPalette.PLUM, BotGrantLevel.READ),
+            starter("meeting-notes", Group.TEAM, "scribe", BotAvatarPreset.Snail, BotAvatarPalette.ROSE, BotGrantLevel.READ),
+            starter("docs-writer", Group.WRITING, "docs", BotAvatarPreset.Turtle, BotAvatarPalette.SAGE, BotGrantLevel.WRITE),
+            starter("translator", Group.WRITING, "translator", BotAvatarPreset.Lamb, BotAvatarPalette.CYAN, BotGrantLevel.READ),
+            starter("release-notes", Group.WRITING, "release", BotAvatarPreset.Whale, BotAvatarPalette.INDIGO, BotGrantLevel.READ),
+        )
     }
 }
 

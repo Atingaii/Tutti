@@ -257,5 +257,6 @@ sealed interface AppRoute {
     @Serializable data class NewBot(
         val hostId: String? = null,
         val prefill: NewBotPrefill? = null,
+        val startWithTemplates: Boolean = false,
     ) : AppRoute
 }

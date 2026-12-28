@@ -1031,6 +1031,7 @@ fun SecondaryRouteHost(
             app = app,
             initialHostId = route.hostId,
             prefill = route.prefill,
+            startWithTemplates = route.startWithTemplates,
             onCreated = { hostId, botId ->
                 onBack()
                 onNavigate(AppRoute.BotPage(hostId, botId))

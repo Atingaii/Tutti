@@ -88,6 +88,7 @@ fun NewBotScreen(
     app: AppModel,
     initialHostId: String?,
     prefill: NewBotPrefill?,
+    startWithTemplates: Boolean = false,
     onCreated: (hostId: String, botId: String) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -196,7 +197,10 @@ fun NewBotScreen(
                     modifier = Modifier.weight(1f),
                 )
                 if (host != null) {
-                    BotTemplateButton(host, name, roleMarkdown, !creating) { draft, starter ->
+                    BotTemplateButton(
+                        host, name, roleMarkdown, !creating,
+                        initiallyOpen = startWithTemplates,
+                    ) { draft, starter ->
                         if (!typedName) name = draft.title.takeIf { it.length <= BOT_NAME_MAX_CHARS }.orEmpty()
                         if (!typedHandle) handle = starter?.defaultHandle.orEmpty()
                         if (!typedDescription) description = draft.description.takeIf { it.length <= 200 }.orEmpty()

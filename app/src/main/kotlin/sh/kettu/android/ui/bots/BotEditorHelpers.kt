@@ -26,7 +26,7 @@ internal const val BOT_ROLE_MAX_CHARS = 20_000
 
 private val BOT_HANDLE_REGEX = Regex("^[a-z0-9][a-z0-9_-]{0,31}$")
 
-/** Starter preset shared by the empty-state onboarding and New Bot template strip. */
+/** Optional prefill for the project-based Bot editor. */
 internal data class BotStarterTemplate(
     val id: String,
     val name: String,
@@ -37,56 +37,6 @@ internal data class BotStarterTemplate(
     val limits: BotLimits,
     val roleMarkdown: String,
 )
-
-/** Built-in starter Bot templates matching iOS BotStarterTemplate presets. */
-internal object BotStarterTemplates {
-    fun presets(): List<BotStarterTemplate> = listOf(
-        BotStarterTemplate(
-            id = "dev-manager",
-            name = KettuStrings.t("Dev Manager"),
-            handle = "dev",
-            description = KettuStrings.t("Dispatches features, bug fixes & release tasks"),
-            avatar = BotAvatar.Preset(BotAvatarPreset.Architect, BotAvatarPalette.FOX),
-            scope = PermissionScope(level = PermissionScope.Level.COMMANDS, web = true),
-            limits = BotLimits.STANDARD,
-            roleMarkdown = """
-                # Dev Manager
-                - Break incoming requests into focused project sessions and report concise progress.
-                - Keep drafts, checklists, and summaries inside your Bot workspace.
-                - Pause for user approval before destructive changes or releases.
-            """.trimIndent(),
-        ),
-        BotStarterTemplate(
-            id = "pr-reviewer",
-            name = KettuStrings.t("PR Reviewer"),
-            handle = "reviewer",
-            description = KettuStrings.t("Reviews diffs for security, races & edge cases"),
-            avatar = BotAvatar.Preset(BotAvatarPreset.Owl, BotAvatarPalette.INDIGO),
-            scope = PermissionScope(level = PermissionScope.Level.READ, web = false),
-            limits = BotLimits.STANDARD,
-            roleMarkdown = """
-                # PR Reviewer
-                - Inspect pull requests strictly in read-only mode.
-                - Prioritize correctness, concurrency hazards, security risks, and missing tests.
-                - Return crisp, actionable review notes with exact file paths.
-            """.trimIndent(),
-        ),
-        BotStarterTemplate(
-            id = "ci-oncall",
-            name = KettuStrings.t("CI On-Call"),
-            handle = "oncall",
-            description = KettuStrings.t("Monitors failed builds & prepares minimal fixes"),
-            avatar = BotAvatar.Preset(BotAvatarPreset.Sentinel, BotAvatarPalette.AMBER),
-            scope = PermissionScope(level = PermissionScope.Level.EDIT, web = true),
-            limits = BotLimits.STANDARD,
-            roleMarkdown = """
-                # CI On-Call
-                - Triage failing builds and flaky tests across managed repositories.
-                - Isolate root causes and propose minimal, verified fixes without unrelated refactors.
-            """.trimIndent(),
-        ),
-    )
-}
 
 /** Curated default background palette paired with each origami animal preset. */
 internal fun defaultPaletteForPreset(preset: BotAvatarPreset): BotAvatarPalette = when (preset) {

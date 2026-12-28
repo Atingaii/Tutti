@@ -59,10 +59,14 @@ internal fun BotTemplateButton(
     name: String,
     current: String,
     enabled: Boolean,
+    initiallyOpen: Boolean = false,
     onApply: (BotTemplate, BotExampleSpec?) -> Unit,
 ) {
     val colors = Palette.colors
     var open by remember(host) { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (initiallyOpen) open = true
+    }
     TextButton(onClick = { open = true }, enabled = enabled) {
         Text(KettuStrings.t("Choose a template"), color = if (enabled) colors.control else colors.disabled)
     }

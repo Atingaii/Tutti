@@ -5,7 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -104,7 +102,7 @@ import sh.kettu.kit.model.menuAgents
 
 /**
  * Full Bot create / edit sheet aligned with iOS BotEditorSheet:
- * - Create mode horizontal starter template strip (Dev Manager / PR Reviewer / CI On-Call / Blank);
+ * - Shared template gallery and personal templates for the selected computer
  * - 8 origami animal preset avatar picker (preserving custom uploaded avatars on edit unless replaced);
  * - Identity card: Name, Handle (@mentions), One-line role, and Role instructions (ROLE.md);
  * - Runtime & scope card: Home computer, Harness & model, Managed projects, Permission ceiling + Web access;
@@ -159,20 +157,10 @@ internal fun BotEditorSheet(
         return menu.firstOrNull()?.id ?: agents.firstOrNull()?.id ?: "claude-code"
     }
 
-    val templates = remember(langVersion) { BotStarterTemplates.presets() }
     val editorKey = remember(editingBot?.id, initialTemplate?.id, initialHost.id) {
         "${editingBot?.id ?: "new"}:${initialTemplate?.id ?: "blank"}:${initialHost.id}"
     }
 
-    var selectedTemplateId by remember(editorKey) {
-        mutableStateOf(
-            when {
-                editingBot != null -> null
-                initialTemplate != null -> initialTemplate.id
-                else -> "blank"
-            },
-        )
-    }
     val initialAvatar = remember(editorKey) {
         initialBotEditorAvatar(editingBot = editingBot, initialTemplate = initialTemplate)
     }
@@ -287,38 +275,6 @@ internal fun BotEditorSheet(
     val cleanHandleInput = sanitizeBotHandleInput(handle)
     val handleHasFormatError = cleanHandleInput.isNotEmpty() && !isValidBotHandle(cleanHandleInput)
     val canSubmit = trimmedName.isNotEmpty() && !handleHasFormatError && !saving && targetHostOnline
-
-    fun applyTemplate(tpl: BotStarterTemplate) {
-        selectedTemplateId = tpl.id
-        preset = tpl.avatar.preset
-        palette = tpl.avatar.palette
-        avatarEdited = true
-        name = tpl.name
-        handle = tpl.handle
-        handleEditedManually = false
-        descriptionText = tpl.description
-        permissionLevel = tpl.scope.level
-        webAllowed = tpl.scope.web
-        limits = tpl.limits
-        roleMarkdown = tpl.roleMarkdown
-        errorMessage = null
-    }
-
-    fun applyBlank() {
-        selectedTemplateId = "blank"
-        preset = BotAvatarPreset.Architect
-        palette = BotAvatarPalette.FOX
-        avatarEdited = true
-        name = ""
-        handle = ""
-        handleEditedManually = false
-        descriptionText = ""
-        permissionLevel = PermissionScope.Level.COMMANDS
-        webAllowed = true
-        limits = BotLimits.STANDARD
-        roleMarkdown = ""
-        errorMessage = null
-    }
 
     fun submit() {
         if (!canSubmit) return
@@ -452,38 +408,27 @@ internal fun BotEditorSheet(
                 contentPadding = PaddingValues(bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                // 1. Starter templates strip (create mode only)
                 if (!isEditing) {
-                    item(key = "template-strip") {
-                        EditorSectionLabel(title = KettuStrings.t("Template"), topPadding = 4.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            templates.forEach { tpl ->
-                                val selected = selectedTemplateId == tpl.id
-                                TemplateChip(
-                                    label = tpl.name,
-                                    selected = selected,
-                                    leading = {
-                                        BotAvatarView(
-                                            avatar = tpl.avatar,
-                                            name = tpl.name,
-                                            size = 22.dp,
-                                        )
-                                    },
-                                    onClick = { applyTemplate(tpl) },
-                                )
+                    item(key = "template-picker") {
+                        BotTemplateButton(targetHost, name, roleMarkdown, !saving) { draft, starter ->
+                            if (name.isBlank()) {
+                                name = draft.title.takeIf { it.length <= BOT_NAME_MAX_CHARS }.orEmpty()
                             }
-                            TemplateChip(
-                                label = KettuStrings.t("Blank"),
-                                selected = selectedTemplateId == "blank",
-                                leading = null,
-                                onClick = ::applyBlank,
-                            )
+                            if (!handleEditedManually && handle.isBlank()) {
+                                handle = starter?.defaultHandle.orEmpty()
+                            }
+                            if (descriptionText.isBlank()) {
+                                descriptionText = draft.description.takeIf {
+                                    it.length <= BOT_DESCRIPTION_MAX_CHARS
+                                }.orEmpty()
+                            }
+                            val picture = starter?.avatar as? BotAvatar.Preset
+                            if (!avatarEdited && picture != null) {
+                                preset = picture.preset
+                                palette = picture.palette
+                            }
+                            roleMarkdown = draft.body
+                            errorMessage = null
                         }
                     }
                 }
@@ -1379,40 +1324,6 @@ private fun EditorSectionLabel(
         color = colors.ink3,
         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = topPadding, bottom = 6.dp),
     )
-}
-
-@Composable
-private fun TemplateChip(
-    label: String,
-    selected: Boolean,
-    leading: (@Composable () -> Unit)?,
-    onClick: () -> Unit,
-) {
-    val colors = Palette.colors
-    val shape = RoundedCornerShape(12.dp)
-    Row(
-        modifier = Modifier
-            .height(34.dp)
-            .clip(shape)
-            .background(if (selected) colors.primaryBg else colors.card)
-            .border(
-                width = if (selected) 1.5.dp else 0.5.dp,
-                color = if (selected) colors.control else colors.line,
-                shape = shape,
-            )
-            .clickable(onClick = onClick)
-            .padding(start = if (leading != null) 6.dp else 13.dp, end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        leading?.invoke()
-        Text(
-            text = label,
-            style = KettuType.buttonSmall.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
-            color = if (selected) colors.primaryInk else colors.ink,
-            maxLines = 1,
-        )
-    }
 }
 
 @Composable

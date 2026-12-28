@@ -74,6 +74,8 @@ import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
 import cn.sparkon.tutti.ui.common.HostLinkVisual
+import cn.sparkon.tutti.ui.common.KettuButton
+import cn.sparkon.tutti.ui.common.KettuButtonStyle
 import cn.sparkon.tutti.ui.common.KettuCard
 import cn.sparkon.tutti.ui.common.KettuSwitch
 import cn.sparkon.tutti.ui.common.PinActionRunner
@@ -87,10 +89,8 @@ import sh.kettu.kit.model.BotAvatar
 import sh.kettu.kit.model.BotAvatarPalette
 import sh.kettu.kit.model.BotAvatarPreset
 import sh.kettu.kit.model.BotChannelView
-import sh.kettu.kit.model.BotGrantLevel
 import sh.kettu.kit.model.BotPin
 import sh.kettu.kit.model.BotView
-import sh.kettu.kit.model.PermissionScope
 import sh.kettu.kit.model.PinMenuSpec
 import sh.kettu.kit.model.PinPlace
 import sh.kettu.kit.model.PinPlaceOption
@@ -226,28 +226,13 @@ fun BotsListScreen(
         )
     }
 
-    fun openNewBot(template: BotStarterTemplate? = null) {
+    fun openNewBot(chooseTemplate: Boolean = false) {
         val host = primaryOnlineHost
         if (host == null) {
             app.showToast(KettuStrings.t("Computer is offline"))
             return
         }
-        val prefill = template?.let { tpl ->
-            val defaultLevel = when (tpl.scope.level) {
-                PermissionScope.Level.READ -> BotGrantLevel.READ
-                PermissionScope.Level.EDIT -> BotGrantLevel.WRITE
-                PermissionScope.Level.COMMANDS -> BotGrantLevel.COMMANDS
-            }
-            NewBotPrefill(
-                name = tpl.name,
-                handle = tpl.handle,
-                description = tpl.description,
-                avatar = tpl.avatar,
-                defaultChatLevel = defaultLevel,
-                roleMarkdown = tpl.roleMarkdown,
-            )
-        }
-        onNavigate(AppRoute.NewBot(hostId = host.id, prefill = prefill))
+        onNavigate(AppRoute.NewBot(hostId = host.id, startWithTemplates = chooseTemplate))
     }
 
     val botItems = remember(scopedHostPairs, appState.pinnedBots, appState.botSortMode) {
@@ -337,7 +322,7 @@ fun BotsListScreen(
                             }
                             .clip(CircleShape)
                             .background(colors.control)
-                            .clickable { openNewBot(template = null) },
+                            .clickable { openNewBot() },
                         contentAlignment = Alignment.Center,
                     ) {
                         KettuIconView(icon = KettuIcon.Plus, size = 16.dp, tint = Color.White)
@@ -384,7 +369,7 @@ fun BotsListScreen(
                                     }
                                     .clip(CircleShape)
                                     .background(colors.control)
-                                    .clickable { openNewBot(template = null) },
+                                    .clickable { openNewBot() },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 KettuIconView(icon = KettuIcon.Plus, size = 17.dp, tint = Color.White)
@@ -399,8 +384,8 @@ fun BotsListScreen(
             BotsEmptyState(
                 hasHosts = scopedHostPairs.isNotEmpty(),
                 canCreate = canCreate,
-                onCreateWithTemplate = { tpl -> openNewBot(template = tpl) },
-                onCreateBlank = { openNewBot(template = null) },
+                onCreateWithTemplate = { openNewBot(chooseTemplate = true) },
+                onCreateBlank = { openNewBot() },
                 bottomPadding = if (isTabRoot) 108.dp else 24.dp,
                 modifier = Modifier.weight(1f),
             )
@@ -795,7 +780,7 @@ private fun BotMetricPill(
 private fun BotsEmptyState(
     hasHosts: Boolean,
     canCreate: Boolean,
-    onCreateWithTemplate: (BotStarterTemplate) -> Unit,
+    onCreateWithTemplate: () -> Unit,
     onCreateBlank: () -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp = 24.dp,
     modifier: Modifier = Modifier,
@@ -850,7 +835,6 @@ private fun BotsEmptyState(
         return
     }
 
-    val templates = remember(langVersion) { BotStarterTemplates.presets() }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -911,97 +895,22 @@ private fun BotsEmptyState(
 
         Spacer(Modifier.height(18.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = KettuStrings.t("Start from a template"),
-                style = KettuType.section,
-                color = colors.ink3,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = KettuStrings.t("1-tap setup"),
-                style = KettuType.tag,
-                color = colors.faint,
-            )
-        }
-
-        KettuCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .alpha(if (canCreate) 1f else 0.6f),
-            cornerRadius = 18.dp,
-            padding = PaddingValues(0.dp),
-        ) {
-            templates.forEachIndexed { index, tpl ->
-                if (index > 0) {
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = colors.lineSubtle,
-                        modifier = Modifier.padding(start = 65.dp),
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onCreateWithTemplate(tpl) }
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(11.dp),
-                ) {
-                    BotAvatarView(
-                        avatar = tpl.avatar,
-                        name = tpl.name,
-                        size = 40.dp,
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = tpl.name,
-                                style = KettuType.rowTitle.copy(fontSize = 14.5.sp, fontWeight = FontWeight.Medium),
-                                color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            BotMetricPill(
-                                text = permissionCeilingLabel(tpl.scope.level),
-                                bg = colors.subtle,
-                                fg = colors.ink2,
-                            )
-                        }
-                        Text(
-                            text = tpl.description,
-                            style = KettuType.facts,
-                            color = colors.ink3,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    KettuIconView(icon = KettuIcon.ChevronRight, size = 14.dp, tint = colors.faint)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
         BotPrimaryActionButton(
-            text = KettuStrings.t("Create custom Bot"),
+            text = KettuStrings.t("Choose a template"),
             loading = false,
+            enabled = canCreate,
+            icon = KettuIcon.Sparkles,
+            onClick = onCreateWithTemplate,
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+        )
+        Spacer(Modifier.height(8.dp))
+        KettuButton(
+            text = KettuStrings.t("Start blank"),
+            style = KettuButtonStyle.Ghost,
             enabled = canCreate,
             icon = KettuIcon.Plus,
             onClick = onCreateBlank,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
         )
 
         if (!canCreate) {

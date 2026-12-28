@@ -9,6 +9,7 @@
   min-height: 0;
 }
 .kbn-scroll {
+  container: new-bot / inline-size;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -99,6 +100,7 @@
   color: var(--muted);
 }
 .kbn-ident__handle {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   height: 24px;
@@ -121,6 +123,7 @@
   color: var(--danger);
 }
 .kbn-ident__handle input {
+  max-width: 100%;
   field-sizing: content;
   min-width: 2ch;
   border: 0;
@@ -145,6 +148,8 @@
   white-space: nowrap;
 }
 .kbn-ident__home {
+  min-width: 0;
+  max-width: 100%;
   margin-left: -4px;
 }
 .kbn-ident__home:hover,
@@ -187,6 +192,22 @@
   font-size: var(--text-small);
   line-height: 16px;
   color: var(--shell-faint);
+}
+
+@container new-bot (max-width: 420px) {
+  .kbn {
+    padding: var(--space-4);
+  }
+  .kbn__eyebrow {
+    padding-inline-end: var(--space-6);
+  }
+  .kbn__foot {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .kbn__foot > .kbn__note {
+    flex-basis: 100%;
+  }
 }
 
 /* The resources' heading over its three groups */
@@ -238,6 +259,7 @@
 }
 .kbn-role__foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-3);
   padding: 8px 16px;

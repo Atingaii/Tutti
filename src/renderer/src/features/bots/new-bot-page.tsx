@@ -81,6 +81,8 @@ export default function NewBotPage({
   invitation,
 }: {
   invitation?: {
+    asChair: boolean
+    onSaving: (saving: boolean) => void
     cancel: () => void
     created: (botId: string, home: string | null) => void
   }
@@ -259,8 +261,9 @@ export default function NewBotPage({
   const create = async () => {
     if (problem || saving || !choice) return
     setSaving(true)
+    invitation?.onSaving(true)
     try {
-      let bot = await createBot(
+      const bot = await createBot(
         {
           name: name.trim(),
           handle: shownHandle,
@@ -284,7 +287,12 @@ export default function NewBotPage({
           pendingPack.avatarId,
           pendingPack.palette,
         ).catch((error: unknown) => toast(errorMessage(error), undefined, { tone: 'warning' }))
-      } else if (upload) bot = await uploadAvatar(bot.id, upload.mimeType, upload.dataBase64)
+      } else if (upload) {
+        // The Bot already exists. A failed avatar upload must not turn a retry into a second Bot.
+        await uploadAvatar(bot.id, upload.mimeType, upload.dataBase64).catch((error: unknown) =>
+          toast(errorMessage(error), undefined, { tone: 'warning' }),
+        )
+      }
       if (prefill?.proposal && prefill.proposal.hostId === home) {
         await hostAt(prefill.proposal.hostId, 'bots.answerChange', {
           sessionId: prefill.proposal.sessionId,
@@ -299,6 +307,7 @@ export default function NewBotPage({
       toast(errorMessage(error), undefined, { tone: 'warning' })
     } finally {
       setSaving(false)
+      invitation?.onSaving(false)
     }
   }
 
@@ -319,8 +328,14 @@ export default function NewBotPage({
             void create()
           }}
         >
-          <div className="kbn__eyebrow">
-            {t(invitation ? 'rooms.inviteNewBot' : 'create.eyebrow')}
+          <div className="kbn__eyebrow" aria-hidden={invitation ? true : undefined}>
+            {t(
+              invitation?.asChair
+                ? 'rooms.createChair'
+                : invitation
+                  ? 'rooms.inviteNewBot'
+                  : 'create.eyebrow',
+            )}
           </div>
 
           <div className="kbn-ident">
@@ -427,7 +442,9 @@ export default function NewBotPage({
                       onClick={toggle}
                     >
                       <Icon icon={home === null ? LaptopIcon : ComputerIcon} size={14} />
-                      {t('create.livesOn', { host: homeName })}
+                      <span className="truncate" title={homeName}>
+                        {t('create.livesOn', { host: homeName })}
+                      </span>
                       <Icon icon={ArrowDown01Icon} size={12} />
                     </button>
                   )}
@@ -465,7 +482,7 @@ export default function NewBotPage({
             <BotTemplateNotice picker={picker} />
             <RoleEditor
               value={role}
-              readOnly={picker.loading}
+              readOnly={saving || picker.loading}
               onChange={(text) => {
                 setRole(text)
                 markRoleEdited(true)
@@ -533,7 +550,14 @@ export default function NewBotPage({
 
           <footer className="kbn__foot">
             <span className="kbn__note">
-              {problem ?? t(invitation ? 'rooms.inviteNote' : 'create.footNote')}
+              {problem ??
+                t(
+                  invitation?.asChair
+                    ? 'rooms.chairNote'
+                    : invitation
+                      ? 'rooms.inviteNote'
+                      : 'create.footNote',
+                )}
             </span>
             <Button type="button" variant="secondary" disabled={saving} onClick={leave}>
               {t('create.cancel')}
@@ -544,7 +568,13 @@ export default function NewBotPage({
               loading={saving}
               title={problem ?? undefined}
             >
-              {t(invitation ? 'rooms.createAndSelect' : 'create.create')}
+              {t(
+                invitation?.asChair
+                  ? 'rooms.createAndContinue'
+                  : invitation
+                    ? 'rooms.createAndSelect'
+                    : 'create.create',
+              )}
             </Button>
           </footer>
         </form>

@@ -1607,7 +1607,7 @@
       "list": "这台电脑上的",
       "list_web": "{{host}} 上的",
       "sessions": "会话与运行",
-      "commandsAndRoles": "命令与角色",
+      "commandsAndRoles": "命令与角色模板",
       "limits": "限额"
     },
     "commandsAndRoles": {
@@ -5390,8 +5390,8 @@
         "description": "自建 Workflow 定义与默认步骤策略，在你的已配对电脑之间自动同步。"
       },
       "commandsRoles": {
-        "name": "斜杠命令与智能体角色",
-        "description": "自建斜杠命令 Markdown 与角色 Markdown，并发修改保留双副本。"
+        "name": "斜杠命令与角色模板",
+        "description": "同步自定义斜杠命令和角色模板。同时修改同一份文件时会保留两个版本。"
       },
       "plugins": {
         "name": "已安装插件清单",
@@ -5485,13 +5485,13 @@
     "onboarding": {
       "heroGroup": "开启云同步",
       "title": "开启端到端加密工作环境同步",
-      "description": "偏好设置、主题、Skills、全局/项目/Bot 记忆、E2EE 凭据库、MCP、Workflows、斜杠命令、角色、主机偏好与插件清单在你的所有设备间自动同步。",
+      "description": "偏好设置、主题、Skills、全局/项目/Bot 记忆、E2EE 凭据库、MCP、Workflows、斜杠命令、角色模板、主机偏好与插件清单在你的所有设备间自动同步。",
       "startFresh": "开启全新云同步",
       "handoffFromPeer": "从在线电脑转交密钥",
       "restoreWithCode": "输入恢复码恢复",
       "webHostOnlyNote": "全新生成主密钥或用恢复码恢复需在主机本机执行（桌面端设置页或执行 `kettu sync init`）。",
       "syncedTitle": "会端到端加密同步",
-      "syncedItem1": "偏好设置、主题、Skills、斜杠命令与智能体角色",
+      "syncedItem1": "偏好设置、主题、Skills、斜杠命令与角色模板",
       "syncedItem2": "全局、项目与 Bot 记忆，以及项目元数据与看板顺序",
       "syncedItem3": "E2EE 凭据库（模型 Key、MCP/插件/Bot/SSH 凭据）",
       "syncedItem4": "MCP 定义、Workflows、插件清单、SSH 书签与模板",
@@ -5788,14 +5788,14 @@
   },
   "roles": {
     "library": {
-      "copyHint": "新副本仅保留这台电脑已启用的依赖。请在保存前检查工具和角色说明。",
+      "copyHint": "副本只保留这台电脑上已启用的工具。请在保存前检查工具和职责说明。",
       "copy": "复制",
       "saveCopy": "保存副本",
       "changed": "模板已修改或移除，请重新选择。",
       "discard": "放弃未保存的修改？",
       "continue": "继续编辑",
       "abandon": "放弃修改",
-      "locked": "标识用于在工作流中引用角色。要使用新标识，请复制角色。",
+      "locked": "工作流通过标识引用模板。要更改标识，请先复制模板。",
       "tools": "使用的工具",
       "loading": "正在读取模板…",
       "search": "搜索角色模板",
@@ -5809,12 +5809,12 @@
     },
     "custom": {
       "description": "保存在所选电脑的 marketplace/roles 目录。新建会话时可直接选用。",
-      "empty": "还没有自定义角色。你可以点击右上角新建，或从下方常用模板快速开始。",
+      "empty": "还没有角色模板。新建一份或从示例开始。",
       "templates": "常用模板："
     },
     "plugins": {
       "description": "插件模板只读，复制后即可编辑。",
-      "empty": "当前没有来自已安装插件的角色。"
+      "empty": "已安装的插件没有提供角色模板。"
     },
     "followCurrent": "跟随当前会话模型",
     "needsSkills": "Skills：{{items}}",
@@ -5859,16 +5859,16 @@
       "skillsPlaceholder": "多个以逗号分隔，例如 code-review, git",
       "mcpLabel": "依赖 MCP（可选）",
       "mcpPlaceholder": "多个以逗号分隔，例如 github, linear",
-      "needsHint": "逗号分隔；启用或切换至该角色前会校验依赖是否已安装。",
+      "needsHint": "逗号分隔；应用模板前会检查所需工具是否已安装。",
       "instructionsLabel": "职责说明",
       "instructionsPlaceholder": "说明要负责的工作、限制和交付方式…",
       "instructionsRequired": "请填写职责说明。",
       "byteCount": "{{used}} / {{limit}} KiB",
-      "tooLarge": "角色文件大小超过 32 KiB 上限。",
+      "tooLarge": "模板文件不能超过 32 KiB。",
       "previewTitle": "Markdown frontmatter 实时预览",
       "save": "保存模板",
       "saving": "保存中…",
-      "delete": "删除角色",
+      "delete": "删除模板",
       "advanced": "更多设置",
       "advancedHint": "标识用于引用模板。推荐模型和工具供会话与工作流使用，Bot 的模型和权限单独设置。",
       "botHint": "只复制 Bot 的名称和职责。保存前，请去掉只适用于这个 Bot 的内容。"

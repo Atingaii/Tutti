@@ -104,6 +104,10 @@
     "archivedEmpty": "No archived rooms",
     "removed": "No longer a member",
     "recheck": "Check the selected Bot, membership and connection. Your draft is saved.",
+    "newHelp": "The host Bot replies by default. Invite other Bots and use @ to give them tasks.",
+    "createChair": "New host Bot",
+    "chairNote": "This Bot will host the room. Next, name the room and invite members.",
+    "createAndContinue": "Create and set up room",
     "inviteNewBot": "New Bot for this room",
     "inviteNote": "The new Bot will be selected. Save the room to add it.",
     "createAndSelect": "Create and select"

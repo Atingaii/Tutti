@@ -289,7 +289,7 @@ function MainAreaContent() {
     return (
       <PageSheet>
         <Suspense fallback={null}>
-          <RoomsPage />
+          <RoomsPage preferredHostId={main.preferredHostId} />
         </Suspense>
       </PageSheet>
     )

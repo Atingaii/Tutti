@@ -14,7 +14,12 @@ import { Icon } from '@renderer/components/affect/app-shell'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { sortedBots, useBotsStore } from '@renderer/stores/bots'
 import { useHostScope } from '@renderer/stores/host-scope'
-import { openBotManage, openBotEditor, openMarketplace, openRooms } from '@renderer/stores/view'
+import {
+  openBotManage,
+  openBotEditor,
+  openMarketplace,
+  openRoomsForHost,
+} from '@renderer/stores/view'
 import { ControlError, SetButton, SetInput, SettingSwitch } from './controls'
 import { BlockLine } from './rows'
 import { useApply } from './use-apply'
@@ -41,7 +46,10 @@ export function BotManageRow({ text }: { text: ReactNode }) {
             {t('channels.managePlugins')}
           </SetButton>
         )}
-        <SetButton icon={<Icon icon={UserGroupIcon} size={14} />} onClick={openRooms}>
+        <SetButton
+          icon={<Icon icon={UserGroupIcon} size={14} />}
+          onClick={() => openRoomsForHost(hostId)}
+        >
           {t('rooms.title')}
         </SetButton>
         <SetButton

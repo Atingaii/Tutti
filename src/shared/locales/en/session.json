@@ -1511,15 +1511,15 @@
     },
     "role": {
       "group": "Role templates",
-      "unavailable": "The selected role is unavailable on this computer. This session will start without a role.",
+      "unavailable": "The selected template is unavailable on this computer. This session will start without it.",
       "agents": "Agents",
       "yours": "Yours",
       "anyAgent": "Any agent",
       "agentMissing": "{{agent}} is not on this computer",
       "notice": {
-        "agent": "The role {{role}} suggests {{wanted}}, which this computer does not have, so it starts with {{actual}}.",
-        "model": "The role {{role}} suggests {{wanted}}, which {{agent}} does not offer, so it starts with {{actual}}.",
-        "effort": "The role {{role}} suggests the effort {{wanted}}, which {{agent}} does not offer here, so it starts with {{actual}}."
+        "agent": "The {{role}} template suggests {{wanted}}. This computer will use {{actual}} instead.",
+        "model": "{{agent}} does not offer {{wanted}}, the model suggested by the {{role}} template. Using {{actual}} instead.",
+        "effort": "{{agent}} does not offer {{wanted}}, the reasoning effort suggested by the {{role}} template. Using {{actual}} instead."
       }
     },
     "picker": {

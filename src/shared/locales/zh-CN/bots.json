@@ -103,6 +103,10 @@
     "archivedEmpty": "暂无已归档的房间",
     "removed": "已移除",
     "recheck": "请检查点名的 Bot、成员资格和连接状态。草稿已保留。",
+    "newHelp": "主持 Bot 默认回复。选择其他 Bot 加入房间，用 @ 分配任务。",
+    "createChair": "新建主持 Bot",
+    "chairNote": "创建后会自动选为主持 Bot。接下来可以为房间取名、邀请成员。",
+    "createAndContinue": "创建并设置房间",
     "inviteNewBot": "为房间新建 Bot",
     "inviteNote": "新 Bot 会自动选中，保存房间后加入。",
     "createAndSelect": "创建并选中"

@@ -1612,7 +1612,7 @@
       "list": "On this computer",
       "list_web": "On {{host}}",
       "sessions": "Sessions & runtime",
-      "commandsAndRoles": "Commands & Roles",
+      "commandsAndRoles": "Commands & Role Templates",
       "limits": "Plan limits"
     },
     "commandsAndRoles": {
@@ -5467,8 +5467,8 @@
         "description": "Custom workflow definitions and default step policies synced across your paired computers."
       },
       "commandsRoles": {
-        "name": "Slash commands & agent roles",
-        "description": "Custom slash-command and role Markdown files; concurrent edits keep both copies."
+        "name": "Slash commands & role templates",
+        "description": "Sync custom slash commands and role templates. Simultaneous edits keep both copies."
       },
       "plugins": {
         "name": "Installed plugin manifest",
@@ -5562,13 +5562,13 @@
     "onboarding": {
       "heroGroup": "Enable cloud sync",
       "title": "Enable end-to-end encrypted workspace sync",
-      "description": "Bring your preferences, themes, skills, memories, E2EE credentials vault, MCP definitions, workflows, slash commands, agent roles, hosts and plugins automatically across devices.",
+      "description": "Bring your preferences, themes, skills, memories, E2EE credentials vault, MCP definitions, workflows, slash commands, role templates, hosts and plugins automatically across devices.",
       "startFresh": "Start new cloud sync",
       "handoffFromPeer": "Transfer key from online computer",
       "restoreWithCode": "Restore with recovery code",
       "webHostOnlyNote": "To create a brand-new master key or restore a recovery code, run `kettu sync init` on the host or open Settings on the desktop app.",
       "syncedTitle": "Synced with end-to-end encryption",
-      "syncedItem1": "Preferences, themes, skills, slash commands and agent roles",
+      "syncedItem1": "Preferences, themes, skills, slash commands and role templates",
       "syncedItem2": "Global, project and Bot memories plus project metadata",
       "syncedItem3": "E2EE Credentials Vault (provider keys, MCP/plugin/Bot/SSH secrets)",
       "syncedItem4": "MCP definitions, workflows, plugins, SSH bookmarks and templates",
@@ -5874,7 +5874,7 @@
       "discard": "Discard unsaved changes?",
       "continue": "Keep editing",
       "abandon": "Discard",
-      "locked": "Workflows refer to this ID. Duplicate the role to use a different ID.",
+      "locked": "Workflows refer to this ID. Duplicate the template to use a different ID.",
       "tools": "Tools",
       "loading": "Loading template…",
       "search": "Search role templates",
@@ -5888,12 +5888,12 @@
     },
     "custom": {
       "description": "Saved in marketplace/roles on the selected computer. Choose one when starting a session.",
-      "empty": "You haven’t created any custom roles yet. Create one from scratch or start from a template below.",
+      "empty": "Create your first role template from scratch or start with an example.",
       "templates": "Starter templates:"
     },
     "plugins": {
       "description": "Copy a read-only plugin template to edit it.",
-      "empty": "No roles provided by installed plugins."
+      "empty": "Installed plugins have no role templates."
     },
     "followCurrent": "Follow current session model",
     "needsSkills": "Skills: {{items}}",
@@ -5926,7 +5926,7 @@
       "slugInvalid": "Check the ID under More options. Use 1–64 letters, numbers, dots, underscores or hyphens, with no consecutive dots.",
       "slugExists": "This template ID is taken. Change it under More options.",
       "descriptionLabel": "Summary (optional)",
-      "descriptionPlaceholder": "One-line summary shown in the role menu",
+      "descriptionPlaceholder": "What this template is for",
       "agentLabel": "Suggested agent",
       "followSession": "Follow current session",
       "modelLabel": "Suggested model",
@@ -5938,16 +5938,16 @@
       "skillsPlaceholder": "Comma-separated skill names",
       "mcpLabel": "Required MCP servers (optional)",
       "mcpPlaceholder": "Comma-separated MCP server names",
-      "needsHint": "Comma-separated identifiers; verified before starting or switching to this role.",
+      "needsHint": "Separate IDs with commas. Required tools are checked before the session uses this template.",
       "instructionsLabel": "Role instructions",
       "instructionsPlaceholder": "Describe the persona, review criteria, workflow, and output style…",
       "instructionsRequired": "Enter the role instructions.",
       "byteCount": "{{used}} / {{limit}} KiB",
-      "tooLarge": "Role file exceeds the 32 KiB size limit.",
+      "tooLarge": "Template files can be up to 32 KiB.",
       "previewTitle": "Markdown frontmatter preview",
       "save": "Save template",
       "saving": "Saving…",
-      "delete": "Delete role",
+      "delete": "Delete template",
       "advanced": "More options",
       "advancedHint": "The ID identifies this template. Agent, model and tool preferences apply to sessions and workflows. Set the model and access separately for each Bot.",
       "botHint": "Only the Bot’s name and instructions are copied. Remove anything specific to this Bot before saving."

@@ -109,10 +109,12 @@ const NewBotPage = lazy(() => import('./new-bot-page'))
 export function RoomEditor({
   close,
   target,
+  preferredHostId,
   from,
 }: {
   close: () => void
   target?: RoomTarget
+  preferredHostId?: string | null
   from?: { bot: BotView; origin: BotOrigin; title: string; itemId?: string }
 }) {
   const { t } = useTranslation('bots')
@@ -120,18 +122,25 @@ export function RoomEditor({
   const label = useResolveHostLabel()
   const daily = useDailyBotId()
   const chairs = useMemo(() => sortedBots(byId).filter((b) => !b.specialistOf), [byId])
-  const [chairId, setChair] = useState(
-    target?.bot.id ?? from?.bot.id ?? daily ?? chairs.find((b) => !b.paused)?.id ?? '',
-  )
+  const [chairId, setChair] = useState(() => {
+    if (target) return target.bot.id
+    if (from) return from.bot.id
+    const candidates = chairs.filter(
+      (b) => !b.paused && (preferredHostId === undefined || botHost(b.id) === preferredHostId),
+    )
+    return (candidates.find((b) => b.id === daily) ?? candidates[0])?.id ?? ''
+  })
   const chair = byId[chairId]
   const choices = useMembers(chairId)
   const [members, setMembers] = useState<BotMember[]>(target?.chat.room.members ?? [])
-  const [newHome, setNewHome] = useState<string | null>()
+  const [newHome, setNewHome] = useState<string | null | undefined>(() =>
+    !chairId && !chairs.some((b) => !b.paused) ? (preferredHostId ?? null) : undefined,
+  )
   const [query, setQuery] = useState('')
   const [title, setTitle] = useState(target?.chat.title ?? from?.title.slice(0, 120) ?? '')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const home = botHost(chairId)
+  const home = chairId ? botHost(chairId) : (preferredHostId ?? null)
   const other = useOtherHost(home)
   const away = !!home && (!other || isAway(other.connection))
   const selected = new Set(members.map(memberKey))
@@ -141,14 +150,15 @@ export function RoomEditor({
       .filter((c) => c.allowed && !selected.has(memberKey(c.member)))
       .map((c) => c.member),
   ]
+  const filter = all.length > 6 ? query.trim().toLowerCase() : ''
   const shown = all.filter((m) => {
     const b = choices.get(memberKey(m))?.bot
     return (
-      !query.trim() ||
+      !filter ||
       [b?.name, b?.handle, b?.description, m.botId, label(clientHost(m.hostId, home))]
         .join(' ')
         .toLowerCase()
-        .includes(query.trim().toLowerCase())
+        .includes(filter)
     )
   })
   const toggle = (member: BotMember) => {
@@ -189,24 +199,34 @@ export function RoomEditor({
     }
   }
   if (newHome !== undefined) {
-    const cancel = () => setNewHome(undefined)
+    const cancel = () => {
+      if (!chairId && !chairs.some((b) => !b.paused)) close()
+      else setNewHome(undefined)
+    }
     return (
       <Dialog
         open
         onOpenChange={(open) => {
-          if (!open) cancel()
+          if (!open && !busy) cancel()
         }}
       >
-        <DialogContent className="h-[90dvh] overflow-hidden p-0 sm:max-w-2xl">
+        <DialogContent
+          showCloseButton={!busy}
+          className="h-[90dvh] overflow-hidden p-0 sm:max-w-2xl"
+        >
           <DialogHeader className="sr-only">
-            <DialogTitle>{t('rooms.newBot')}</DialogTitle>
-            <DialogDescription>{t('rooms.inviteHelp')}</DialogDescription>
+            <DialogTitle>{t(chairId ? 'rooms.newBot' : 'rooms.createChair')}</DialogTitle>
+            <DialogDescription>
+              {t(chairId ? 'rooms.inviteNote' : 'rooms.chairNote')}
+            </DialogDescription>
           </DialogHeader>
           <Suspense fallback={<Skeleton className="size-full" />}>
             <NewBotPage
               key={newHome ?? ''}
               hostId={newHome}
               invitation={{
+                asChair: !chairId,
+                onSaving: setBusy,
                 cancel,
                 created: (botId, createdHome) => {
                   const hostId = toBotPerspectiveHostId(
@@ -214,13 +234,13 @@ export function RoomEditor({
                     home,
                     useHostsStore.getState().status?.self.hostId,
                   )
-                  if (!chair) setChair(botId)
+                  if (!chairId) setChair(botId)
                   else if (hostId === undefined) setError(t('rooms.recheck'))
                   else {
                     setQuery('')
                     toggle({ botId, hostId })
                   }
-                  cancel()
+                  setNewHome(undefined)
                 },
               }}
             />
@@ -239,7 +259,7 @@ export function RoomEditor({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t(target ? 'rooms.edit' : 'rooms.new')}</DialogTitle>
-          <DialogDescription>{t('rooms.inviteHelp')}</DialogDescription>
+          <DialogDescription>{t(target ? 'rooms.inviteHelp' : 'rooms.newHelp')}</DialogDescription>
         </DialogHeader>
         <form
           className="flex min-w-0 flex-col gap-3"
@@ -250,6 +270,7 @@ export function RoomEditor({
         >
           <Input
             autoFocus
+            disabled={busy}
             maxLength={120}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -264,7 +285,7 @@ export function RoomEditor({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={!!target || !!from || !chairs.length}
+                    disabled={!!target || !!from || busy || !chairs.length}
                     className="min-w-0 flex-1 justify-start"
                   />
                 }
@@ -284,6 +305,8 @@ export function RoomEditor({
                       if (b.id !== chairId) {
                         setChair(b.id)
                         setMembers([])
+                        setQuery('')
+                        setError('')
                       }
                     }}
                   >
@@ -306,7 +329,10 @@ export function RoomEditor({
               variant="ghost"
               size="xs"
               disabled={busy || members.length >= ROOM_MEMBER_LIMIT}
-              onClick={() => setNewHome(home)}
+              onClick={() => {
+                setError('')
+                setNewHome(home)
+              }}
             >
               <Glyph icon={Add01Icon} size={14} />
               {t('rooms.newBot')}
@@ -330,7 +356,7 @@ export function RoomEditor({
                   type="button"
                   key={key}
                   aria-pressed={active}
-                  disabled={!active && (members.length >= ROOM_MEMBER_LIMIT || b?.paused)}
+                  disabled={busy || (!active && (members.length >= ROOM_MEMBER_LIMIT || b?.paused))}
                   onClick={() => toggle(m)}
                   className="focus-ring flex w-full items-center gap-2 rounded-lg p-2 text-start hover:bg-subtle disabled:opacity-50"
                 >

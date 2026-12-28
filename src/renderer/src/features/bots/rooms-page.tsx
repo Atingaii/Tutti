@@ -38,7 +38,6 @@ import { usePersistentStyles } from '@renderer/lib/persistent-styles'
 import { useBotsStore } from '@renderer/stores/bots'
 import { isAway, useOtherHost, useResolvedHostLabel } from '@renderer/stores/hosts'
 import { useSessionsStore } from '@renderer/stores/sessions'
-import { openBotEditor } from '@renderer/stores/view'
 import { RoomEditor, RoomFaces, type RoomTarget } from './room-controls'
 import { changeRoom, enterRoom, isRoomChat, useRoomActivity } from './room-model'
 
@@ -194,7 +193,7 @@ function RoomRow({ bot, chat, edit }: RoomTarget & { edit: () => void }) {
   )
 }
 
-export default function RoomsPage() {
+export default function RoomsPage({ preferredHostId }: { preferredHostId?: string | null }) {
   usePersistentStyles(ROOM_STYLES)
   const { t } = useTranslation('bots')
   const { t: ts } = useTranslation('sidebar')
@@ -245,9 +244,9 @@ export default function RoomsPage() {
     )
     .sort((a, b) => Number(b.chat.room.pinned) - Number(a.chat.room.pinned) || b.at - a.at)
   const { rows, hidden } = limitSidebarRows(matches, all, (r) => r.chat.room.pinned)
-  const hasBots = Object.values(byId).some((bot) => !bot.specialistOf)
+  const hasBots = Object.values(byId).some((bot) => !bot.specialistOf && !bot.paused)
   const add = (
-    <Button size="sm" onClick={() => (hasBots ? setEditing('new') : openBotEditor(null))}>
+    <Button size="sm" onClick={() => setEditing('new')}>
       <Glyph icon={Add01Icon} size={14} />
       {t(hasBots ? 'rooms.new' : 'rooms.newBot')}
     </Button>
@@ -332,6 +331,7 @@ export default function RoomsPage() {
         )}
         {editing && (
           <RoomEditor
+            preferredHostId={preferredHostId}
             target={editing === 'new' ? undefined : editing}
             close={() => setEditing(null)}
           />

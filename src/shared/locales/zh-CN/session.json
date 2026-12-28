@@ -1445,15 +1445,15 @@
     },
     "role": {
       "group": "角色模板",
-      "unavailable": "这台电脑上找不到所选角色。本次会话将不使用角色。",
+      "unavailable": "这台电脑上找不到所选模板。本次会话将不使用模板。",
       "agents": "智能体",
       "yours": "你的",
       "anyAgent": "任意智能体",
       "agentMissing": "这台电脑上没有 {{agent}}",
       "notice": {
-        "agent": "角色 {{role}} 建议用 {{wanted}}，这台电脑上没有，所以用 {{actual}} 开始。",
-        "model": "角色 {{role}} 建议用 {{wanted}}，{{agent}} 没有这个模型，所以用 {{actual}} 开始。",
-        "effort": "角色 {{role}} 建议的推理强度 {{wanted}}，{{agent}} 这里没有，所以用 {{actual}} 开始。"
+        "agent": "模板「{{role}}」推荐的 {{wanted}} 在这台电脑上不可用，已改用 {{actual}}。",
+        "model": "{{agent}} 不支持模板「{{role}}」推荐的模型 {{wanted}}，已改用 {{actual}}。",
+        "effort": "{{agent}} 不支持模板「{{role}}」推荐的推理强度 {{wanted}}，已改用 {{actual}}。"
       }
     },
     "picker": {

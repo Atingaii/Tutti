@@ -1812,6 +1812,7 @@ export class AgentHost {
       coordination: (sessionId) => this.bots.coordination(sessionId),
       history: (sessionId, query) => this.sessions.botHistory(sessionId, query),
       projectMembers: (sessionId, hostId) => this.bots.projectMembers(sessionId, hostId),
+      roomMembers: (sessionId) => this.bots.roomMembers(sessionId),
       remoteMembers: (sessionId, hostId) => this.bots.remoteMembers(sessionId, hostId),
       delegateMember: (params) => this.bots.delegateMember(params),
       organizeRoom: (botId, sessionId, title, itemId, members) =>

@@ -1331,14 +1331,20 @@ function parseBotJson(raw: unknown): Bot | null {
     ...(defaultChatId ? { defaultChatId } : {}),
     chats,
     ...(isBotGrantLevel(o.chatLevel) ? { chatLevel: o.chatLevel } : {}),
+    ...(o.chatLevel === 'full' && o.personalLevelOnly === true ? { personalLevelOnly: true } : {}),
     // Kept only once a switch is off, so a Bot with every one on stores none.
     ...(Object.values(notify).includes(false) ? { notify } : {}),
     // Kept only once it differs from a new Bot's, so a Bot saved before it loads unchanged.
     ...(isDefaultBotCollab(collab) ? {} : { collab }),
-    // Kept only when explicitly turned on so new and legacy Bots default to `bot_private`.
-    ...(parseBotCoordination(o.coordination)
-      ? { coordination: parseBotCoordination(o.coordination)! }
+    // Only a missing setting takes the default. Never promote a malformed record or a specialist.
+    ...(!o.specialistOf
+      ? {
+          coordination: parseBotCoordination(o.coordination) ?? {
+            enabled: o.coordination === undefined,
+          },
+        }
       : {}),
+    // Kept only when explicitly turned on so new and legacy Bots default to `bot_private`.
     ...(o.showWorkInProjects === true ? { showWorkInProjects: true } : {}),
     ...(roleChangedAt !== undefined ? { roleChangedAt } : {}),
     ...(o.unread === true ? { unread: true } : {}),

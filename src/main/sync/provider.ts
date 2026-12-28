@@ -488,6 +488,7 @@ export interface PortableBotPersonaItem {
   roleMarkdown: string
   limits: Bot['limits']
   chatLevel?: Bot['chatLevel']
+  personalLevelOnly?: true
   notify?: Bot['notify']
   collab?: Bot['collab']
   showWorkInProjects?: Bot['showWorkInProjects']
@@ -1463,6 +1464,7 @@ export function sanitizeBotPersona(input: LocalBotPersonaInput): PortableBotPers
     roleMarkdown,
     limits: cloneJson(bot.limits),
     ...(bot.chatLevel !== undefined ? { chatLevel: bot.chatLevel } : {}),
+    ...(bot.personalLevelOnly && bot.chatLevel === 'full' ? { personalLevelOnly: true } : {}),
     ...(bot.notify !== undefined ? { notify: cloneJson(bot.notify) } : {}),
     ...(bot.collab !== undefined ? { collab: cloneJson(bot.collab) } : {}),
     ...(bot.showWorkInProjects === true ? { showWorkInProjects: true } : {}),

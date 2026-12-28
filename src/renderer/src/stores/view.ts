@@ -466,6 +466,8 @@ interface ViewStore {
    */
   botOrder: Record<string, string[]>
   pinnedBots: Record<string, boolean>
+  /** Bot groups start folded on each computer, independent of the project tree. */
+  openBotGroups: Record<string, boolean>
   allHostBots: Record<string, boolean>
   /** 侧边栏 Bot 卡片缩放密度（紧凑 / 舒适 / 详览），按本设备持久化。 */
   botDensity: BotSidebarDensity
@@ -545,6 +547,7 @@ interface Persisted {
   hostOrder?: string[]
   botOrder?: Record<string, string[]>
   pinnedBots?: Record<string, boolean>
+  openBotGroups?: Record<string, boolean>
   allHostBots?: Record<string, boolean>
   botDensity?: BotSidebarDensity
   expandedBots?: Record<string, boolean>
@@ -615,6 +618,7 @@ export const useViewStore = create<ViewStore>()(() => ({
     : [],
   botOrder: savedBotOrder(saved.botOrder),
   pinnedBots: savedBooleanMap(saved.pinnedBots),
+  openBotGroups: savedBooleanMap(saved.openBotGroups),
   allHostBots: savedBooleanMap(saved.allHostBots),
   botDensity: readBotSidebarDensity(saved.botDensity),
   expandedBots: savedBooleanMap(saved.expandedBots),
@@ -907,6 +911,7 @@ useViewStore.subscribe((state, previous) => {
     state.hostFilter === previous.hostFilter &&
     state.hostOrder === previous.hostOrder &&
     state.botOrder === previous.botOrder &&
+    state.openBotGroups === previous.openBotGroups &&
     state.allHostBots === previous.allHostBots &&
     state.pinnedBots === previous.pinnedBots &&
     state.botDensity === previous.botDensity &&
@@ -951,6 +956,7 @@ function flushView(): void {
     hostFilter: state.hostFilter,
     hostOrder: state.hostOrder,
     botOrder: state.botOrder,
+    openBotGroups: state.openBotGroups,
     allHostBots: state.allHostBots,
     pinnedBots: state.pinnedBots,
     botDensity: state.botDensity,
@@ -2335,27 +2341,12 @@ export function cycleBotDensity(): void {
   })
 }
 
-/** Generates the `collapsedProjects` persistence key for a host's Bots section. */
-export function botsGroupKey(hostId: string | null): string {
-  return `bots:${hostId ?? THIS_COMPUTER}`
-}
-
-/** Whether a host's sidebar Bots section is currently expanded (expanded by default). */
-export function isBotsGroupOpen(
-  collapsedProjects: Readonly<Record<string, true>>,
-  hostId: string | null,
-): boolean {
-  return !collapsedProjects[botsGroupKey(hostId)]
-}
-
-/** Toggles a host's sidebar Bots section and persists it in `collapsedProjects`. */
-export function toggleBotsGroup(hostId: string | null): void {
-  const key = botsGroupKey(hostId)
+export function toggleBotsGroup(home: string): void {
   useViewStore.setState((s) => {
-    const collapsedProjects = { ...s.collapsedProjects }
-    if (collapsedProjects[key]) delete collapsedProjects[key]
-    else collapsedProjects[key] = true
-    return { collapsedProjects }
+    const openBotGroups = { ...s.openBotGroups }
+    if (openBotGroups[home]) delete openBotGroups[home]
+    else openBotGroups[home] = true
+    return { openBotGroups }
   })
 }
 

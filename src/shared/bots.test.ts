@@ -134,6 +134,11 @@ describe('shouldBotChatInheritAgentStartMode & botChatLevel', () => {
     expect(botChatLevel({}, MAIN_CHAT)).toBe('commands')
     expect(botChatLevel({ chatLevel: 'write' }, USER_CHAT)).toBe('write')
     expect(botChatLevel({ chatLevel: 'full' }, CHANNEL_GROUP)).toBe('read')
+    const personal = { chatLevel: 'full', personalLevelOnly: true } as const
+    expect(botChatLevel(personal, USER_CHAT)).toBe('full')
+    expect(botChatLevel(personal, CHANNEL_DM)).toBe('commands')
+    expect(botChatLevel(personal, CHANNEL_GROUP)).toBe('read')
+    expect(botChatLevel({ chatLevel: 'full' }, CHANNEL_DM)).toBe('full')
     expect(
       botChatLevel(
         {

@@ -2360,7 +2360,8 @@ describe('Bot acceptance and execution order', () => {
     expect(recorded).toBe(true)
   })
 
-  it('keeps legacy after and rejects opt-in parameters without a coordinating Bot', async () => {
+  it('keeps legacy after and rejects acceptance with task coordination off', async () => {
+    await manager.update(botId, { coordination: { enabled: false } })
     await expect(manager.dispatch({ ...job(), acceptance: requirements })).rejects.toThrow()
     const first = await manager.dispatch(job())
     const second = await manager.dispatch({ ...job('Draft'), after: first.id })
@@ -3801,6 +3802,41 @@ describe('Bot acceptance and execution order', () => {
     }
   }
 
+  it('automatically assigns a private specialist and remembers an explicit revocation', async () => {
+    const { assignment, next, restart } = await specialistFixture()
+    const view = (await manager.get(botId)).delegation!
+    expect(view.automatic).toBe(true)
+    const first = await manager.assignSpecialist(botId, sessionId, assignment)
+    if (first.kind !== 'assigned') throw Error('Expected a default assignment')
+    const specialist = await manager.get(first.botId)
+    expect(specialist).toMatchObject({
+      agentId: 'codex',
+      model: 'model-a',
+      grants: [],
+      chatLevel: 'read',
+    })
+    expect(specialist.coordination?.enabled).not.toBe(true)
+    const request = (await manager.list()).requests.find((r) => r.botId === first.botId)!
+    expect(request).toMatchObject({ workspace: true, level: 'read' })
+    await finish(request.sessionId!)
+    const current = (await manager.get(botId)).delegation!
+    await manager.delegation({ action: 'clear', botId, revision: current.revision })
+    await restart()
+    const stopped = (await manager.get(botId)).delegation!
+    expect(stopped.automatic).toBe(false)
+    next('ask-2')
+    expect(await manager.assignSpecialist(botId, sessionId, assignment)).toMatchObject({
+      kind: 'approval',
+    })
+    await manager.delegation({ action: 'automatic', botId, revision: stopped.revision })
+    await restart()
+    expect((await manager.get(botId)).delegation?.automatic).toBe(true)
+    expect(await manager.assignSpecialist(botId, sessionId, assignment)).toMatchObject({
+      kind: 'assigned',
+      botId: first.botId,
+    })
+  })
+
   it('admits independent simultaneous specialist roles within one grant exactly once', async () => {
     const { grant, assignment, restart } = await specialistFixture()
     const view = (await grant()).delegation!
@@ -4028,6 +4064,11 @@ describe('Bot acceptance and execution order', () => {
 
   it('binds a one-off confirmation to the request without authorizing any later job', async () => {
     const { assignment, next } = await specialistFixture()
+    await manager.delegation({
+      action: 'clear',
+      botId,
+      revision: (await manager.get(botId)).delegation!.revision,
+    })
     const original = { ...assignment, agentId: 'codex' as const, model: 'model-a' }
     const propose = (key?: string) => manager.assignSpecialist(botId, sessionId, original, key)
     const card = await propose()
@@ -4062,6 +4103,11 @@ describe('Bot acceptance and execution order', () => {
 
   it('checks personal delegation against the real opening and stops future assignments on revocation', async () => {
     const { grant, assignment, next, restart } = await specialistFixture()
+    await manager.delegation({
+      action: 'clear',
+      botId,
+      revision: (await manager.get(botId)).delegation!.revision,
+    })
     const only = { ...assignment, agentId: 'codex' as const, model: 'model-a' }
     const proposal = await manager.assignSpecialist(botId, sessionId, only)
     if (proposal.kind !== 'approval') throw Error('Expected one-off approval')

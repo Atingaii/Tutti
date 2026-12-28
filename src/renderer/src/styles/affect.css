@@ -1743,6 +1743,19 @@ li[data-row-exit='dust'] > * {
 .tutti-bots-head {
   position: relative;
 }
+.tutti-host-bots > .tutti-bots-head {
+  margin-block: 0;
+}
+.tutti-bots-head .tutti-side-label__arrow {
+  flex: none;
+  opacity: 1;
+}
+.tutti-bots-head .tutti-overview-badge__pill {
+  margin-left: 0;
+}
+.tutti-host-bots .tutti-bot-list {
+  margin-top: var(--tutti-side-row-gap);
+}
 .tutti-bot-size-tool {
   flex: none;
   margin: -4px 2px -4px 0;

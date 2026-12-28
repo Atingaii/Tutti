@@ -77,7 +77,11 @@ In **Settings → Bots & Rooms**, choose a computer, then select **New Bot**. Wr
 
 In the gallery, choose **New template** to write your own instructions or fill them from the current Bot. Choose **Customize** on a built-in example to save an independent copy. Find saved templates under **My templates** on that computer. Previewing or saving a template leaves the Bot draft unchanged until you apply it.
 
-Open **Rooms → New room** to choose a host Bot and invite other Bots. The host replies by default. Use `@` to give a member a task. Inviting a Bot alone never starts work.
+In the sidebar, expand **Bots** under a computer to see its Bots. Tutti remembers this choice separately for each computer. The folded row shows running work, unread messages and requests for attention.
+
+New Bots start with full access in Tutti chats. In **Model and default permissions**, choose a lower level or follow the agent default. When adding a resource, check the level before saving. New projects, folders and computers default to full access, and new SSH grants allow commands. Existing grants and channel limits stay in effect.
+
+Open **Rooms → New room** to choose a host Bot and invite other Bots. Ask the host to split the work, for example “Ask the reviewer on the other computer to compare these logs and report back here.” You can also use `@` to address a member directly. Inviting a Bot alone never starts work. Room handoffs work independently of task review and specialist delegation. Both computers must allow handoffs and the recipient must accept them.
 
 In a Bot’s settings, open **Identity and instructions → Rooms** to see the rooms it hosts or has joined. When you create a room here, that Bot is already selected as the host.
 
@@ -89,7 +93,7 @@ To schedule work, choose a Bot in **Routines**. Under **Working folder**, use th
 
 ## Ask a Bot to check a delivery
 
-In a personal Bot’s **Tasks** tab, select **Task coordination** to go to the switch. It starts off for each Bot. If the option is unavailable, update the Bot’s home computer. After turning it on, type a limit from 0 to 10 for evidence requests or rework. You can also use the plus and minus buttons or the arrow keys. In the personal chat, try asking for two checks and a follow-up that needs both.
+In a personal Bot’s **Tasks** tab, select **Task coordination** to go to the switch. It starts on unless you turned it off. If the option is unavailable, update the Bot’s home computer. Under **Review and reporting options**, type a limit from 0 to 10 for evidence requests or rework. You can also use the plus and minus buttons or the arrow keys. In the personal chat, try asking for two checks and a follow-up that needs both.
 
 > Keep this work under “Client setup”. Test the new installer and the old pairing flow separately. Keep the test results for this version. Only draft the release notes once both checks pass. Do not merge or publish.
 
@@ -111,11 +115,11 @@ Pause, resume and take over apply to the selected task. Confirming takeover lets
 
 ### Confirm future work
 
-Upgrading keeps your existing Bot settings and project permissions. Specialist delegation starts off, even for a Bot that already coordinates tasks. A daily shortcut grants no permissions. Approving a single assignment only authorizes that assignment. Save a delegation policy to allow future assignments within its limits.
+For a continuing responsibility, ask in the personal main chat. Try “Assign a specialist to review upgrade compatibility from now on. First compare these two logs.” With task coordination on, automatic delegation uses the Bot’s Codex model or the home computer’s Codex default. A usable Codex model is required. Custom limits and previous revocations are preserved. Choose **Ask each time** to review each assignment.
 
 - In **Memory**, edit, save or dismiss private suggestions. Only saved suggestions become long-term memories.
 - Ask the Bot to check once by a deadline or specify a schedule and reporting conditions. Check your quoted request and the scope on the confirmation card. Checks without changes can stay in the run history. Reschedule or disable them in **Routines**.
-- For ongoing work, open **Task coordination → Specialist delegation**. Choose responsibility categories, source projects, a fixed Codex model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
+- To limit automatic delegation, open **Model and default permissions → Specialist delegation**. Choose responsibility categories, source projects, a fixed Codex model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
 - Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Native read-only Codex can still read files outside the workspace. Check this before approving a specialist or a scheduled model check. Revoking a grant stops future assignments. Stop active work in task details.
 
 ## Marketplace and workflows

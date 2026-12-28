@@ -69,7 +69,10 @@ export function BotDelegation({
   const pending = useRef(false)
   const stale = draft !== null && draft.revision !== view.revision
   const blocked = offline || request.kind === 'pending' || request.kind === 'reload' || stale
-  const { policy, roles, revision } = view
+  const { policy, roles, revision, automatic, automaticModel } = view
+  const granted = !!policy || automatic === true
+  const available = !!bot.coordination?.enabled && !bot.paused
+  const status = !available ? 'inactive' : policy ? 'granted' : automatic ? 'automatic' : 'off'
 
   function connected() {
     if (home !== null) {
@@ -138,8 +141,11 @@ export function BotDelegation({
   return (
     <Collapsible className="mt-3 rounded-xl border border-border bg-card">
       <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-control hover:bg-accent focus-ring">
-        <span className="min-w-0 flex-1 font-medium">{t('title')}</span>
-        <Badge variant={policy ? 'info' : 'neutral'}>{t(policy ? 'granted' : 'off')}</Badge>
+        <span className="grid min-w-0 flex-1 gap-1">
+          <span className="font-medium">{t('title')}</span>
+          <span className="text-small font-normal text-muted-foreground">{t('summary')}</span>
+        </span>
+        <Badge variant={granted && available ? 'info' : 'neutral'}>{t(status)}</Badge>
         <span aria-hidden className="shrink-0 text-muted-foreground group-aria-expanded:rotate-180">
           <Icon icon={ArrowDown01Icon} size={14} />
         </span>
@@ -149,7 +155,16 @@ export function BotDelegation({
         className="min-w-0 px-3 pb-3 pt-1 text-control"
         aria-busy={request.kind === 'pending'}
       >
-        <p className="text-small text-muted-foreground">{t('scope')}</p>
+        <p className="text-small">{t('example')}</p>
+        <p className="mt-2 text-small text-muted-foreground">{t('scope')}</p>
+        {!available && (
+          <p className="mt-1 text-small text-muted-foreground">{t('requiresCoordination')}</p>
+        )}
+        {available && automatic && (
+          <p className="mt-1 break-words text-small text-muted-foreground">
+            {automaticModel ? t('automaticHint', { model: automaticModel.model }) : t('needsModel')}
+          </p>
+        )}
         <p className="mt-1 text-small text-muted-foreground">{t('sandbox')}</p>
         {offline && (
           <p className="mt-3 text-small text-muted-foreground" role="status">
@@ -215,12 +230,22 @@ export function BotDelegation({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={blocked}
+                  disabled={blocked || !available}
                   onClick={() => setDraft({ policy, revision })}
                 >
                   {t(policy ? 'edit' : 'setUp')}
                 </Button>
-                {policy && (
+                {automatic === false && !policy && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={blocked || !available}
+                    onClick={() => void change({ action: 'automatic' }, revision)}
+                  >
+                    {t('enableAutomatic')}
+                  </Button>
+                )}
+                {granted && (
                   <Button
                     type="button"
                     size="sm"
@@ -238,7 +263,7 @@ export function BotDelegation({
         <div className="mt-4 grid gap-2 border-t border-border pt-3">
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <h3 className="font-medium">{t('roles')}</h3>
-            {(policy || roles.length > 0) && (
+            {(granted || roles.length > 0) && (
               <p className="text-small text-muted-foreground">
                 {t('usage', { active: view.active, today: view.today })}
               </p>
@@ -272,7 +297,7 @@ export function BotDelegation({
                         aria-label={t('manageRole', { name: role.botName })}
                         className="flex flex-wrap gap-1"
                       >
-                        {policy && (
+                        {granted && (
                           <Button
                             type="button"
                             size="sm"
@@ -291,7 +316,7 @@ export function BotDelegation({
                             {t(role.status === 'active' ? 'pause' : 'resume')}
                           </Button>
                         )}
-                        {policy &&
+                        {granted &&
                           role.active === 0 &&
                           view.alternatives.some(
                             (alternative) => alternative.botId !== role.botId,

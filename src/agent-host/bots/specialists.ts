@@ -46,6 +46,8 @@ export interface SpecialistState {
   revision: number
   // Owner edits invalidate in-flight proposals. Unrelated job receipts do not.
   settingsRevision?: number
+  // Older ledgers with a cleared policy stay in confirmation mode.
+  automatic?: boolean
   policy: BotDelegationPolicy | null
   roles: SpecialistRole[]
   jobs: SpecialistJob[]
@@ -154,6 +156,8 @@ function validState(v: unknown): v is SpecialistState {
     !natural(v.revision) ||
     (v.settingsRevision !== undefined &&
       (!natural(v.settingsRevision) || v.settingsRevision > v.revision)) ||
+    (v.automatic !== undefined && typeof v.automatic !== 'boolean') ||
+    (v.automatic === true && v.policy !== null) ||
     (v.policy !== null && !isDelegationPolicy(v.policy)) ||
     !Array.isArray(v.roles) ||
     !v.roles.every(validRole) ||
@@ -248,7 +252,16 @@ export class SpecialistLedger {
     return id ? this.handoffs.get(id) : undefined
   }
   read(botId: string): SpecialistState {
-    return this.owners.get(botId) ?? { botId, revision: 0, policy: null, roles: [], jobs: [] }
+    return (
+      this.owners.get(botId) ?? {
+        botId,
+        revision: 0,
+        automatic: true,
+        policy: null,
+        roles: [],
+        jobs: [],
+      }
+    )
   }
 
   /** Only the small receipt write is serialized. A model response never holds this queue. */

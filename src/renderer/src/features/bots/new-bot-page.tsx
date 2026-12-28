@@ -22,7 +22,6 @@ import {
   type BotAvatar as BotAvatarSpec,
   type BotExampleId,
   type BotGrant,
-  type BotGrantLevel,
 } from '@shared/bots'
 import { Dropdown, Icon, Popover } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
@@ -65,12 +64,6 @@ import { AddGrantRow, GrantRow, GrantsCard } from './grant-rows'
 import './bot-pages.css'
 
 const DEFAULT_AVATAR: BotAvatarSpec = DEFAULT_BOT_AVATAR
-
-/** The level an example suggests for the resources added after it. */
-function exampleLevel(id: BotExampleId | null | undefined): BotGrantLevel {
-  const level = BOT_EXAMPLES.find((e) => e.id === id)?.scope.level
-  return level === 'read' ? 'read' : level === 'edit' ? 'write' : 'commands'
-}
 
 export default function NewBotPage({
   example,
@@ -132,7 +125,6 @@ export default function NewBotPage({
         if (!handleTouched) setHandle(slugifyBotHandle(source.slug))
       }
       if (!avatarTouched && !upload) setAvatar(DEFAULT_AVATAR)
-      setNewLevel(exampleLevel(null))
       setRole(source.body)
       markRoleEdited(false)
     },
@@ -143,7 +135,6 @@ export default function NewBotPage({
   })
   const limits = prefill?.limits ?? start?.limits ?? DEFAULT_BOT_LIMITS
   const [grants, setGrants] = useState<BotGrant[]>(prefill?.grants ?? [])
-  const [newLevel, setNewLevel] = useState<BotGrantLevel>(() => exampleLevel(start?.id))
   const [avatarOpen, setAvatarOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   // New session's default agent on the home host, on its own model, until the user picks another.
@@ -200,7 +191,6 @@ export default function NewBotPage({
           ? t('create.noAgent')
           : null
 
-  // An example suggests access only for future additions. Keep existing limits and grants.
   function applyExample(id: BotExampleId | null) {
     const spec = id ? BOT_EXAMPLES.find((e) => e.id === id) : undefined
     const nextIdentity = resolveExampleIdentity(
@@ -225,7 +215,6 @@ export default function NewBotPage({
     setHandle(nextIdentity.handle)
     setAvatar(nextIdentity.avatar)
     setRole(spec ? t(`examples.${spec.id}.role`) : '')
-    setNewLevel(exampleLevel(spec?.id))
   }
 
   const grantRow = ({ grant, index }: { grant: BotGrant; index: number }) => (
@@ -525,7 +514,6 @@ export default function NewBotPage({
                 targets={targets}
                 servers={servers}
                 tabs={['projects']}
-                level={newLevel}
                 label={t('grants.addProjects')}
                 onAdd={(added) => setGrants((all) => mergeGrants(all, added))}
               />

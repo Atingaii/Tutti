@@ -1221,12 +1221,12 @@ export function botChatCeiling(
 
 /** The level a chat runs at, never above its ceiling. */
 export function botChatLevel(
-  bot: Pick<Bot, 'chatLevel' | 'channels'>,
+  bot: Pick<Bot, 'chatLevel' | 'personalLevelOnly' | 'channels'>,
   chat: Pick<BotChat, 'level' | 'kind' | 'channel'> | null | undefined,
 ): BotGrantLevel {
   const ceiling = botChatCeiling(bot, chat)
-  const level =
-    chat?.level ?? (isBotOutsideChat(chat) ? ceiling : bot.chatLevel) ?? DEFAULT_BOT_CHAT_LEVEL
+  const pinned = chat?.kind === 'channel' && bot.personalLevelOnly ? undefined : bot.chatLevel
+  const level = chat?.level ?? (isBotOutsideChat(chat) ? ceiling : pinned) ?? DEFAULT_BOT_CHAT_LEVEL
   return LEVEL_RANK[level] <= LEVEL_RANK[ceiling] ? level : ceiling
 }
 
@@ -1269,7 +1269,7 @@ function botScopeLevelOfGrant(level: BotGrantLevel): PermissionScope['level'] {
  */
 export function resolveBotEmptyPermissionMode(params: {
   agentId: AgentId
-  bot: Pick<Bot, 'chatLevel' | 'channels'>
+  bot: Pick<Bot, 'chatLevel' | 'personalLevelOnly' | 'channels'>
   chat: Pick<BotChat, 'kind' | 'level' | 'channel'> | null | undefined
   choices: readonly { value: string }[]
   explicitMode?: string | null
@@ -1542,6 +1542,8 @@ export interface Bot {
   chats?: BotChat[]
   /** The level new chats start at; absent lets personal chats follow each agent's global default permission mode (or `DEFAULT_BOT_CHAT_LEVEL` when unset). */
   chatLevel?: BotGrantLevel
+  /** The in-app default does not change the permission level of a connected channel. */
+  personalLevelOnly?: true
   /** Which notifications it shows; absent means all of them. */
   notify?: BotNotify
   /** Hand-offs from other Bots and privacy; absent means the defaults. */

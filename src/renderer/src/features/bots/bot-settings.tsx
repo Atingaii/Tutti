@@ -16,6 +16,7 @@ import {
 } from 'react'
 import {
   Add01Icon,
+  ArrowDown01Icon,
   ArrowLeft01Icon,
   BubbleChatIcon,
   Cancel01Icon,
@@ -82,6 +83,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@renderer/components/ui/alert-dialog'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@renderer/components/ui/collapsible'
 import { toast } from '@renderer/components/ui/toast'
 import { minutesLabel, scheduleWords } from '@renderer/features/routines/model'
 import { Markdown } from '@renderer/features/session/markdown'
@@ -1213,150 +1219,155 @@ function CoordinationSection({
           />
         </PlainRow>
       </RowGroup>
-      {!unavailable && (
-        <GroupNote>
-          {t('coordination.cost')}
-          {settings.enabled && <span className="mt-1 block">{t('coordination.nextStep')}</span>}
-        </GroupNote>
-      )}
+      {!unavailable && settings.enabled && <GroupNote>{t('coordination.nextStep')}</GroupNote>}
       {bot.coordinationSupported && settings.enabled && (
-        <>
-          <RowGroup>
-            {(['maxSupplements', 'maxRework'] as const).map((key) => (
-              <PlainRow key={key} name={t(`coordination.${key}`)}>
-                <CoordinationCount
-                  label={t(`coordination.${key}`)}
-                  value={settings[key] ?? 2}
-                  disabled={unavailable}
-                  busy={saving}
-                  save={(n) => change({ [key]: n })}
-                />
-              </PlainRow>
-            ))}
-            {COORDINATION_OPTIONS.map((key) => {
-              const interval =
-                key === 'batchReports' ? 'batchMinutes' : key === 'briefs' ? 'briefMinutes' : null
-              return (
-                <Fragment key={key}>
-                  <PlainRow name={t(`coordination.${key}`)} line={t(`coordination.${key}Hint`)}>
-                    <SettingSwitch
-                      label={t(`coordination.${key}`)}
-                      checked={settings[key] ?? false}
-                      disabled={
-                        unavailable ||
-                        saving ||
-                        (key === 'independentReview' &&
-                          !settings[key] &&
-                          !supportsReview(settings.reviewer))
-                      }
-                      onChange={(on) => void change({ [key]: on })}
-                    />
-                  </PlainRow>
-                  {interval && settings[key] && (
-                    <PlainRow name={t(`coordination.${interval}`)}>
-                      <span inert={unavailable || saving}>
-                        <LevelMenu
-                          label={t(`coordination.${interval}`)}
-                          value={
-                            UPDATE_INTERVALS.find((n) => Number(n) === settings[interval]) ?? '0'
-                          }
-                          levels={UPDATE_INTERVALS}
-                          words={(n) =>
-                            n === '0'
-                              ? t(`coordination.${interval}Default`)
-                              : t(`coordination.interval.${n}`)
-                          }
-                          onChange={(n) => void change({ [interval]: Number(n) })}
-                        />
-                      </span>
-                    </PlainRow>
-                  )}
-                </Fragment>
-              )
-            })}
-            {(['executor', 'reviewer'] as const).map((role) => {
-              const assignment = settings[role]
-              const name = t(`coordination.${role}`)
-              const draft = choice?.role === role ? choice.agent : null
-              const value = draft ?? assignment
-              return (
-                <PlainRow
-                  key={role}
-                  name={name}
-                  line={role === 'reviewer' ? t('coordination.reviewerHint') : undefined}
-                >
-                  <span
-                    className="flex min-w-0 flex-wrap items-center justify-end gap-1"
-                    inert={unavailable || saving}
-                  >
-                    {value && (
-                      <AgentModelPicker
-                        hostId={home}
-                        owner={name}
-                        value={{
-                          agentId: value.agentId,
-                          model: value.model ?? null,
-                          effort: value.effort ?? null,
-                        }}
-                        onChange={(agent) => setChoice({ role, agent })}
-                        side="bottom"
-                        className="kbs-agent-field"
+        <Collapsible className="mt-2">
+          <CollapsibleTrigger className="group inline-flex cursor-pointer items-center gap-1 rounded-md py-1 text-small font-medium text-muted-foreground hover:text-foreground focus-ring">
+            {t('coordination.options')}
+            <span aria-hidden className="group-aria-expanded:rotate-180">
+              <Icon icon={ArrowDown01Icon} size={14} />
+            </span>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-1">
+            <RowGroup>
+              {(['maxSupplements', 'maxRework'] as const).map((key) => (
+                <PlainRow key={key} name={t(`coordination.${key}`)}>
+                  <CoordinationCount
+                    label={t(`coordination.${key}`)}
+                    value={settings[key] ?? 2}
+                    disabled={unavailable}
+                    busy={saving}
+                    save={(n) => change({ [key]: n })}
+                  />
+                </PlainRow>
+              ))}
+              {COORDINATION_OPTIONS.map((key) => {
+                const interval =
+                  key === 'batchReports' ? 'batchMinutes' : key === 'briefs' ? 'briefMinutes' : null
+                return (
+                  <Fragment key={key}>
+                    <PlainRow name={t(`coordination.${key}`)} line={t(`coordination.${key}Hint`)}>
+                      <SettingSwitch
+                        label={t(`coordination.${key}`)}
+                        checked={settings[key] ?? false}
+                        disabled={
+                          unavailable ||
+                          saving ||
+                          (key === 'independentReview' &&
+                            !settings[key] &&
+                            !supportsReview(settings.reviewer))
+                        }
+                        onChange={(on) => void change({ [key]: on })}
                       />
+                    </PlainRow>
+                    {interval && settings[key] && (
+                      <PlainRow name={t(`coordination.${interval}`)}>
+                        <span inert={unavailable || saving}>
+                          <LevelMenu
+                            label={t(`coordination.${interval}`)}
+                            value={
+                              UPDATE_INTERVALS.find((n) => Number(n) === settings[interval]) ?? '0'
+                            }
+                            levels={UPDATE_INTERVALS}
+                            words={(n) =>
+                              n === '0'
+                                ? t(`coordination.${interval}Default`)
+                                : t(`coordination.interval.${n}`)
+                            }
+                            onChange={(n) => void change({ [interval]: Number(n) })}
+                          />
+                        </span>
+                      </PlainRow>
                     )}
-                    {draft ? (
-                      <>
+                  </Fragment>
+                )
+              })}
+              {(['executor', 'reviewer'] as const).map((role) => {
+                const assignment = settings[role]
+                const name = t(`coordination.${role}`)
+                const draft = choice?.role === role ? choice.agent : null
+                const value = draft ?? assignment
+                return (
+                  <PlainRow
+                    key={role}
+                    name={name}
+                    line={role === 'reviewer' ? t('coordination.reviewerHint') : undefined}
+                  >
+                    <span
+                      className="flex min-w-0 flex-wrap items-center justify-end gap-1"
+                      inert={unavailable || saving}
+                    >
+                      {value && (
+                        <AgentModelPicker
+                          hostId={home}
+                          owner={name}
+                          value={{
+                            agentId: value.agentId,
+                            model: value.model ?? null,
+                            effort: value.effort ?? null,
+                          }}
+                          onChange={(agent) => setChoice({ role, agent })}
+                          side="bottom"
+                          className="kbs-agent-field"
+                        />
+                      )}
+                      {draft ? (
+                        <>
+                          <SetButton
+                            size="sm"
+                            disabled={role === 'reviewer' && !supportsReview(draft)}
+                            onClick={() =>
+                              void change({
+                                [role]: {
+                                  agentId: draft.agentId,
+                                  model: draft.model ?? undefined,
+                                  effort: draft.effort ?? undefined,
+                                },
+                              })
+                            }
+                          >
+                            {t('items.save')}
+                          </SetButton>
+                          <SetButton size="sm" variant="ghost" onClick={() => setChoice(null)}>
+                            {t('work.cancel')}
+                          </SetButton>
+                        </>
+                      ) : assignment ? (
                         <SetButton
                           size="sm"
-                          disabled={role === 'reviewer' && !supportsReview(draft)}
+                          variant="ghost"
+                          disabled={role === 'reviewer' && settings.independentReview}
+                          onClick={() => void change({ [role]: undefined })}
+                        >
+                          {t('coordination.reset')}
+                        </SetButton>
+                      ) : (
+                        <SetButton
+                          size="sm"
                           onClick={() =>
-                            void change({
-                              [role]: {
-                                agentId: draft.agentId,
-                                model: draft.model ?? undefined,
-                                effort: draft.effort ?? undefined,
+                            setChoice({
+                              role,
+                              agent: {
+                                agentId: bot.agentId,
+                                model: bot.model,
+                                effort: bot.effort ?? null,
                               },
                             })
                           }
                         >
-                          {t('items.save')}
+                          {t('coordination.choose')}
                         </SetButton>
-                        <SetButton size="sm" variant="ghost" onClick={() => setChoice(null)}>
-                          {t('work.cancel')}
-                        </SetButton>
-                      </>
-                    ) : assignment ? (
-                      <SetButton
-                        size="sm"
-                        variant="ghost"
-                        disabled={role === 'reviewer' && settings.independentReview}
-                        onClick={() => void change({ [role]: undefined })}
-                      >
-                        {t('coordination.reset')}
-                      </SetButton>
-                    ) : (
-                      <SetButton
-                        size="sm"
-                        onClick={() =>
-                          setChoice({
-                            role,
-                            agent: {
-                              agentId: bot.agentId,
-                              model: bot.model,
-                              effort: bot.effort ?? null,
-                            },
-                          })
-                        }
-                      >
-                        {t('coordination.choose')}
-                      </SetButton>
-                    )}
-                  </span>
-                </PlainRow>
-              )
-            })}
-          </RowGroup>
-          <GroupNote>{t('coordination.note')}</GroupNote>
-        </>
+                      )}
+                    </span>
+                  </PlainRow>
+                )
+              })}
+            </RowGroup>
+            <GroupNote>
+              {t('coordination.cost')} {t('coordination.note')}
+            </GroupNote>
+          </CollapsibleContent>
+        </Collapsible>
       )}
       {bot.delegation && <BotDelegation key={bot.id} bot={bot} view={bot.delegation} home={home} />}
     </section>

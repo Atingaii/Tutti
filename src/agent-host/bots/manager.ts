@@ -1917,6 +1917,15 @@ export class BotManager {
           this.workspaceBaseLevel(bot, sessionId) === 'read'
         return { input, scope, readOnly }
       },
+      defaultModel: (bot) => {
+        const agentId = harnessOf(bot.agentId) === 'codex' ? bot.agentId : 'codex'
+        const options = this.deps.agentOptions?.(agentId)
+        const option = options?.config.find((o) => o.category === 'model')
+        if (!option || option.type !== 'select') return
+        const model = (agentId === bot.agentId ? bot.model : null) ?? option.value
+        if (typeof model === 'string' && model && option.choices?.some((c) => c.value === model))
+          return { agentId, model }
+      },
       model: (agentId, model) => {
         assertBotAgentUsable(agentId, this.deps.agents(), this.deps.settings())
         const option = this.deps.agentOptions?.(agentId)?.config.find((o) => o.category === 'model')
@@ -2012,6 +2021,8 @@ export class BotManager {
     const result = this.specialists.view(botId)
     if (!result) throw new HostError('unavailable', 'Specialists unavailable.')
     return {
+      automatic: result.automatic,
+      automaticModel: result.automaticModel,
       policy: result.policy,
       roles: result.roles,
       active: result.active,
@@ -6215,9 +6226,12 @@ export class BotManager {
       paused: false,
       mainSessionId: null,
       chats: [],
+      ...(!specialist ? { coordination: { enabled: true } } : {}),
       ...(draft.chatLevel && isBotGrantLevel(draft.chatLevel)
         ? { chatLevel: draft.chatLevel }
-        : {}),
+        : !specialist && createdBy.kind === 'user'
+          ? { chatLevel: 'full' as const, personalLevelOnly: true as const }
+          : {}),
       ...(draft.showWorkInProjects === true ? { showWorkInProjects: true } : {}),
       ...(roleMarkdown ? { roleChangedAt: now } : {}),
       createdBy,
@@ -6316,7 +6330,7 @@ export class BotManager {
 
     const next: Bot = { ...current }
     if (changes.coordination !== undefined) {
-      if (changes.coordination === null) delete next.coordination
+      if (changes.coordination === null) next.coordination = { enabled: false }
       else {
         const policy = parseBotCoordination(changes.coordination)
         if (!policy) throw invalidParams('Invalid Bot coordination options.')
@@ -6339,6 +6353,7 @@ export class BotManager {
       if (changes.model !== undefined) next.model = changes.model
       if (changes.effort !== undefined) next.effort = changes.effort
     }
+    if (changes.chatLevel !== undefined) delete next.personalLevelOnly
     if (changes.chatLevel === null) delete next.chatLevel
     else if (changes.chatLevel !== undefined) next.chatLevel = changes.chatLevel
     if (nextGrants !== null) next.grants = nextGrants
@@ -6668,6 +6683,9 @@ export class BotManager {
         limits,
         updatedAt: now,
       }
+      if (item.chatLevel === 'full' && item.personalLevelOnly === true)
+        next.personalLevelOnly = true
+      else delete next.personalLevelOnly
       if (item.chatLevel !== undefined && isBotGrantLevel(item.chatLevel)) {
         next.chatLevel = item.chatLevel
       } else if (item.chatLevel === undefined) {
@@ -6791,7 +6809,11 @@ export class BotManager {
       paused: false,
       mainSessionId: null,
       chats: [],
+      coordination: { enabled: true },
       ...(item.chatLevel && isBotGrantLevel(item.chatLevel) ? { chatLevel: item.chatLevel } : {}),
+      ...(item.chatLevel === 'full' && item.personalLevelOnly === true
+        ? { personalLevelOnly: true }
+        : {}),
       ...(notify && Object.values(notify).includes(false) ? { notify } : {}),
       ...(collab && !isDefaultBotCollab(collab) ? { collab } : {}),
       ...(item.showWorkInProjects === true ? { showWorkInProjects: true } : {}),
@@ -10663,6 +10685,21 @@ export class BotManager {
     return { ...bot, chats: chats.filter((chat) => !drop.has(chat.id)) }
   }
 
+  /** A room invitation is scoped to this conversation, independently of task review. */
+  roomMembers(sessionId: string) {
+    const id = this.botIdOfChat(sessionId)
+    const bot = id && this.bots.get(id)
+    const room = bot && this.openChatOf(bot, sessionId)?.room
+    if (!room) return null
+    this.memberCaller(sessionId)
+    return room.members.map(({ botId, hostId }) => {
+      const local = hostId === null && this.bots.get(botId)
+      return local && this.canSeeBot(sessionId, botId)
+        ? { botId, hostId, name: local.name, handle: local.handle }
+        : { botId, hostId }
+    })
+  }
+
   private memberCaller(sessionId: string) {
     const id = this.botIdOfChat(sessionId)
     const bot = id ? this.bots.get(id) : undefined
@@ -10676,20 +10713,20 @@ export class BotManager {
       !scope ||
       !turn ||
       turn.sessionId !== sessionId ||
-      !this.coordination(sessionId) ||
+      (!chat.room && !this.coordination(sessionId)) ||
       !this.globalSettings().allowAgentHandoff ||
       this.isSpecialist(bot.id)
     )
       throw new HostError(
         'forbidden',
-        'A current personal owner instruction and handoff permission are required.',
+        'Ask the room chair or a personal coordinator directly. Bot handoffs must be enabled.',
       )
     const validate = () => {
       if (
         this.ownerContextScope(sessionId) !== scope ||
         !this.globalSettings().allowAgentHandoff ||
         this.deps.sessions.ownerInput?.(sessionId)?.messageId !== turn.messageId ||
-        !this.coordination(sessionId)
+        (!chat.room && !this.coordination(sessionId))
       )
         throw new HostError('conflict', 'The owner instruction or its access changed.')
     }
@@ -10735,6 +10772,7 @@ export class BotManager {
     const { validate, chat } = this.memberCaller(sessionId)
     if (!hostId || hostId.length > 256 || /[\s\p{Cc}]/u.test(hostId))
       throw invalidParams('Select a computer first.')
+    if (chat.room && !chat.room.members.some((m) => m.hostId === hostId)) return []
     const answer = await this.callRemote({ kind: 'peer', hostId, action: { kind: 'directory' } })
     validate()
     if (!answer.ok) throw new HostError('unavailable', answer.message)
@@ -12330,7 +12368,7 @@ export class BotManager {
     if (origin === null) return null
     const rest = room - estimatedTokens(origin)
     const handoff = chat?.room
-      ? 'Chair this room. Only address invited members for relevant work. Membership grants no access. Room data: ' +
+      ? 'Chair this room. Use handoff_to_bot for invited members only. Pass bot=botId and text. For remote members include the exact hostId, also accepted by list_bots for names. Omit requestId for a new job. Wait for replies here. No specialist setup is needed. Membership grants no access. Room data: ' +
         JSON.stringify({
           chatId: chat.id,
           title: chat.title,

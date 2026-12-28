@@ -22,7 +22,10 @@ export interface ItemEvent {
   proofIds?: string[]
 }
 
-export interface StoredItem extends Omit<BotItem, 'automatic' | 'suggestions' | 'sources'> {
+export interface StoredItem extends Omit<
+  BotItem,
+  'automatic' | 'suggestions' | 'sources' | 'activity'
+> {
   events: ItemEvent[]
   checkpoint?: { from: number; through: number; events: ItemEvent[] }
   readRevision: number
@@ -85,9 +88,11 @@ function validEvent(event: ItemEvent, item: StoredItem): boolean {
   return (
     item.requestIds.includes(event.requestId) &&
     Number.isSafeInteger(event.revision) &&
+    event.revision > 0 &&
     event.revision <= item.revision &&
     Number.isSafeInteger(event.at) &&
     Number.isSafeInteger(event.round) &&
+    event.round >= 0 &&
     (event.proofIds === undefined || strings(event.proofIds)) &&
     (event.source === undefined ||
       (item.sessionIds.includes(event.source.sessionId) &&
@@ -121,6 +126,23 @@ function validDecision(decision: BotItemDecision, item: StoredItem): boolean {
   )
 }
 
+function validCheckpoint(item: StoredItem): boolean {
+  const { checkpoint } = item
+  if (checkpoint === undefined) return true
+  const { from, through, events } = checkpoint
+  return (
+    Number.isSafeInteger(from) &&
+    Number.isSafeInteger(through) &&
+    from > 0 &&
+    from <= through &&
+    through <= item.revision &&
+    Array.isArray(events) &&
+    events.every(
+      (event) => validEvent(event, item) && event.revision >= from && event.revision <= through,
+    )
+  )
+}
+
 function validItem(item: StoredItem): boolean {
   return (
     !!parseBotItemAction({ kind: 'create', title: item.title }) &&
@@ -129,19 +151,19 @@ function validItem(item: StoredItem): boolean {
     Number.isSafeInteger(item.updatedAt) &&
     typeof item.archived === 'boolean' &&
     Number.isSafeInteger(item.readRevision) &&
+    item.readRevision >= 0 &&
+    item.readRevision <= item.revision &&
     (item.lastBriefAt === undefined || Number.isSafeInteger(item.lastBriefAt)) &&
     strings(item.sessionIds) &&
     item.sessionIds.length > 0 &&
+    new Set(item.sessionIds).size === item.sessionIds.length &&
     strings(item.requestIds) &&
+    new Set(item.requestIds).size === item.requestIds.length &&
     strings(item.ignored) &&
     strings(item.detached) &&
     Array.isArray(item.events) &&
     item.events.every((event) => validEvent(event, item)) &&
-    (!item.checkpoint ||
-      (Number.isSafeInteger(item.checkpoint.from) &&
-        Number.isSafeInteger(item.checkpoint.through) &&
-        item.checkpoint.through <= item.revision &&
-        item.checkpoint.events.every((event) => validEvent(event, item)))) &&
+    validCheckpoint(item) &&
     Object.entries(item.manual).every(
       ([key, value]) => BOT_BRIEF_SECTIONS.some((s) => s === key) && typeof value === 'string',
     ) &&
@@ -166,7 +188,7 @@ export class ItemStore {
 
   async loadState(
     botId: string,
-    writing = false,
+    requireOwner = false,
   ): Promise<{ items: StoredItem[]; conversations: ItemConversation[] }> {
     let text: string
     try {
@@ -190,13 +212,15 @@ export class ItemStore {
       data.version !== 1 ||
       !Array.isArray(items) ||
       !items.every(validItem) ||
+      new Set(items.map((item) => item.id)).size !== items.length ||
       !Array.isArray(conversations) ||
-      !conversations.every(validConversation)
+      !conversations.every(validConversation) ||
+      new Set(conversations.map((chat) => chat.sessionId)).size !== conversations.length
     ) {
       throw new Error('Cannot read Bot items')
     }
     if (data.botId !== botId) {
-      if (writing) throw new Error('Bot items unavailable')
+      if (requireOwner) throw new Error('Bot items unavailable')
       return { items: [], conversations: [] }
     }
     return { items, conversations }

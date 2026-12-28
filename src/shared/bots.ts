@@ -1583,6 +1583,8 @@ export interface BotReturnChanges {
 export interface BotView extends Bot {
   delegation?: BotDelegationView
   coordinationSupported?: true
+  /** v2 adds displayed-brief receipts and owner-requested reviews with the Bot's model. */
+  coordinationVersion?: 2
   roleMarkdown: string
   /** ROLE.md 磁盘内容的 SHA-256 十六进制哈希，供客户端与工具写回时进行冲突保护。 */
   roleHash?: string
@@ -1751,19 +1753,21 @@ export interface BotChanges {
 }
 
 /** Lifecycle status of a single Bot dispatch / offline pending request. */
-export type BotRequestStatus =
-  | 'received'
-  | 'queued'
-  | 'waiting_host'
-  | 'running'
-  | 'waiting_user'
+export const BOT_REQUEST_STATUSES = [
+  'received',
+  'queued',
+  'waiting_host',
+  'running',
+  'waiting_user',
   /** Waited too long for the user's answer: its slot was given up, its card is still open. */
-  | 'approval_timeout'
-  | 'paused'
-  | 'delivered'
-  | 'failed'
-  | 'cancelled'
-  | 'expired'
+  'approval_timeout',
+  'paused',
+  'delivered',
+  'failed',
+  'cancelled',
+  'expired',
+] as const
+export type BotRequestStatus = (typeof BOT_REQUEST_STATUSES)[number]
 
 /** How long work may wait for the user's answer before it gives its slot up. */
 export const BOT_APPROVAL_RELEASE_MS = 30 * 60_000

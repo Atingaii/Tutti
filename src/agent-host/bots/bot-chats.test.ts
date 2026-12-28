@@ -2722,6 +2722,44 @@ describe('BotManager chats', () => {
     })
   })
 
+  it('fills missing coordination defaults without replacing saved limits or disabled features', async () => {
+    const manager = h.makeManager()
+    const bot = await manager.create({ name: 'Chief', handle: 'chief', agentId: 'codex' })
+    const defaults = {
+      enabled: true,
+      batchReports: true,
+      releaseApproval: true,
+      briefs: true,
+      semanticSearch: true,
+    }
+    expect(bot.coordination).toMatchObject(defaults)
+    expect(bot.coordination?.independentReview).toBeFalsy()
+    expect(bot.coordination?.reviewer).toBeUndefined()
+    await manager.dispose()
+
+    const file = path.join(tmpDir, 'bots', bot.id, 'bot.json')
+    const legacy = JSON.parse(await readFile(file, 'utf8'))
+    const saved = {
+      enabled: true,
+      batchReports: false,
+      briefMinutes: 30,
+      maxRework: 0,
+      reviewer: { agentId: 'codex', model: 'custom' },
+    }
+    legacy.coordination = saved
+    await writeFile(file, JSON.stringify(legacy))
+    const restored = h.makeManager()
+    const current = await restored.get(bot.id)
+    expect(current.coordination).toMatchObject({ ...defaults, ...saved })
+    await restored.update(bot.id, { coordination: { ...current.coordination, enabled: false } })
+    await restored.dispose()
+    const reopened = h.makeManager()
+    const off = await reopened.get(bot.id)
+    expect(off.coordination).toMatchObject({ ...saved, enabled: false })
+    await reopened.update(bot.id, { coordination: { ...off.coordination, enabled: true } })
+    expect((await reopened.get(bot.id)).coordination).toMatchObject({ ...defaults, ...saved })
+  })
+
   it('defaults personal Bot permissions without overriding explicit limits when restored', async () => {
     const manager = h.makeManager()
     const bot = await manager.create({ name: 'Chief', handle: 'chief', agentId: 'codex' })
@@ -2749,7 +2787,7 @@ describe('BotManager chats', () => {
     expect(upgraded).toMatchObject({
       chatLevel: 'full',
       personalLevelOnly: true,
-      coordination: { enabled: true },
+      coordination: { enabled: true, batchReports: true, releaseApproval: true, briefs: true },
     })
     expect(restored.chatLevel(bot.id, chat.sessionId)).toBe('full')
     expect(botChatLevel(upgraded, { kind: 'user', level: 'read' })).toBe('read')

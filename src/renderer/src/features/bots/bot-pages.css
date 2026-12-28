@@ -865,6 +865,26 @@
     scroll-margin-top: 88px;
   }
 }
+/* Let the hint wrap below the title and its compact control on a narrow screen. */
+@container ui-as-main (max-width: 600px) {
+  [data-bot-coordination] > .ui-sg-card > .k-row > .ui-sg-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+  }
+  [data-bot-coordination] .ui-sg-label {
+    display: contents;
+  }
+  [data-bot-coordination] .ui-sg-label small {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  [data-bot-coordination] .ui-sg-control {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
 .kbs-agent-field .ui-mdpc__trigger {
   box-shadow: inset 0 0 0 var(--hairline) var(--line);
 }

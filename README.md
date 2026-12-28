@@ -95,17 +95,17 @@ To schedule work, choose a Bot in **Routines**. Under **Working folder**, use th
 
 ## Ask a Bot to check a delivery
 
-In a personal Bot’s **Tasks** tab, select **Task coordination** to go to the switch. It starts on unless you turned it off. If the option is unavailable, update the Bot’s home computer. Under **Review and reporting options**, type a limit from 0 to 10 for evidence requests or rework. You can also use the plus and minus buttons or the arrow keys. In the personal chat, try asking for two checks and a follow-up that needs both.
+Task coordination is on by default for personal Bots. In the main chat, describe the result and say what must wait. For example, try this before a release.
 
-> Keep this work under “Client setup”. Test the new installer and the old pairing flow separately. Keep the test results for this version. Only draft the release notes once both checks pass. Do not merge or publish.
+> Keep this work under “Client setup”. Test a fresh installation and an upgrade separately. Save the logs for this version. Draft release notes when both checks pass. Leave merging and publishing to me.
 
-Open **Tasks** to see what the worker delivered and which checks passed. With one check missing, the draft waits. Ask for evidence in the same session or send a failed check back for repair. After a change, check the new version again. A result from another computer counts only for the matching version. The Bot needs a completed check it can verify, such as a single-file Vitest, Node or pytest run, or a numbered document excerpt. Unavailable evidence stays unverified.
+Open **Tasks** to see the results. The Bot can ask the same worker for missing evidence or send a failed check back for repair, twice each by default. A new version needs fresh proof. A skipped test, an unsupported check or a result from another version leaves the draft waiting. You can request a separate read-only review for a supported local task. That starts another agent session and can use more tokens.
 
-Use the work record to link related requests, correct a decision or read the original message. Optional review can start a separate read-only session. Turning coordination off keeps the record and pauses work waiting for acceptance. Turn it back on to continue or cancel the waiting task. Ordinary conversations and tasks without acceptance criteria keep their existing behavior.
+Routine reports from a batch can wait up to 15 minutes for other results. Approvals and blockers surface separately. On supported Codex chats, the computer tracks the batch while the Bot waits. If a restart leaves a submission uncertain, check the work record before retrying. Tutti will not automatically repeat that submission.
 
-When you group routine updates, you can set how long to wait for the rest of a batch. Approvals and blockers stay separate. If you enable return briefs, you can space them out. The next brief includes changes since the last one. No changes means no brief.
+Open **Tasks → Work items** to pick up where you left off. The Bot’s home computer keeps the brief, linked tasks, decisions and your notes. Reopen an item to see what changed, expand its progress log or correct a decision. You can retrieve the original message while its chat is available to you. Saving an item does not turn its contents into long-term memory.
 
-In a personal Bot chat with Codex and **Group routine updates** enabled, ask the Bot to call `wait_for_bot_work` once after it assigns the work and links the checks. Once Codex confirms the wait, the computer tracks the batch without polling the model. A result that needs attention, a deadline or your next message can resume the chat. If a restart leaves a submission uncertain, check the work record before asking for a new run. Tutti won't automatically repeat that submission.
+**Task coordination** in **Tasks** takes you to the switch. Turning it off keeps the record and pauses work waiting for acceptance. Turn it on to continue, or cancel the waiting task. Earlier custom rules stay in effect until you choose **Use recommended settings**. This leaves resource grants and specialist permissions intact.
 
 ### Return to your daily Bot
 

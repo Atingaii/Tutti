@@ -1,4 +1,4 @@
-import { isAgentId, type AgentId } from './agents'
+import { harnessOf, isAgentId, type AgentId } from './agents'
 
 export interface BotAssignment {
   agentId: AgentId
@@ -22,6 +22,36 @@ export interface BotCoordination {
   semanticSearch?: boolean
   executor?: BotAssignment
   reviewer?: BotAssignment
+}
+
+export const DEFAULT_BOT_COORDINATION = {
+  enabled: true,
+  maxRework: 2,
+  maxSupplements: 2,
+  batchReports: true,
+  batchMinutes: 15,
+  independentReview: false,
+  releaseApproval: true,
+  briefs: true,
+  briefMinutes: 0,
+  semanticSearch: true,
+} as const satisfies BotCoordination
+
+/** Only fill missing preferences. A saved false, zero or model survives an upgrade. */
+export function coordinationDefaults(saved?: BotCoordination): BotCoordination {
+  return saved?.enabled === false ? saved : { ...DEFAULT_BOT_COORDINATION, ...saved }
+}
+
+export function hasCoordinationOverrides(saved: BotCoordination): boolean {
+  const defaults: BotCoordination = DEFAULT_BOT_COORDINATION
+  const keys = Object.keys(saved) as (keyof BotCoordination)[]
+  return keys.some(
+    (key) => key !== 'enabled' && saved[key] !== undefined && saved[key] !== defaults[key],
+  )
+}
+
+export function supportsReadOnlyReview(agentId: AgentId): boolean {
+  return ['codex', 'deepseek'].includes(harnessOf(agentId))
 }
 
 export type BotEvidence = {
@@ -64,7 +94,14 @@ export interface BotCriterion {
   reason?: string
 }
 
-export type BotReviewState = 'pending' | 'reviewing' | 'needs_rework' | 'blocked' | 'passed'
+export const BOT_REVIEW_STATES = [
+  'pending',
+  'reviewing',
+  'needs_rework',
+  'blocked',
+  'passed',
+] as const
+export type BotReviewState = (typeof BOT_REVIEW_STATES)[number]
 export interface BotRound {
   revision: number
   state: BotReviewState

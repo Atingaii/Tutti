@@ -57,6 +57,7 @@ import {
   withProof,
 } from './review'
 import {
+  coordinationDefaults,
   parseBotCoordination,
   parseBotRequirements,
   type BotCoordination,
@@ -369,6 +370,7 @@ import {
 } from './delivery'
 import { collectAvatarFiles, hasAvatarFiles, restoreMovedAvatar } from './avatar-transfer'
 import { botExportName, botExportZip } from './export'
+import { BotRecoveryError } from './recovery-files'
 import {
   BOT_ID_RE,
   BotRoleConflictError,
@@ -1760,6 +1762,7 @@ export class BotManager {
   private readonly suppressedDeliveries = new Set<string>()
   private remoteEventsNeeded = false
   private readonly peerLinks = new Map<string, { ready: Promise<void>; finish: () => void }>()
+  private loading?: Promise<void>
   private loaded = false
   /** Serializes atomic writes to bots-requests.json and bots-handoffs.json to prevent .tmp races. */
   private requestsWrite: Promise<void> = Promise.resolve()
@@ -2037,9 +2040,28 @@ export class BotManager {
     return job ? Math.min(job.minutes, configured ?? job.minutes) : configured
   }
 
+  /** Keep ordinary sessions available if the Bot ledgers need repair.
+   * Bot calls still go through load() and surface the original recovery error. */
+  async start(): Promise<void> {
+    try {
+      await this.load()
+    } catch (error) {
+      if (!(error instanceof BotRecoveryError)) throw error
+      this.deps.log('error', error.message)
+    }
+  }
+
   /** Loads persisted Bots, dispatch ledger, in-flight handoffs, and external channel adapters. */
   async load(): Promise<void> {
     if (this.loaded || this.disposed) return
+    return (this.loading ??= this.restoreFromDisk().catch((error: unknown) => {
+      // Once a ledger has failed, all callers must see the same recovery error.
+      if (!(error instanceof BotRecoveryError)) this.loading = undefined
+      throw error
+    }))
+  }
+
+  private async restoreFromDisk(): Promise<void> {
     const [storedBots, ledger, handoffLedger, runtime] = await Promise.all([
       this.storage.loadAllBots(),
       this.storage.loadRequestLedger(),
@@ -2057,7 +2079,8 @@ export class BotManager {
     for (const item of storedBots) {
       this.bots.set(item.bot.id, item.bot)
       this.roles.set(item.bot.id, item.roleSnapshot)
-      if (item.bot.coordination?.enabled) {
+      // Turning off coordination suspends work, but keeps the owner's saved references.
+      if (item.bot.coordination) {
         await this.journals
           .refresh(item.bot.id)
           .catch(() => this.deps.log('warn', 'Could not read linked Bot work.'))
@@ -5627,6 +5650,7 @@ export class BotManager {
       grantAsks,
       ...legacyView(currentBot),
       coordinationSupported: true,
+      coordinationVersion: 2,
       ...(currentBot.specialistOf ? {} : { delegation: this.specialists.view(currentBot.id) }),
       roleMarkdown: roleSnapshot?.markdown ?? '',
       roleHash: roleSnapshot?.hash ?? hashRoleMarkdown(''),
@@ -6222,7 +6246,7 @@ export class BotManager {
       paused: false,
       mainSessionId: null,
       chats: [],
-      ...(!specialist ? { coordination: { enabled: true } } : {}),
+      ...(!specialist ? { coordination: coordinationDefaults() } : {}),
       ...(draft.chatLevel && isBotGrantLevel(draft.chatLevel)
         ? { chatLevel: draft.chatLevel }
         : !specialist && createdBy.kind === 'user'
@@ -6330,7 +6354,7 @@ export class BotManager {
       else {
         const policy = parseBotCoordination(changes.coordination)
         if (!policy) throw invalidParams('Invalid Bot coordination options.')
-        next.coordination = policy
+        next.coordination = coordinationDefaults(policy)
       }
     }
     if (changes.name !== undefined) next.name = changes.name.trim()
@@ -6805,7 +6829,7 @@ export class BotManager {
       paused: false,
       mainSessionId: null,
       chats: [],
-      coordination: { enabled: true },
+      coordination: coordinationDefaults(),
       ...(item.chatLevel === undefined
         ? DEFAULT_PERSONAL_BOT_ACCESS
         : isBotGrantLevel(item.chatLevel)

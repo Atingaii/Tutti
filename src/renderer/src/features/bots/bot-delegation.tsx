@@ -21,6 +21,7 @@ import {
   AlertDialogTitle,
 } from '@renderer/components/ui/alert-dialog'
 import { Badge } from '@renderer/components/ui/badge'
+import { RowText } from '@renderer/features/settings/rows'
 import { Button } from '@renderer/components/ui/button'
 import {
   Collapsible,
@@ -139,33 +140,35 @@ export function BotDelegation({
   }
 
   return (
-    <Collapsible className="mt-3 rounded-xl border border-border bg-card">
-      <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-control hover:bg-accent focus-ring">
-        <span className="grid min-w-0 flex-1 gap-1">
-          <span className="font-medium">{t('title')}</span>
-          <span className="text-small font-normal text-muted-foreground">{t('summary')}</span>
-        </span>
-        <Badge variant={granted && available ? 'info' : 'neutral'}>{t(status)}</Badge>
-        <span aria-hidden className="shrink-0 text-muted-foreground group-aria-expanded:rotate-180">
-          <Icon icon={ArrowDown01Icon} size={14} />
+    <Collapsible className="k-row">
+      <CollapsibleTrigger className="ui-sg-row group w-full cursor-pointer rounded-lg text-left hover:bg-accent focus-ring">
+        <RowText
+          name={t('title')}
+          description={t(available ? 'summary' : 'requiresCoordination')}
+        />
+        <span className="ui-sg-control">
+          <Badge variant={granted && available ? 'info' : 'neutral'}>{t(status)}</Badge>
+          <span
+            aria-hidden
+            className="shrink-0 text-muted-foreground group-aria-expanded:rotate-180"
+          >
+            <Icon icon={ArrowDown01Icon} size={14} />
+          </span>
         </span>
       </CollapsibleTrigger>
       <CollapsibleContent
         keepMounted
-        className="min-w-0 px-3 pb-3 pt-1 text-control"
+        className="min-w-0 px-4 pb-4 pt-1 text-control"
         aria-busy={request.kind === 'pending'}
       >
-        <p className="text-small">{t('example')}</p>
-        <p className="mt-2 text-small text-muted-foreground">{t('scope')}</p>
-        {!available && (
-          <p className="mt-1 text-small text-muted-foreground">{t('requiresCoordination')}</p>
-        )}
+        <p className="text-small text-muted-foreground">
+          {t('scope')} {t('sandbox')}
+        </p>
         {available && automatic && (
           <p className="mt-1 break-words text-small text-muted-foreground">
             {automaticModel ? t('automaticHint', { model: automaticModel.model }) : t('needsModel')}
           </p>
         )}
-        <p className="mt-1 text-small text-muted-foreground">{t('sandbox')}</p>
         {offline && (
           <p className="mt-3 text-small text-muted-foreground" role="status">
             {t('offline')}

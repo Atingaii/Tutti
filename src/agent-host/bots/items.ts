@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises'
 import {
   parseBotItemAction,
   parseBotItemDispatchRef,
+  type BotItem,
   type BotItemAction,
   type BotItemDecision,
   type BotItemDispatchRef,
@@ -13,11 +14,11 @@ import {
   type BotItemResult,
   type BotItemTurn,
 } from '@shared/bot-items'
+import { effective, taskKey } from '@shared/bot-item-brief'
 import type { BotRequest } from '@shared/bots'
 import {
   activeDuring,
   blocked,
-  effective,
   history,
   project,
   rank,
@@ -25,7 +26,6 @@ import {
   reference,
   sourceRefs,
   stage,
-  taskKey,
   turnQueries,
   type Candidate,
   type RecallMatch,
@@ -356,9 +356,22 @@ async function decide(
   return affectedRequestIds
 }
 
-function changeBrief({ item, requests }: Candidate, ctx: BotItemContext): string | undefined {
-  if (!ctx.briefs || !ctx.user || item.readRevision >= item.revision) return
-  const now = Date.now()
+function acknowledge(item: StoredItem, through: number) {
+  if (through > item.revision) throw new Error('Invalid item revision')
+  if (through <= item.readRevision) return
+  item.readRevision = through
+  // An older window must not start a cooldown for a newer, unseen change.
+  if (through === item.revision) item.lastBriefAt = Date.now()
+  else delete item.lastBriefAt
+}
+
+function changeBrief(
+  item: StoredItem,
+  brief: BotItem,
+  ctx: BotItemContext,
+  now: number,
+): Pick<BotItemResult, 'brief' | 'briefChanges'> | undefined {
+  if (item.readRevision >= item.revision) return
   if (
     ctx.briefMinutes &&
     item.lastBriefAt !== undefined &&
@@ -366,23 +379,34 @@ function changeBrief({ item, requests }: Candidate, ctx: BotItemContext): string
     now - item.lastBriefAt < ctx.briefMinutes * 60_000
   )
     return
-  const changes = history(item)
+  const events = history(item)
     .filter((e) => e.revision > item.readRevision)
-    .map((e) => e.requestId + ' ' + e.status)
-  for (const decision of item.decisions) {
-    if (
-      decision.revision > item.readRevision &&
-      (effective(decision, Date.now()) ||
-        decision.state === 'revoked' ||
-        decision.state === 'pending')
+    .slice(-8)
+  const decisions = item.decisions
+    .filter(
+      (d) =>
+        d.revision > item.readRevision &&
+        (effective(d, now) || d.state === 'revoked' || d.state === 'pending'),
     )
-      changes.push(decision.state + ' ' + decision.text)
-  }
+    .slice(-8)
+  const changes = [
+    ...events.map(({ requestId, status, revision }) => ({
+      requestId,
+      revision,
+      text: requestId + ' ' + status,
+    })),
+    ...decisions.map(({ id, state, text, revision }) => ({
+      decisionId: id,
+      revision,
+      text: state + ' ' + text,
+    })),
+  ]
+    .sort((a, b) => a.revision - b.revision)
+    .slice(-8)
   if (!changes.length) return
-  const brief = project(item, requests, Date.now())
   const text = [
     brief.automatic.latest,
-    ...changes.slice(-8),
+    ...changes.map((entry) => entry.text),
     brief.automatic.questions,
     brief.manual.next || brief.automatic.next,
   ]
@@ -393,9 +417,13 @@ function changeBrief({ item, requests }: Candidate, ctx: BotItemContext): string
     estimatedTokens(text) > Math.min(ctx.remainingTokens ?? Infinity, ctx.windowTokens ?? Infinity)
   )
     return
-  item.readRevision = item.revision
-  item.lastBriefAt = now
-  return text
+  const requestIds = new Set<string>()
+  const decisionIds: string[] = []
+  for (const change of changes) {
+    if ('requestId' in change) requestIds.add(change.requestId)
+    else decisionIds.push(change.decisionId)
+  }
+  return { brief: text, briefChanges: { requestIds: [...requestIds], decisionIds } }
 }
 
 type Search = Extract<BotItemAction, { kind: 'list' | 'search' }>
@@ -532,7 +560,7 @@ export class BotItems {
   }
 
   async mergeHeld(botId: string, id: string, itemId?: string): Promise<boolean> {
-    const items = await this.store.load(botId)
+    const { items } = await this.store.loadState(botId, true)
     const now = Date.now()
     return items.some(
       (item) =>
@@ -542,7 +570,8 @@ export class BotItems {
   }
 
   async pinnedIds(botId: string): Promise<string[]> {
-    return [...new Set((await this.store.load(botId)).flatMap(pinned))]
+    const { items } = await this.store.loadState(botId, true)
+    return [...new Set(items.flatMap(pinned))]
   }
 
   async forget(
@@ -736,7 +765,7 @@ export class BotItems {
         return { items: [], unavailable: true }
       return {
         items: [],
-        item: project(candidate.item, candidate.requests, Date.now()),
+        item: project(candidate.item, candidate.requests, Date.now(), ctx.user),
         shownRevision: ref.revision,
       }
     })
@@ -764,10 +793,15 @@ export class BotItems {
     if (action.kind === 'publish' || action.kind === 'focus') return this.present(action, ctx)
     if (action.kind === 'resolve') return this.resolve(action, ctx)
     const allowed = requestMap(ctx)
-    if (action.kind === 'original' || action.kind === 'detail' || action.kind === 'return') {
+    if (
+      action.kind === 'original' ||
+      action.kind === 'detail' ||
+      action.kind === 'return' ||
+      action.kind === 'read_brief'
+    ) {
       const read = async (items: StoredItem[]): Promise<BotItemResult> => {
-        const item = items.find((i) => i.id === action.itemId)
-        const candidate = item && (await visible(item, ctx, allowed))
+        const stored = items.find((i) => i.id === action.itemId)
+        const candidate = stored && (await visible(stored, ctx, allowed))
         if (action.kind === 'original') {
           if (
             candidate &&
@@ -781,10 +815,30 @@ export class BotItems {
           return { items: [], unavailable: true }
         }
         if (!candidate) throw new Error('Item unavailable')
-        const brief = action.kind === 'return' ? changeBrief(candidate, ctx) : undefined
-        return { items: [], item: project(candidate.item, candidate.requests, Date.now()), brief }
+        const scope = currentScope(ctx)
+        if (!stillAllowed([candidate], scope).length) throw new Error('Item unavailable')
+        const ownerBriefs =
+          ctx.user && ctx.briefs && scope?.user && scope.briefs && scope.roomItem === undefined
+        if (action.kind === 'read_brief') {
+          if (!ownerBriefs || candidate.item.archived) throw new Error('Item unavailable')
+          acknowledge(candidate.item, action.through)
+          return { items: [] }
+        }
+        const returning = action.kind === 'return' && ownerBriefs && !candidate.item.archived
+        // Reconcile deliveries saved just before a crash before selecting the displayed revision.
+        if (returning) {
+          for (const request of candidate.requests) observe(candidate.item, request)
+        }
+        const now = Date.now()
+        const item = project(candidate.item, candidate.requests, now, ctx.user)
+        const changes = returning ? changeBrief(candidate.item, item, ctx, now) : undefined
+        // Earlier clients did not send a separate display receipt.
+        if (changes && action.kind === 'return' && !action.deferRead) {
+          acknowledge(candidate.item, item.revision)
+        }
+        return { items: [], item, ...changes }
       }
-      return action.kind === 'return' && ctx.briefs && ctx.user
+      return action.kind === 'read_brief' || (action.kind === 'return' && ctx.briefs && ctx.user)
         ? this.store.update(ctx.botId, read)
         : read(await this.store.load(ctx.botId))
     }
@@ -818,7 +872,7 @@ export class BotItems {
               d.text === action.text.trim(),
           )
         )
-          return { items: [], item: project(item, candidate.requests, Date.now()) }
+          return { items: [], item: project(item, candidate.requests, Date.now(), ctx.user) }
       }
       if (action.kind !== 'create' && action.revision !== item.revision)
         throw new Error('Item changed. Refresh and retry.')
@@ -867,7 +921,7 @@ export class BotItems {
             throw new Error('Source unavailable')
           return {
             items: [],
-            item: project(moved.item, moved.requests, Date.now()),
+            item: project(moved.item, moved.requests, Date.now(), ctx.user),
             affectedRequestIds: ids,
           }
         }
@@ -928,7 +982,11 @@ export class BotItems {
         !currentOwnerTurn(ctx)
       )
         throw new Error('Foreground changed.')
-      return { items: [], item: project(item, result.requests, Date.now()), affectedRequestIds }
+      return {
+        items: [],
+        item: project(item, result.requests, Date.now(), ctx.user),
+        affectedRequestIds,
+      }
     })
   }
 

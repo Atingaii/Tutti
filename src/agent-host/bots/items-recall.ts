@@ -2,22 +2,22 @@ import { createHash } from 'node:crypto'
 import { estimatedTokens } from './context-budget'
 import type {
   BotItem,
+  BotItemActivity,
   BotItemDecision,
   BotItemMessage,
   BotItemSuggestion,
   BotItemTurn,
 } from '@shared/bot-items'
-import { botReviewProgress, type BotProof } from '@shared/bot-review'
-import { BOT_TERMINAL_STATUSES, botTaskIdOf, type BotRequest } from '@shared/bots'
+import { effective, currentAttempts, itemBriefFacts } from '@shared/bot-item-brief'
+import { BOT_REVIEW_STATES, botReviewProgress, type BotProof } from '@shared/bot-review'
+import {
+  BOT_REQUEST_STATUSES,
+  BOT_TERMINAL_STATUSES,
+  botTaskIdOf,
+  type BotRequest,
+} from '@shared/bots'
 import type { ItemEvent, StoredItem, StoredList } from './items-store'
 import { passed } from './review'
-
-export function effective(decision: BotItemDecision, now: number): boolean {
-  return (
-    (decision.state === 'confirmed' || decision.state === 'constraint') &&
-    (decision.expiresAt === undefined || decision.expiresAt > now)
-  )
-}
 
 export function stage(request: BotRequest): string {
   const review = request.acceptance
@@ -28,15 +28,6 @@ export function stage(request: BotRequest): string {
 
 export function history(item: StoredItem): ItemEvent[] {
   return [...(item.checkpoint?.events ?? []), ...item.events]
-}
-
-export function taskKey(request: BotRequest): string {
-  return JSON.stringify([request.source.sessionId, botTaskIdOf(request)])
-}
-
-function currentAttempts(requests: BotRequest[]): Map<string, string> {
-  const latest = new Map(requests.filter((r) => !r.supersededBy).map((r) => [taskKey(r), r.id]))
-  return new Map(requests.map((r) => [r.id, latest.get(taskKey(r)) ?? r.id]))
 }
 
 function suggestions(item: StoredItem, requests: BotRequest[]): BotItemSuggestion[] {
@@ -120,21 +111,38 @@ export function sourceRefs({ item, requests }: Candidate): BotItem['sources'] {
   return sources
 }
 
-export function project(item: StoredItem, requests: BotRequest[], now: number): BotItem {
-  const active = item.decisions.filter((d) => effective(d, now))
-  const current = requests.filter((r) => !r.supersededBy).sort((a, b) => b.updatedAt - a.updatedAt)
-  const work = current.filter((r) => !BOT_TERMINAL_STATUSES.has(r.status))
-  const pending = current.filter(
-    (r) => r.status === 'delivered' && r.acceptance && r.acceptance.state !== 'passed',
+// v1 journals store the stage emitted by stage(). Decode it only at the read
+// boundary, so older records need no migration and clients can localize them.
+function activity({ requestId, at, status: saved }: ItemEvent): BotItemActivity[] {
+  const [code, state, progress] = saved.split(' ')
+  const status = BOT_REQUEST_STATUSES.find((s) => s === code)
+  if (!status) return []
+  const review = BOT_REVIEW_STATES.find((s) => s === state)
+  return [
+    {
+      requestId,
+      at,
+      status,
+      ...(review ? { review } : {}),
+      ...(review && progress && /^\d+\/\d+$/.test(progress) ? { progress } : {}),
+    },
+  ]
+}
+
+export function project(
+  item: StoredItem,
+  requests: BotRequest[],
+  now: number,
+  forOwner = false,
+): BotItem {
+  const { current, latest, advice, agreements, decisions, questions, next } = itemBriefFacts(
+    item.decisions,
+    requests,
+    now,
   )
-  const latest = current[0]
-  const questions = item.decisions.filter(
-    (d) => d.state === 'pending' && (d.expiresAt ?? Infinity) > now,
-  )
-  const attempts = currentAttempts(requests)
-  const describe = (d: BotItemDecision) =>
-    d.requestId ? '[' + attempts.get(d.requestId) + '] ' + d.text : d.text
-  const progress = history(item)
+  const describe = ({ requestId, text }: { requestId?: string; text: string }) =>
+    requestId ? '[' + requestId + '] ' + text : text
+  const progress = history(item).slice(-20)
   return {
     id: item.id,
     title: item.title,
@@ -147,6 +155,7 @@ export function project(item: StoredItem, requests: BotRequest[], now: number): 
     sources: sourceRefs({ item, requests }),
     decisions: item.decisions,
     manual: item.manual,
+    ...(forOwner ? { activity: progress.flatMap(activity) } : {}),
     automatic: {
       latest: latest
         ? [
@@ -158,32 +167,17 @@ export function project(item: StoredItem, requests: BotRequest[], now: number): 
             .filter(Boolean)
             .join(' | ')
         : '',
-      advice: pending.length
-        ? 'Check missing evidence in the original work session.'
-        : work.length
-          ? 'Check existing sessions before starting more work.'
-          : '',
-      agreements: [
-        ...active.filter((d) => d.state === 'constraint').map(describe),
-        ...current.flatMap(
-          (r) => r.acceptance?.constraints.map((text) => '[' + r.id + '] ' + text) ?? [],
-        ),
-      ].join('\n'),
-      decisions: active
-        .filter((d) => d.state === 'confirmed')
-        .map(describe)
-        .join('\n'),
-      progress: progress
-        .slice(-20)
-        .map((e) => [e.requestId, 'r' + e.round, e.status].join(' '))
-        .join('\n'),
-      questions: [
-        ...questions.map(describe),
-        ...work
-          .filter((r) => r.status === 'waiting_user' || r.status === 'approval_timeout')
-          .map((r) => r.waitingTitle || r.title),
-      ].join('\n'),
-      next: [...work, ...pending].map((r) => r.title + ' | ' + stage(r)).join('\n'),
+      advice:
+        advice === 'evidence'
+          ? 'Check missing evidence in the original work session.'
+          : advice === 'ongoing'
+            ? 'Check existing sessions before starting more work.'
+            : '',
+      agreements: agreements.map(describe).join('\n'),
+      decisions: decisions.map(describe).join('\n'),
+      progress: progress.map((e) => [e.requestId, 'r' + e.round, e.status].join(' ')).join('\n'),
+      questions: questions.map(describe).join('\n'),
+      next: next.map((r) => r.title + ' | ' + stage(r)).join('\n'),
     },
     suggestions: suggestions(item, current),
   }

@@ -3,8 +3,9 @@
 
 import { isAddressLink } from '@shared/bot-rooms'
 import { isBotReportId, type ReportLedger, type ReportMember } from './report-queue'
+import { BotRecoveryFiles, ledgerRows } from './recovery-files'
 import { heldOnDisk, storedReview, storedGate } from './review'
-import { parseBotCoordination } from '@shared/bot-review'
+import { coordinationDefaults, parseBotCoordination } from '@shared/bot-review'
 import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import {
@@ -40,10 +41,12 @@ import {
   BOT_HANDOFF_TITLE_CHARS,
   BOT_MOVE_MAX_BYTES,
   BOT_NAME_CHARS,
+  BOT_REQUEST_STATUSES,
   BOT_ROLE_CHARS,
   BOT_SPACE_ADD_MAX_BYTES,
   BOT_SPACE_FOLDERS,
   BOT_TASK_CONTROL_STATES,
+  BOT_TERMINAL_STATUSES,
   BOT_WORKSPACE_READ_MAX_BYTES,
   DEFAULT_BOT_LIMITS,
   DEFAULT_PERSONAL_BOT_ACCESS,
@@ -443,53 +446,89 @@ function parseTemporaryGrant(raw: unknown): BotTemporaryGrant | null {
   }
 }
 
-function parseRuntime(raw: unknown): BotRuntimeState {
+// A damaged position in an ordered queue cannot be skipped safely. A missing
+// optional queue, on the other hand, is normal for an older v1 file.
+function operational<T>(raw: unknown, parse: (value: unknown) => T | null): Record<string, T> {
+  if (raw === undefined) return {}
+  if (!isRecord(raw)) throw new Error('Invalid Bot queue')
+  const result: Record<string, T> = {}
+  for (const [id, value] of Object.entries(raw)) {
+    const entry = parse(value)
+    if (!BOT_ID_RE.test(id) || entry === null) throw new Error('Invalid Bot queue entry')
+    result[id] = entry
+  }
+  return result
+}
+
+function queue<T>(parse: (entry: unknown) => T | null) {
+  return (value: unknown) =>
+    Array.isArray(value)
+      ? value.map((raw) => {
+          const item = parse(raw)
+          if (item === null) throw new Error('Invalid Bot queue item')
+          return item
+        })
+      : null
+}
+
+function counter(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+function parseWaits(raw: unknown, requireReceipt = false): BotWorkWait[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) throw new Error('Invalid Bot waits')
+  const waits: BotWorkWait[] = []
+  const sessions = new Set<string>()
+  for (const wait of raw) {
+    if (
+      !isRecord(wait) ||
+      typeof wait.botId !== 'string' ||
+      !BOT_ID_RE.test(wait.botId) ||
+      typeof wait.sessionId !== 'string' ||
+      !wait.sessionId ||
+      sessions.has(wait.sessionId) ||
+      ((requireReceipt || wait.id !== undefined) &&
+        (typeof wait.id !== 'string' || !isBotReportId(wait.id))) ||
+      (wait.phase !== 'parking' && wait.phase !== 'waiting' && wait.phase !== 'stopped') ||
+      !isRecord(wait.revisions)
+    )
+      throw new Error('Invalid Bot wait')
+    sessions.add(wait.sessionId)
+    const entries = Object.entries(wait.revisions)
+    if (!entries.length || !entries.every(([id, n]) => id && counter(n) !== null))
+      throw new Error('Invalid Bot wait revision')
+    // An interrupted handover is not proof the original turn was parked.
+    if (wait.phase === 'parking') continue
+    waits.push({
+      ...(typeof wait.id === 'string' ? { id: wait.id } : {}),
+      botId: wait.botId,
+      sessionId: wait.sessionId,
+      phase: wait.phase,
+      revisions: Object.fromEntries(entries) as Record<string, number>,
+    })
+  }
+  return waits
+}
+
+function parseRuntime(raw: Record<string, unknown>): BotRuntimeState {
   const state = emptyBotRuntimeState()
-  if (!isRecord(raw)) return state
   const list =
     <T>(parse: (item: unknown) => T | null) =>
     (value: unknown): T[] | null =>
       Array.isArray(value) ? value.map(parse).filter((item): item is T => item !== null) : null
-  if (Array.isArray(raw.workWaits)) {
-    for (const wait of raw.workWaits) {
-      if (
-        !isRecord(wait) ||
-        typeof wait.botId !== 'string' ||
-        !BOT_ID_RE.test(wait.botId) ||
-        typeof wait.sessionId !== 'string' ||
-        !wait.sessionId ||
-        (wait.phase !== 'waiting' && wait.phase !== 'stopped') ||
-        !isRecord(wait.revisions)
-      )
-        continue
-      const revisions = Object.fromEntries(
-        Object.entries(wait.revisions).filter(
-          (entry): entry is [string, number] =>
-            typeof entry[1] === 'number' && Number.isSafeInteger(entry[1]) && entry[1] >= 0,
-        ),
-      )
-      if (Object.keys(revisions).length)
-        state.workWaits.push({
-          ...(typeof wait.id === 'string' && isBotReportId(wait.id) ? { id: wait.id } : {}),
-          botId: wait.botId,
-          sessionId: wait.sessionId,
-          phase: wait.phase,
-          revisions,
-        })
-    }
-  }
-  state.pendingReports = botKeyed(raw.pendingReports, (v) =>
-    Array.isArray(v) ? stringList(v) : null,
+  state.workWaits = parseWaits(raw.workWaits)
+  state.pendingReports = operational(
+    raw.pendingReports,
+    queue((v) => (typeof v === 'string' && v ? v : null)),
   )
-  state.unattendedRounds = botKeyed(raw.unattendedRounds, (v) =>
-    typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null,
-  )
+  state.unattendedRounds = operational(raw.unattendedRounds, counter)
   state.unattendedLimitNoticed = stringList(raw.unattendedLimitNoticed)
-  state.channelReplies = botKeyed(raw.channelReplies, list(parseChannelReply))
+  state.channelReplies = operational(raw.channelReplies, queue(parseChannelReply))
   state.chatTurnArmed = stringList(raw.chatTurnArmed)
   state.chatWaitNoticed = stringList(raw.chatWaitNoticed)
   state.temporaryGrants = botKeyed(raw.temporaryGrants, list(parseTemporaryGrant))
-  state.mainTurnQueues = botKeyed(raw.mainTurnQueues, list(parseSlot))
+  state.mainTurnQueues = operational(raw.mainTurnQueues, queue(parseSlot))
   state.mainTurnArmed = stringList(raw.mainTurnArmed)
   state.seenWork = botKeyed(raw.seenWork, (v) =>
     Array.isArray(v) &&
@@ -539,12 +578,16 @@ function parseMemoryProposal(raw: unknown): BotMemoryProposal | null {
 }
 
 function parseReports(raw: unknown): ReportLedger | undefined {
-  if (!isRecord(raw) || !Array.isArray(raw.members)) return
+  if (raw === undefined) return
+  if (!isRecord(raw) || !Array.isArray(raw.members)) throw new Error('Invalid report ledger')
+  const seen = new Set<string>()
   const members: ReportMember[] = []
   for (const m of raw.members) {
     if (
       !isRecord(m) ||
       typeof m.requestId !== 'string' ||
+      !m.requestId ||
+      seen.has(m.requestId) ||
       typeof m.botId !== 'string' ||
       !BOT_ID_RE.test(m.botId) ||
       typeof m.sessionId !== 'string' ||
@@ -561,11 +604,12 @@ function parseReports(raw: unknown): ReportLedger | undefined {
         m.phase !== 'sent' &&
         m.phase !== 'suppressed')
     )
-      continue
+      throw new Error('Invalid report member')
+    seen.add(m.requestId)
     const batchId =
       typeof m.batchId === 'string' && isBotReportId(m.batchId) ? m.batchId : undefined
     if ((m.phase === 'queued' || m.phase === 'uncertain' || m.phase === 'sent') && !batchId)
-      continue
+      throw new Error('Invalid report receipt')
     members.push({
       requestId: m.requestId,
       botId: m.botId,
@@ -581,8 +625,7 @@ function parseReports(raw: unknown): ReportLedger | undefined {
       ...(batchId && isTime(m.ownerSeenAt) ? { ownerSeenAt: m.ownerSeenAt } : {}),
     })
   }
-  const state = parseRuntime({ workWaits: raw.waits, unattendedRounds: raw.rounds })
-  return { members, waits: state.workWaits.filter((w) => w.id), rounds: state.unattendedRounds }
+  return { members, waits: parseWaits(raw.waits, true), rounds: operational(raw.rounds, counter) }
 }
 
 /** On-disk dispatch ledger envelope. */
@@ -1341,9 +1384,9 @@ function parseBotJson(raw: unknown): Bot | null {
     // Only a missing setting takes the default. Never promote a malformed record or a specialist.
     ...(!o.specialistOf
       ? {
-          coordination: parseBotCoordination(o.coordination) ?? {
-            enabled: o.coordination === undefined,
-          },
+          coordination: coordinationDefaults(
+            parseBotCoordination(o.coordination) ?? { enabled: o.coordination === undefined },
+          ),
         }
       : {}),
     // Kept only when explicitly turned on so new and legacy Bots default to `bot_private`.
@@ -1391,6 +1434,7 @@ function storedBot(bot: Bot) {
 function parseRequest(raw: unknown): BotRequest | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
+  const status = BOT_REQUEST_STATUSES.find((value) => value === o.status)
   if (
     typeof o.id !== 'string' ||
     typeof o.botId !== 'string' ||
@@ -1400,7 +1444,7 @@ function parseRequest(raw: unknown): BotRequest | null {
     typeof o.projectPath !== 'string' ||
     typeof o.projectName !== 'string' ||
     !isAgentId(o.agentId) ||
-    typeof o.status !== 'string'
+    !status
   ) {
     return null
   }
@@ -1492,7 +1536,7 @@ function parseRequest(raw: unknown): BotRequest | null {
       : {}),
     branch: typeof o.branch === 'string' ? o.branch : null,
     sessionId: typeof o.sessionId === 'string' ? o.sessionId : null,
-    status: o.status as BotRequest['status'],
+    status,
     summary: typeof o.summary === 'string' ? o.summary : null,
     error: typeof o.error === 'string' ? o.error : null,
     dedupKey: typeof o.dedupKey === 'string' ? o.dedupKey : null,
@@ -1756,6 +1800,7 @@ interface WorkspaceBytesInFlightEntry {
 
 /** File-backed storage for Bot configs, ROLE.md files, avatars, and dispatch ledger. */
 export class BotStorage {
+  private readonly recovery = new BotRecoveryFiles()
   readonly botsRoot: string
   readonly requestsFile: string
   readonly handoffsFile: string
@@ -2559,19 +2604,12 @@ export class BotStorage {
   }
 
   async loadRequestLedger(): Promise<{ requests: BotRequest[]; reports?: ReportLedger }> {
-    const text = await readText(this.requestsFile)
-    if (!text) return { requests: [] }
-    try {
-      const parsed = JSON.parse(text) as Partial<RequestsEnvelope>
-      if (!Array.isArray(parsed.requests)) return { requests: [] }
-      const requests = parsed.requests
-        .map(parseRequest)
-        .filter((item): item is BotRequest => item !== null)
-      if (Array.isArray(parsed.held)) {
-        const known = new Set(requests.map((r) => r.id))
-        for (const raw of parsed.held) {
-          const held = parseRequest(raw)
-          if (!held || !heldOnDisk(held) || known.has(held.id)) continue
+    const ledger = await this.recovery.read(this.requestsFile, (parsed) => {
+      const known = new Set<string>()
+      const requests = ledgerRows(parsed.requests, parseRequest, known)
+      if (parsed.held !== undefined) {
+        for (const held of ledgerRows(parsed.held, parseRequest, known)) {
+          if (!heldOnDisk(held)) throw new Error('Invalid pending launch')
           if (held.gate?.phase === 'claiming' || held.launch === 'claiming') {
             if (held.gate?.phase === 'claiming') held.gate.phase = 'unknown'
             if (held.launch === 'claiming') held.launch = 'unknown'
@@ -2585,27 +2623,18 @@ export class BotStorage {
         }
       }
       return { requests, reports: parseReports(parsed.reports) }
-    } catch (error) {
-      this.log('warn', `Could not read bot requests ledger: ${(error as Error).message}`)
-      return { requests: [] }
-    }
+    })
+    return ledger ?? { requests: [] }
   }
 
-  /** Atomically persists the dispatch ledger (keeps all active/waiting/pinned items plus up to 500 recent). */
+  /** Only finished, unpinned requests are eligible for history trimming. */
   async saveRequests(
     requests: readonly BotRequest[],
     pinnedIds?: ReadonlySet<string>,
     reports?: ReportLedger,
   ): Promise<void> {
     const active = requests.filter(
-      (r) =>
-        r.status === 'received' ||
-        r.status === 'queued' ||
-        r.status === 'waiting_host' ||
-        r.status === 'running' ||
-        r.status === 'waiting_user' ||
-        r.status === 'approval_timeout' ||
-        pinnedIds?.has(r.id) === true,
+      (r) => !BOT_TERMINAL_STATUSES.has(r.status) || pinnedIds?.has(r.id),
     )
     const activeSet = new Set(active)
     const rest = requests
@@ -2624,7 +2653,7 @@ export class BotStorage {
       requests: held.length ? kept.filter((r) => !heldOnDisk(r)) : kept,
       ...(held.length ? { held } : {}),
     }
-    await writeFileAtomic(this.requestsFile, `${JSON.stringify(payload, null, 2)}\n`)
+    await this.recovery.write(this.requestsFile, payload)
   }
 
   /** Loads in-flight @Bot handoffs persisted across host restarts. */
@@ -2637,27 +2666,17 @@ export class BotStorage {
     handoffs: BotHandoffRecord[]
     history: BotHandoffView[]
   }> {
-    const text = await readText(this.handoffsFile)
-    if (!text) return { handoffs: [], history: [] }
-    try {
-      const parsed = JSON.parse(text) as Partial<HandoffsEnvelope>
-      const handoffs = Array.isArray(parsed.handoffs)
-        ? parsed.handoffs
-            .map(parseHandoff)
-            .filter((item): item is BotHandoffRecord => item !== null)
-        : []
-      const history = Array.isArray(parsed.history)
-        ? parsed.history
-            .map(parseHandoffView)
-            .filter((item): item is BotHandoffView => item !== null)
-            .sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
-            .slice(0, MAX_HANDOFF_HISTORY)
-        : []
+    const ledger = await this.recovery.read(this.handoffsFile, (parsed) => {
+      const handoffs = ledgerRows(parsed.handoffs, parseHandoff)
+      const history =
+        parsed.history === undefined
+          ? []
+          : ledgerRows(parsed.history, parseHandoffView)
+              .sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
+              .slice(0, MAX_HANDOFF_HISTORY)
       return { handoffs, history }
-    } catch (error) {
-      this.log('warn', `Could not read bot handoffs ledger: ${(error as Error).message}`)
-      return { handoffs: [], history: [] }
-    }
+    })
+    return ledger ?? { handoffs: [], history: [] }
   }
 
   /** Atomically persists in-flight @Bot handoffs ordered by creation time, and those that ended. */
@@ -2670,25 +2689,29 @@ export class BotStorage {
       .sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
       .slice(0, MAX_HANDOFF_HISTORY)
     const payload: HandoffsEnvelope = { version: 1, handoffs: ordered, history: ended }
-    await writeFileAtomic(this.handoffsFile, `${JSON.stringify(payload, null, 2)}\n`)
+    await this.recovery.write(this.handoffsFile, payload)
   }
 
   /** Loads what the coordinator held between turns before the host stopped. */
   async loadRuntime(): Promise<BotRuntimeState> {
-    const text = await readText(this.runtimeFile)
-    if (!text) return emptyBotRuntimeState()
-    try {
-      return parseRuntime(JSON.parse(text))
-    } catch (error) {
-      this.log('warn', `Could not read bot runtime state: ${(error as Error).message}`)
-      return emptyBotRuntimeState()
-    }
+    const empty = emptyBotRuntimeState()
+    const state = await this.recovery.read(this.runtimeFile, (data) => {
+      // Older v1 writers omit newer fields. A present queue must have its original shape.
+      for (const [key, fallback] of Object.entries(empty)) {
+        const value = data[key]
+        if (
+          value !== undefined &&
+          !(Array.isArray(fallback) ? Array.isArray(value) : isRecord(value))
+        ) {
+          throw new Error('Invalid Bot runtime queue')
+        }
+      }
+      return parseRuntime(data)
+    })
+    return state ?? empty
   }
 
   async saveRuntime(state: BotRuntimeState): Promise<void> {
-    await writeFileAtomic(
-      this.runtimeFile,
-      `${JSON.stringify({ version: 1, ...state }, null, 2)}\n`,
-    )
+    await this.recovery.write(this.runtimeFile, { version: 1, ...state }, true)
   }
 }

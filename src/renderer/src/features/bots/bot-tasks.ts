@@ -1,6 +1,5 @@
 // What a Bot's Tasks view lists, worked out from its stored requests.
 
-import { harnessOf } from '@shared/agents'
 import {
   botDeliveryMerged,
   botDeliveryPr,
@@ -20,10 +19,6 @@ import {
   type BotRequest,
   type BotView,
 } from '@shared/bots'
-
-export function supportsReview(assignment: Pick<BotView, 'agentId'> | undefined): boolean {
-  return !!assignment && ['codex', 'deepseek'].includes(harnessOf(assignment.agentId))
-}
 
 export function isOwnerTask(bot: BotView, request: BotRequest): boolean {
   if (

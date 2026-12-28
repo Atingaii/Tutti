@@ -375,7 +375,7 @@
   "channels": {
     "managePlugins": "Plugins",
     "routineAssignTitle": "Run as a Bot",
-    "routineAssignHint": "Each run is a session of this Bot, with its persona, memory and grants; its level is the Bot’s grant, which you can narrow here. Runs stay under this routine and also show in the Bot’s Tasks.",
+    "routineAssignHint": "Each run uses the Bot’s instructions, memory and grants. You can limit its access below.",
     "routineAssignNone": "No Bot"
   },
   "channel": {

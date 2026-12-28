@@ -945,6 +945,10 @@
   width: auto;
   justify-content: space-between;
 }
+.k-select.k-routine__target {
+  min-width: 0;
+  max-width: 50%;
+}
 .k-select > span {
   flex: 1;
   min-width: 0;
@@ -1548,8 +1552,37 @@ button.k-run:focus-visible {
   .k-routine__body {
     padding-inline: 16px;
   }
+  .k-routine__bar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 52px;
+    padding-block: var(--space-2);
+    row-gap: var(--space-2);
+  }
+  .k-routine__title {
+    flex: 1 1 8rem;
+  }
   .k-routine__name {
-    max-width: 140px;
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+  .k-routine__acts {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .k-routine__task .ui-sg-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+  .k-routine__task .k-select,
+  .k-routine__task .k-frame {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
   }
   .k-prompt__head {
     flex-wrap: wrap;

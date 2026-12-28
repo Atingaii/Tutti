@@ -388,8 +388,16 @@ export function resolveInitialNewRoutineForm(
   const hostScope = newRoutineHostScope(fixedHost)
   const fallbackCopyHost =
     copy && (copy.hostId === null || !isHostKnown || isHostKnown(copy.hostId)) ? copy.hostId : null
-  const defaultHostId = fixedHost !== undefined ? fixedHost : fallbackCopyHost
   const scopedDraft = savedDraft && savedDraft.hostScope === hostScope ? savedDraft : null
+  // A Bot workspace has no path to identify its host. Restore that host only if the
+  // assignment still belongs there. A project or a window filter always names its own host.
+  const assigned = scopedDraft ? scopedDraft.botId : copy ? null : bot
+  const home = assigned ? resolveBotHome(assigned) : null
+  const useBotHome =
+    assigned &&
+    (!scopedDraft || scopedDraft.hostId === home) &&
+    (home === null || !isHostKnown || isHostKnown(home))
+  const defaultHostId = fixedHost !== undefined ? fixedHost : useBotHome ? home : fallbackCopyHost
 
   if (scopedDraft) {
     let projectPath: string | null
@@ -509,6 +517,8 @@ export function resolveInitialNewRoutineForm(
       projectPath = null
       projectChosen = false
     }
+  } else if (useBotHome && home === defaultHostId) {
+    projectChosen = true
   } else {
     for (const candidate of preferredProjectPaths) {
       if (!candidate) continue

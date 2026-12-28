@@ -81,6 +81,8 @@ To reuse a Bot’s instructions, choose **Save as template** in its settings. Te
 
 To return to a chat while editing a template, choose **Cancel → Keep draft**. Reopen **Bots & Rooms** on the same computer to continue. Drafts expire when you reload or close the window.
 
+To schedule work, choose a Bot in **Routines**. Under **Working folder**, use the **Bot workspace** for a separate folder or choose a project or folder the Bot can already access on that computer.
+
 ## Ask a Bot to check a delivery
 
 In a personal Bot’s **Tasks** tab, select **Task coordination** to go to the switch. It starts off for each Bot. If the option is unavailable, update the Bot’s home computer. After turning it on, type a limit from 0 to 10 for evidence requests or rework. You can also use the plus and minus buttons or the arrow keys. In the personal chat, try asking for two checks and a follow-up that needs both.

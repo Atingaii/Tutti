@@ -420,6 +420,49 @@ describe('routine-new-draft host switching while on New routine', () => {
 })
 
 describe('routine-new-draft restore validation', () => {
+  it('retains the assigned Bot and its home when the draft has no project in all-host mode', () => {
+    const draft = makeDraft(undefined, {
+      hostId: HOST_B,
+      projectPath: null,
+      projectChosen: true,
+      botId: BOT_B,
+      agentId: 'codex',
+    })
+    const restore = (known: boolean) =>
+      resolveInitialNewRoutineForm({
+        fixedHost: undefined,
+        savedDraft: draft,
+        resolveDefaultAgent,
+        resolveInitialValues,
+        isHostKnown: (id) => known && id === HOST_B,
+      }).form
+    expect(restore(true)).toMatchObject({
+      hostId: HOST_B,
+      botId: BOT_B,
+      projectPath: null,
+      projectChosen: true,
+    })
+    expect(restore(false)).toMatchObject({ botId: null, projectChosen: false })
+  })
+
+  it('keeps a pre-bound Bot on its home even when the selected project is on another host', () => {
+    const { form } = resolveInitialNewRoutineForm({
+      fixedHost: undefined,
+      savedDraft: null,
+      bot: BOT_B,
+      preferredProjectPaths: [HOST_A_PROJ_1, LOCAL_PROJ_1],
+      resolveDefaultAgent,
+      resolveInitialValues,
+    })
+    expect(form).toMatchObject({
+      hostId: HOST_B,
+      botId: BOT_B,
+      agentId: 'codex',
+      projectPath: null,
+      projectChosen: true,
+    })
+  })
+
   it('ignores a draft whose hostScope disagrees with fixedHost', () => {
     const draftA = makeDraft(HOST_A, {
       name: 'Leak attempt',

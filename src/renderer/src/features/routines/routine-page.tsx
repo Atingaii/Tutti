@@ -1,4 +1,4 @@
-import { otherHosts, useHostsStore } from '@renderer/stores/hosts'
+import { otherHosts, useHostsStore, useOtherHost } from '@renderer/stores/hosts'
 import {
   applyNewRoutineProjectChange,
   getScopedNewRoutineDraft,
@@ -75,7 +75,10 @@ import { TurnDots } from '@renderer/features/session/turn-dots'
 import { AwayContent, WindowHostAway } from '@renderer/features/shell/window-host-away'
 import { basename } from '@renderer/lib/format'
 import { botHost, errorMessage, routineHost } from '@renderer/lib/host'
-import { hostOfPath } from '@renderer/lib/host-paths'
+import { hostOfPath, hostPath } from '@renderer/lib/host-paths'
+import { hostPlatform } from '@renderer/lib/platform'
+import { grantLevelForTarget } from '@shared/bot-grants'
+import BotTarget from './bot-target'
 import { useNow } from '@renderer/lib/use-now'
 import { cn } from '@renderer/lib/utils'
 import {
@@ -109,7 +112,7 @@ import {
 import {
   windowHost as getWindowHost,
   useWindowHost,
-  useWindowHostAway,
+  useHostAway,
 } from '@renderer/stores/window-host'
 import { duplicateRoutine, openActiveRun } from './actions'
 import { DeleteRoutineDialog } from './delete-routine-dialog'
@@ -226,8 +229,9 @@ function ExistingRoutine({ routineId }: { routineId: string }) {
 function RoutineBody({ routine }: { routine: RoutineView }) {
   const { t } = useTranslation('routines')
   const hostId = routineHost(routine.id)
+  const target = useBotTarget(routine.botId ?? null, hostId, routine.projectPath)
   const hostTimeZone = useRoutinesStore((s) => hostTimeZoneOf(s, hostId))
-  const away = useWindowHostAway()?.id === hostId && hostId !== null
+  const away = useHostAway(hostId) !== null
   const read = useRoutinesStore((s) => routinesRead(s, hostId).read)
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -551,7 +555,7 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
       }
     >
       <RunAnnouncements />
-      {away && <WindowHostAway read={read} />}
+      {away && <WindowHostAway hostId={hostId} read={read} />}
       {notices}
       <AwayContent away={away}>
         <div className="k-routine__grid">
@@ -652,6 +656,7 @@ function RoutineBody({ routine }: { routine: RoutineView }) {
               onPermissionMode={(permissionMode) => save({ permissionMode })}
               allowSubsessions={routine.allowSubsessions === true}
               onAllowSubsessions={(allowSubsessions) => save({ allowSubsessions })}
+              target={target}
               botId={routine.botId ?? null}
               onBotId={(botId) => save({ botId })}
               reportMode={routine.reportMode ?? 'always'}
@@ -740,7 +745,6 @@ function NewRoutine({
   // The host the window is narrowed to, whose projects and agents the routine takes; with every
   // host shown, the chosen project's.
   const fixedHost = windowHost.kind === 'one' ? windowHost.hostId : undefined
-  const away = useWindowHostAway() !== null
   const draftKey = newRoutineDraftKey({
     fixedHost,
     duplicateSourceId: duplicate?.sourceId,
@@ -791,18 +795,23 @@ function NewRoutine({
   const [userPickedAgent, setUserPickedAgent] = useState(initial.form.userPickedAgent)
   const [projectPath, setProjectPath] = useState<string | null>(initial.form.projectPath)
   const [projectChosen, setProjectChosen] = useState(initial.form.projectChosen)
-  const defaultHostId =
+  const [botId, setBotId] = useState<string | null>(initial.form.botId)
+  const [assignedHost, setAssignedHost] = useState(initial.form.hostId)
+  const fallbackHost =
     fixedHost !== undefined
       ? fixedHost
       : copy && (copy.hostId === null || isKnownRemoteHost(copy.hostId))
         ? copy.hostId
         : null
+  const defaultHostId = botId ? assignedHost : fallbackHost
   const { hostId, projectHostMismatch } = resolveNewRoutineTargetHost({
     fixedHost,
     projectPath,
     defaultHostId,
     hostOfPath,
   })
+  const target = useBotTarget(botId, hostId, projectPath)
+  const away = useHostAway(hostId) !== null
   const hostKnown = useHostsStore(
     (s) => hostId === null || s.status === null || otherHosts(s).some((h) => h.id === hostId),
   )
@@ -832,7 +841,6 @@ function NewRoutine({
     initial.form.permissionMode,
   )
   const [allowSubsessions, setAllowSubsessions] = useState(initial.form.allowSubsessions)
-  const [botId, setBotId] = useState<string | null>(initial.form.botId)
   const [schedule, setSchedule] = useState<Schedule>(initial.form.schedule)
 
   const [reportMode, setReportMode] = useState<ReportMode>(() =>
@@ -904,18 +912,17 @@ function NewRoutine({
     field.setSelectionRange(field.value.length, field.value.length)
   }, [copy])
 
-  const missing =
-    away || !hostKnown || projectHostMismatch
-      ? t('routine.createHostAway')
-      : !prompt.trim()
-        ? t('routine.createMissingPrompt')
-        : !projectChosen
-          ? t('routine.createMissingProject')
-          : !agentId
-            ? t('routine.createMissingAgent')
-            : scheduleProblem
-              ? t('routine.createMissingSchedule')
-              : null
+  function missingField() {
+    if (away || !hostKnown || projectHostMismatch) return t('routine.createHostAway')
+    if (target.unavailable)
+      return target.bot ? t('routine.botTargetUnavailable') : t('page.botUnavailable')
+    if (!prompt.trim()) return t('routine.createMissingPrompt')
+    if (!projectChosen) return botId ? t('routine.chooseTarget') : t('routine.createMissingProject')
+    if (!agentId) return t('routine.createMissingAgent')
+    if (scheduleProblem) return t('routine.createMissingSchedule')
+    return null
+  }
+  const missing = missingField()
 
   const create = async () => {
     if (missing || !agentId || creating) return
@@ -974,7 +981,7 @@ function NewRoutine({
           scope,
           ...(permissionMode !== null ? { permissionMode } : {}),
           ...(allowSubsessions ? { allowSubsessions: true } : {}),
-          ...(hostId === null && botId ? { botId, reportMode } : {}),
+          ...(botId ? { botId, reportMode } : {}),
           timeLimitMinutes: timeLimit,
           keptRunSessions: kept,
         },
@@ -1049,13 +1056,13 @@ function NewRoutine({
         </>
       }
     >
-      {away && <WindowHostAway read />}
+      {away && <WindowHostAway hostId={hostId} read />}
       {error && (
         <Notice tone="red" mark={<Icon icon={Alert02Icon} size={16} />}>
           {error}
         </Notice>
       )}
-      <AwayContent away={away}>
+      <AwayContent away={away && fixedHost !== undefined}>
         <div className="k-routine__grid">
           <RoutineFields
             isNew
@@ -1134,9 +1141,20 @@ function NewRoutine({
             onPermissionMode={setPermissionMode}
             allowSubsessions={allowSubsessions}
             onAllowSubsessions={setAllowSubsessions}
-            botId={hostId === null ? botId : null}
+            target={target}
+            botId={botId}
             onBotId={(id) => {
-              if (id === null || resolveBotHome(id) === hostId) setBotId(id)
+              if (id && resolveBotHome(id) !== hostId) return
+              setBotId(id)
+              setAssignedHost(hostId)
+              if (id && projectPath === null) setProjectChosen(true)
+              if (!id && projectPath === null && fallbackHost !== hostId) {
+                setProjectChosen(false)
+                setUserPickedAgent(false)
+                setAgentId(null)
+                setValues({})
+                setReadRoots([])
+              }
             }}
             reportMode={reportMode}
             onReportMode={setReportMode}
@@ -1245,6 +1263,7 @@ function RoutineFields({
   onPermissionMode,
   allowSubsessions,
   onAllowSubsessions,
+  target,
   botId,
   onBotId,
   reportMode,
@@ -1291,6 +1310,7 @@ function RoutineFields({
   onPermissionMode: (mode: WorkflowPermissionMode | null) => void
   allowSubsessions: boolean
   onAllowSubsessions: (allow: boolean) => void
+  target: ReturnType<typeof useBotTarget>
   botId: string | null
   onBotId: (botId: string | null) => void
   reportMode: ReportMode
@@ -1308,7 +1328,8 @@ function RoutineFields({
   const { t: tBots } = useTranslation('bots')
   const projects = useProjectsStore((s) => s.projects)
   const botsById = useBotsStore((s) => s.byId)
-  const localBots = hostId === null ? sortedBots(botsById) : []
+  const homes = useBotsStore((s) => s.homes)
+  const homeBots = sortedBots(botsById).filter((bot) => resolveBotHome(bot.id, homes) === hostId)
   const project: Project | null =
     projectPath === null
       ? null
@@ -1330,7 +1351,7 @@ function RoutineFields({
   return (
     <div className="k-routine__form">
       <Head title={t('routine.task')} />
-      <div className="ui-sg-card">
+      <div className="ui-sg-card k-routine__task">
         <PromptField
           isNew={isNew}
           value={prompt}
@@ -1341,17 +1362,52 @@ function RoutineFields({
           {...(onPromptBlur !== undefined ? { onCommit: onPromptBlur } : {})}
           {...(onPromptRevert !== undefined ? { onRevert: onPromptRevert } : {})}
         />
-        <Row title={t('routine.project')} note={t('routine.projectDescription')}>
-          <span className="k-frame">
-            <ProjectMenu
-              project={project}
-              noProject={noProject}
-              onError={onProjectError}
-              onChoose={onProject}
-              {...(projectHost !== undefined ? { host: projectHost } : {})}
+        {(homeBots.length > 0 || botId) && (
+          <Row
+            title={tBots('channels.routineAssignTitle')}
+            note={tBots('channels.routineAssignHint')}
+          >
+            <Select
+              label={tBots('channels.routineAssignTitle')}
+              value={botId ?? ''}
+              options={[
+                { value: '', label: tBots('channels.routineAssignNone') },
+                ...(botId && !target.bot
+                  ? [{ value: botId, label: t('page.botUnavailable') }]
+                  : []),
+                ...homeBots.map((bot) => ({
+                  value: bot.id,
+                  label: `${bot.name} (@${bot.handle})`,
+                })),
+              ]}
+              onChange={(value) => {
+                if (!value || resolveBotHome(value) === hostId) onBotId(value || null)
+              }}
             />
-          </span>
-        </Row>
+          </Row>
+        )}
+        {botId ? (
+          <BotTarget
+            bot={target.bot}
+            hostId={hostId}
+            projectPath={projectPath}
+            chosen={projectPath !== null || noProject}
+            unavailable={target.unavailable}
+            onProject={onProject}
+          />
+        ) : (
+          <Row title={t('routine.project')} note={t('routine.projectDescription')}>
+            <span className="k-frame">
+              <ProjectMenu
+                project={project}
+                noProject={noProject}
+                onError={onProjectError}
+                onChoose={onProject}
+                {...(projectHost !== undefined ? { host: projectHost } : {})}
+              />
+            </span>
+          </Row>
+        )}
         <Row title={t('routine.agent')} note={t('routine.agentDescription')}>
           <span className="k-frame">
             <AgentMenu
@@ -1364,25 +1420,6 @@ function RoutineFields({
             />
           </span>
         </Row>
-        {localBots.length > 0 && (
-          <Row
-            title={tBots('channels.routineAssignTitle')}
-            note={tBots('channels.routineAssignHint')}
-          >
-            <Select
-              label={tBots('channels.routineAssignTitle')}
-              value={botId ?? ''}
-              options={[
-                { value: '', label: tBots('channels.routineAssignNone') },
-                ...localBots.map((bot) => ({
-                  value: bot.id,
-                  label: `${bot.name} (@${bot.handle})`,
-                })),
-              ]}
-              onChange={(value) => onBotId(value ? value : null)}
-            />
-          </Row>
-        )}
         {botId && (
           <Row title={t('routine.reportTitle')} note={t('routine.reportHelp')}>
             <Select
@@ -1479,8 +1516,23 @@ function checkHostAgentAvailability(
   return loaded ? false : 'unknown'
 }
 
-function resolveBotHome(botId: string): string | null {
-  const { homes } = useBotsStore.getState()
+// Mirror the two places a routine may run. The host still resolves canonical paths
+// and checks the current grants and folder safety before every run.
+function useBotTarget(botId: string | null, hostId: string | null, path: string | null) {
+  const bot = useBotsStore((s) =>
+    botId && resolveBotHome(botId, s.homes) === hostId ? (s.byId[botId] ?? null) : null,
+  )
+  const other = useOtherHost(hostId)
+  if (!bot || !path) return { bot, unavailable: !!botId && !bot }
+  const platform = other?.platform ?? hostPlatform()
+  const granted = (source: 'project' | 'extra_folder') =>
+    grantLevelForTarget(bot.grants, [], { hostId: null, path: hostPath(path), source }, platform)
+  const unavailable =
+    hostOfPath(path) !== hostId || (!granted('project') && !granted('extra_folder'))
+  return { bot, unavailable }
+}
+
+function resolveBotHome(botId: string, homes = useBotsStore.getState().homes): string | null {
   return Object.hasOwn(homes, botId) ? (homes[botId] ?? null) : botHost(botId)
 }
 

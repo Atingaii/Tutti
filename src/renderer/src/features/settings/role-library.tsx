@@ -20,7 +20,7 @@ import { useHostScope, type HostScope } from '@renderer/stores/host-scope'
 import type { RoleTemplateDraft } from '@renderer/stores/marketplace'
 import { useWebHostStore } from '@renderer/stores/web-host'
 import { closeSettings, openBotEditor } from '@renderer/stores/view'
-import { ArrowDown01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
+import { MoreHorizontalIcon } from '@hugeicons/core-free-icons'
 import { Icon } from '@renderer/components/affect/app-shell'
 import {
   DropdownMenu,
@@ -29,11 +29,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
+import { TemplatePicker } from '../bots/bot-template-picker'
+import type { TemplateChoice } from '../bots/use-bot-template'
 import { BlockLine } from './rows'
 import { SetButton } from './controls'
 
-const templates = ['reviewer', 'architect', 'translator'] as const
-type Template = (typeof templates)[number]
 const blank: RoleDraft = {
   slug: '',
   title: '',
@@ -141,20 +141,37 @@ export default function RoleLibrary({
     setError('')
     select({ kind: kept.kind, initial: kept.initial, kept })
   }
-  const start = (template?: Template) => {
-    setError('')
+  function copyTemplate(source: RoleDraft) {
+    const enabled = scope.useSettingsStore.getState().settings.marketplace
+    const included = (kind: 'skills' | 'mcp') =>
+      source.needs[kind].filter((name) =>
+        enabled[kind].some((tool) => tool.on && tool.name === name),
+      )
+    const needs = { skills: included('skills'), mcp: included('mcp') }
     select({
-      kind: 'new',
-      initial: template
+      kind: 'copy',
+      initial: {
+        ...source,
+        needs,
+        version: undefined,
+        slug: freeSlug(source.slug, data.roles),
+      },
+    })
+  }
+  function start(choice: TemplateChoice) {
+    setError('')
+    if (choice.kind === 'saved') return copyTemplate(choice.source)
+    const initial =
+      choice.kind === 'example'
         ? {
             ...blank,
-            slug: freeSlug(template === 'reviewer' ? 'code-reviewer' : template, data.roles),
-            title: t(`roles.templates.${template}.title`),
-            description: t(`roles.templates.${template}.description`),
-            body: t(`roles.templates.${template}.instructions`),
+            slug: freeSlug(choice.spec.id, data.roles),
+            title: choice.title,
+            description: choice.description,
+            body: choice.body,
           }
-        : { ...blank, slug: freeSlug('custom-role', data.roles) },
-    })
+        : { ...blank, slug: freeSlug('custom-role', data.roles) }
+    select({ kind: 'new', initial })
   }
   async function open(role: MarketRoleItem, copy: boolean) {
     if (busy) return
@@ -168,23 +185,8 @@ export default function RoleLibrary({
       const source = await scope.request('roles.read', { name: role.name })
       if (source.version !== role.version || (!copy && !source.version))
         throw new Error(t('roles.library.changed'))
-      if (copy) {
-        const enabled = scope.useSettingsStore.getState().settings.marketplace
-        const included = (kind: 'skills' | 'mcp') =>
-          source.needs[kind].filter((name) =>
-            enabled[kind].some((tool) => tool.on && tool.name === name),
-          )
-        const needs = { skills: included('skills'), mcp: included('mcp') }
-        select({
-          kind: 'copy',
-          initial: {
-            ...source,
-            needs,
-            version: undefined,
-            slug: freeSlug(source.slug, data.roles),
-          },
-        })
-      } else select({ kind: 'edit', initial: source })
+      if (copy) copyTemplate(source)
+      else select({ kind: 'edit', initial: source })
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -245,26 +247,7 @@ export default function RoleLibrary({
             {t('roles.actions.openFolder')}
           </SetButton>
         )}
-        <DropdownMenu>
-          <DropdownMenuTrigger disabled={busy} render={<Button variant="outline" size="sm" />}>
-            {t('roles.actions.new')}
-            <Icon icon={ArrowDown01Icon} size={14} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => start()}>{t('roles.actions.blank')}</DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {templates.map((key) => (
-              <DropdownMenuItem key={key} onClick={() => start(key)}>
-                <span className="min-w-0">
-                  <span className="block">{t(`roles.templates.${key}.title`)}</span>
-                  <span className="block text-small text-secondary">
-                    {t(`roles.templates.${key}.description`)}
-                  </span>
-                </span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <TemplatePicker scope={scope} mode="library" disabled={busy} onPick={start} />
       </BlockLine>
       {drafts.length > 0 && (
         <div className="grid min-w-0 gap-1 border-t border-border pt-2">

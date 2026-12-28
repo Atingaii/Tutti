@@ -2879,42 +2879,45 @@ export function lastTurnError(
   return lastTurn.error ?? (lastTurn.reason === 'limit' ? 'Plan limit reached.' : 'Turn failed.')
 }
 
-/** Three starter Bot template IDs. */
-export const BOT_EXAMPLE_IDS = ['dev-manager', 'pr-reviewer', 'ci-oncall'] as const
-export type BotExampleId = (typeof BOT_EXAMPLE_IDS)[number]
+/** The same starters are available to Bot editors and the role library. */
+export const BOT_EXAMPLE_GROUPS = ['build', 'quality', 'team', 'writing'] as const
+export type BotExampleGroup = (typeof BOT_EXAMPLE_GROUPS)[number]
 
-export interface BotExampleSpec {
-  id: BotExampleId
-  defaultHandle: string
-  avatar: BotAvatar
-  scope: PermissionScope
-  limits: BotLimits
+function starter<Id extends string>(
+  id: Id,
+  group: BotExampleGroup,
+  defaultHandle: string,
+  preset: BotAvatarPreset,
+  palette: BotAvatarPalette,
+  level: PermissionScope['level'],
+) {
+  return {
+    id,
+    group,
+    defaultHandle,
+    avatar: { kind: 'preset' as const, preset, palette },
+    scope: { level, web: level === 'commands' },
+    limits: { ...DEFAULT_BOT_LIMITS },
+  }
 }
 
-/** Starter Bot specs (localized copy lives in bots.json). */
-export const BOT_EXAMPLES: readonly BotExampleSpec[] = [
-  {
-    id: 'dev-manager',
-    defaultHandle: 'dev',
-    avatar: { kind: 'preset', preset: 'fox', palette: 'fox' },
-    scope: { level: 'commands', web: true },
-    limits: { ...DEFAULT_BOT_LIMITS },
-  },
-  {
-    id: 'pr-reviewer',
-    defaultHandle: 'reviewer',
-    avatar: { kind: 'preset', preset: 'owl', palette: 'indigo' },
-    scope: { level: 'read', web: false },
-    limits: { ...DEFAULT_BOT_LIMITS },
-  },
-  {
-    id: 'ci-oncall',
-    defaultHandle: 'oncall',
-    avatar: { kind: 'preset', preset: 'penguin', palette: 'amber' },
-    scope: { level: 'commands', web: true },
-    limits: { ...DEFAULT_BOT_LIMITS },
-  },
-]
+export const BOT_EXAMPLES = [
+  starter('dev-manager', 'build', 'dev', 'fox', 'fox', 'commands'),
+  starter('pr-reviewer', 'quality', 'reviewer', 'owl', 'indigo', 'read'),
+  starter('ci-oncall', 'quality', 'oncall', 'penguin', 'amber', 'commands'),
+  starter('architect', 'build', 'architect', 'elephant', 'cyan', 'read'),
+  starter('code-reviewer', 'quality', 'code-review', 'bear', 'sage', 'read'),
+  starter('test-engineer', 'build', 'tester', 'rabbit', 'rose', 'commands'),
+  starter('product-planner', 'team', 'planner', 'lion', 'amber', 'read'),
+  starter('design-reviewer', 'team', 'ux', 'bat', 'plum', 'read'),
+  starter('meeting-notes', 'team', 'scribe', 'snail', 'rose', 'read'),
+  starter('docs-writer', 'writing', 'docs', 'turtle', 'sage', 'edit'),
+  starter('translator', 'writing', 'translator', 'lamb', 'cyan', 'read'),
+  starter('release-notes', 'writing', 'release', 'whale', 'indigo', 'read'),
+] as const
+export type BotExampleSpec = (typeof BOT_EXAMPLES)[number]
+export type BotExampleId = BotExampleSpec['id']
+export const BOT_EXAMPLE_IDS = BOT_EXAMPLES.map((spec) => spec.id)
 
 export function isBotAvatarPreset(value: unknown): value is BotAvatarPreset {
   return (BOT_AVATAR_PRESETS as readonly unknown[]).includes(value)

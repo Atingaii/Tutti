@@ -135,8 +135,7 @@
 .kbn-ident__dot {
   color: var(--faint);
 }
-.kbn-ident__home,
-.kbn-quiet {
+.kbn-ident__home {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -153,21 +152,9 @@
   max-width: 100%;
 }
 .kbn-ident__home:hover,
-.kbn-quiet:hover,
-.kbn-ident__home[aria-expanded='true'],
-.kbn-quiet[aria-expanded='true'] {
+.kbn-ident__home[aria-expanded='true'] {
   background: var(--bg-selected);
   color: var(--strong);
-}
-/* The example menu's note under its items; it wraps at the items' width instead of widening the menu. */
-.kbn-menu-note {
-  width: 0;
-  min-width: 100%;
-  margin: 0;
-  padding: 6px 8px 4px;
-  font-size: calc(11.5px * var(--type-scale-caption));
-  line-height: 16px;
-  color: var(--text-tertiary);
 }
 .kbn .kbn-group > .ui-sg-head {
   margin-top: 28px;

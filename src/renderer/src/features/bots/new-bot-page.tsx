@@ -23,7 +23,6 @@ import {
   type BotExampleId,
   type BotGrant,
   type BotGrantLevel,
-  type BotLimits,
 } from '@shared/bots'
 import { Dropdown, Icon, Popover } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
@@ -52,7 +51,7 @@ import {
   type PendingPackAvatarSelection,
 } from './avatar-picker'
 import { BotAvatar } from './bot-avatar'
-import { BotTemplateMenu, BotTemplateNotice } from './bot-template-menu'
+import { BotTemplatePicker, BotTemplateNotice } from './bot-template-picker'
 import { useBotTemplate } from './use-bot-template'
 import { BotSettingsStyles } from './bot-settings-styles'
 import {
@@ -132,6 +131,8 @@ export default function NewBotPage({
         setName(source.title.length <= BOT_NAME_CHARS ? source.title : '')
         if (!handleTouched) setHandle(slugifyBotHandle(source.slug))
       }
+      if (!avatarTouched && !upload) setAvatar(DEFAULT_AVATAR)
+      setNewLevel(exampleLevel(null))
       setRole(source.body)
       markRoleEdited(false)
     },
@@ -140,9 +141,7 @@ export default function NewBotPage({
       markRoleEdited(false)
     },
   })
-  const [limits, setLimits] = useState<BotLimits>(
-    prefill?.limits ?? start?.limits ?? DEFAULT_BOT_LIMITS,
-  )
+  const limits = prefill?.limits ?? start?.limits ?? DEFAULT_BOT_LIMITS
   const [grants, setGrants] = useState<BotGrant[]>(prefill?.grants ?? [])
   const [newLevel, setNewLevel] = useState<BotGrantLevel>(() => exampleLevel(start?.id))
   const [avatarOpen, setAvatarOpen] = useState(false)
@@ -180,7 +179,6 @@ export default function NewBotPage({
     if (grants.length || picked || pendingPack || upload) toast(t('create.homeReset'))
     setPicked(null)
     setGrants([])
-    setNewLevel(exampleLevel(start?.id))
     setAvatarOpen(false)
     if (avatar.kind === 'image' || avatar.kind === 'pack') {
       setAvatar(DEFAULT_AVATAR)
@@ -194,17 +192,15 @@ export default function NewBotPage({
 
   const problem = picker.loading
     ? t('create.readingTemplate')
-    : picker.replace
-      ? t('create.replacePrompt')
-      : !name.trim()
-        ? t('create.missingName')
-        : !handleOk
-          ? t('create.badHandle')
-          : !choice
-            ? t('create.noAgent')
-            : null
+    : !name.trim()
+      ? t('create.missingName')
+      : !handleOk
+        ? t('create.badHandle')
+        : !choice
+          ? t('create.noAgent')
+          : null
 
-  // An example fills the role, suggested limits and any untouched name, handle or avatar.
+  // An example suggests access only for future additions. Keep existing limits and grants.
   function applyExample(id: BotExampleId | null) {
     const spec = id ? BOT_EXAMPLES.find((e) => e.id === id) : undefined
     const nextIdentity = resolveExampleIdentity(
@@ -229,7 +225,6 @@ export default function NewBotPage({
     setHandle(nextIdentity.handle)
     setAvatar(nextIdentity.avatar)
     setRole(spec ? t(`examples.${spec.id}.role`) : '')
-    setLimits(spec?.limits ?? DEFAULT_BOT_LIMITS)
     setNewLevel(exampleLevel(spec?.id))
   }
 
@@ -476,7 +471,7 @@ export default function NewBotPage({
                 <h2>{t('create.role')}</h2>
               </span>
               <span className="k-head-actions">
-                <BotTemplateMenu key={home} home={home} disabled={saving} picker={picker} />
+                <BotTemplatePicker home={home} disabled={saving} picker={picker} />
               </span>
             </header>
             <BotTemplateNotice picker={picker} />

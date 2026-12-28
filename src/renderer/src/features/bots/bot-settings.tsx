@@ -137,7 +137,7 @@ import { isPrivateEntry, usesChannel } from './channel-view'
 import { DeleteBotDialog } from './delete-bot-dialog'
 import { AddGrantRow, GrantRow, GrantsCard, LevelMenu } from './grant-rows'
 import { RoleEditor } from './new-bot-page'
-import { BotTemplateMenu, BotTemplateNotice } from './bot-template-menu'
+import { BotTemplatePicker, BotTemplateNotice } from './bot-template-picker'
 import { useBotTemplate } from './use-bot-template'
 import {
   NewWebhookPage,
@@ -1001,7 +1001,7 @@ function RoleSection({
             description: facts,
             actions: editing ? (
               <>
-                <BotTemplateMenu home={home} picker={picker} existing disabled={saving} />
+                <BotTemplatePicker home={home} picker={picker} existing disabled={saving} />
                 <span className="kbs-instructions__confirm">
                   {(roleConflict || preview) && (
                     <SetButton
@@ -1020,7 +1020,7 @@ function RoleSection({
                   )}
                   <SetButton
                     variant="primary"
-                    disabled={saving || picker.loading || Boolean(picker.replace)}
+                    disabled={saving || picker.loading}
                     onClick={() => {
                       void saveRole().then((ok) => {
                         if (ok) {

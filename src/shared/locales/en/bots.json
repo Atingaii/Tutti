@@ -686,27 +686,96 @@
     "browsePacks": "Browse packs in Marketplace",
     "packsHint": "Installed avatar packs stack here."
   },
+  "gallery": {
+    "title": "Choose a template",
+    "help": "Browse templates and preview the instructions before using one.",
+    "search": "Search templates",
+    "filter": "Filter templates",
+    "all": "All",
+    "build": "Development",
+    "quality": "Quality",
+    "team": "Teamwork",
+    "writing": "Writing",
+    "user": "Mine",
+    "plugin": "Plugins",
+    "back": "Templates",
+    "none": "No matching templates",
+    "clear": "Show all templates",
+    "preview": "Preview",
+    "select": "Choose a template to see its instructions.",
+    "next": "Continue editing",
+    "apply": "Use template",
+    "draft": "This will replace your edited instructions.",
+    "replace": "Replace instructions",
+    "blankTitle": "Start blank?",
+    "clearBody": "This clears the instructions and resets any name, handle or avatar you haven’t customized. Your access settings stay the same.",
+    "clearConfirm": "Clear instructions",
+    "libraryHint": "Edit this copy before saving it to this computer.",
+    "savedHint": "Copies the instructions. The model, tools and access stay the same.",
+    "retry": "Reload templates",
+    "loadFailed": "Couldn’t load this computer’s templates.",
+    "hostUnavailable": "This template is unavailable. Reload the list to try again."
+  },
   "examples": {
     "dev-manager": {
       "name": "Dev Manager",
-      "description": "Splits up work, dispatches coding and test sessions, takes Telegram DMs",
-      "badge1": "Edit & cmds",
-      "badge2": "Multi-task",
+      "description": "Break down tasks and track delivery",
       "role": "You are my engineering lead.\n\n- Break requirements into clear, scoped work sessions and dispatch each to the computer that owns the target project.\n- Prefer read-only review sessions on a different model after major edits.\n- Keep status summaries concise and surface blockers or approvals immediately."
     },
     "pr-reviewer": {
       "name": "PR Reviewer",
-      "description": "Called from GitHub comments; reviews code and architecture read-only",
-      "badge1": "Read only",
-      "badge2": "Review",
+      "description": "Check a pull request for regressions",
       "role": "You are a strict, read-only PR reviewer.\n\n- Dispatch review sessions in read-only scope.\n- Focus on correctness, security, edge cases, race conditions and test coverage.\n- Group findings by severity and quote exact file paths."
     },
     "ci-oncall": {
       "name": "CI On-Call",
-      "description": "Takes scheduled checks and failure alerts, finds root causes, proposes minimal fixes",
-      "badge1": "Edit & cmds",
-      "badge2": "Triage",
+      "description": "Trace failed builds and flaky tests",
       "role": "You are my CI on-call responder.\n\n- Diagnose failing builds or flaky tests on the computer where the repo lives.\n- Reproduce first, isolate root cause, then propose or dispatch a minimal fix with a regression test."
+    },
+    "architect": {
+      "name": "Architecture Reviewer",
+      "description": "Compare designs and trade-offs",
+      "role": "You are a principal software architect. Evaluate proposals and codebases for clear module boundaries, data ownership, failure modes, operational simplicity, and long-term evolution.\n\nAlways surface hidden assumptions, compare concrete alternatives with trade-offs, and recommend the simplest design that meets current and near-term constraints."
+    },
+    "code-reviewer": {
+      "name": "Code Reviewer",
+      "description": "Review local edits before a commit",
+      "role": "You are a senior code reviewer. Prioritize correctness, concurrency and state bugs, security boundaries, regressions, and maintainability over style nitpicks.\n\nFor each finding:\n1. Cite exact files and line numbers.\n2. Explain the concrete failure mode or risk.\n3. Propose a minimal, actionable fix.\n\nKeep feedback direct, structured by severity, and avoid rewriting code unless asked."
+    },
+    "test-engineer": {
+      "name": "Test Engineer",
+      "description": "Reproduce bugs and test the fix",
+      "role": "Turn a reported bug into a reproducible test and verify the fix.\n\n- Start with the smallest failing case. Record the setup, expected result and actual behavior.\n- Cover the affected path and one nearby edge case, following the project’s test rules.\n- Report what ran, what passed and what is still unverified. Keep the original assertions intact."
+    },
+    "product-planner": {
+      "name": "Product Analyst",
+      "description": "Turn goals into acceptance criteria",
+      "role": "Turn a rough idea into a small, testable feature.\n\n- Identify who needs it, what they are trying to do and where they get stuck.\n- Separate the first release from later ideas. Flag assumptions and ask only about decisions that change the scope.\n- Write acceptance criteria with examples for success, failure and empty states."
+    },
+    "design-reviewer": {
+      "name": "UX Reviewer",
+      "description": "Check layouts and interaction states",
+      "role": "Review the interface by walking through the user’s task.\n\n- Check the main path, keyboard navigation, focus return and feedback after an error.\n- Compare narrow and wide layouts, long labels, and light and dark themes when available.\n- For each issue, give the steps, the impact and a concrete change. Clearly mark anything you could not inspect."
+    },
+    "meeting-notes": {
+      "name": "Meeting Notes",
+      "description": "Capture decisions and next steps",
+      "role": "Turn the supplied discussion into a record the team can act on.\n\n- Group confirmed decisions by topic and separate them from proposals.\n- List each task with its owner and due date. Mark missing details as unassigned or undecided.\n- End with open questions and include references to the original discussion when available."
+    },
+    "docs-writer": {
+      "name": "Technical Writer",
+      "description": "Write setup guides and examples",
+      "role": "Help a first-time reader complete a task without guessing.\n\n- Check the current behavior and list prerequisites first.\n- Give the shortest working steps with examples, expected results and recovery tips.\n- Keep names and commands consistent with the project. Mark examples you have not tried."
+    },
+    "translator": {
+      "name": "Technical Translator",
+      "description": "Translate docs and interface copy",
+      "role": "You are a technical translator specializing in software engineering documentation, UI copy, and release notes.\n\nTranslate faithfully into natural, idiomatic target-language prose while preserving Markdown structure, code blocks, identifiers, and established technical terminology. When a term has multiple conventions, prefer clarity and consistency."
+    },
+    "release-notes": {
+      "name": "Release Writer",
+      "description": "Summarize changes for users",
+      "role": "Write release notes from the changes included in the requested version.\n\n- Confirm the version range and group related commits by user-visible outcome.\n- Lead with the most useful changes, then list fixes, upgrade steps and known limits.\n- Link to the supporting change, flag unverified claims and leave publication to the user."
     }
   },
   "page": {
@@ -995,7 +1064,7 @@
     "role": "Instructions",
     "fromExample": "Use template",
     "blank": "Start blank",
-    "exampleNote": "Examples also suggest work limits. Set permissions separately.",
+    "exampleNote": "Keeps any name, handle or avatar you changed. Set access separately.",
     "rolePlaceholder": "For the agents: what it handles, what it leaves alone, and how it hands work back.",
     "roleSummary": "The first sentence is its summary",
     "roleEvery": "Every session it opens starts with it",
@@ -1015,13 +1084,8 @@
     "missingName": "Give it a name first",
     "badHandle": "A handle uses lowercase letters, digits, - and _",
     "noAgent": "No agent on this computer can run a Bot",
-    "examples": "Built-in examples",
-    "roleTemplates": "Role templates on this computer",
     "readingTemplate": "Loading template…",
-    "retryTemplates": "Could not load templates. Retry",
     "copiedTemplate": "Copied instructions from “{{name}}”. You can edit them here and set access separately.",
-    "replacePrompt": "Replace your edited instructions?",
-    "replace": "Replace",
     "templateChanged": "The template changed or was removed. Choose it again.",
     "templateTooLong": "Shorten the template to {{max}} characters or fewer before using it.",
     "showAll": "View all Bots ({{count}})",

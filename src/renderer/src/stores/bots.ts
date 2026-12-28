@@ -977,7 +977,8 @@ export const useBotsStore = create<BotsStore>()((set, get) => ({
       if (seq === targetsSeq) set({ targets, targetsHome: home })
       return targets
     } catch {
-      return get().targets
+      const state = get()
+      return state.targetsHome === home ? state.targets : []
     }
   },
 

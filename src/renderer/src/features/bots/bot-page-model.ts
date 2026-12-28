@@ -29,6 +29,7 @@ export function platformName(platform: Platform): string {
 }
 
 const NO_CHANNELS: BotChannelView[] = []
+const NO_TARGETS: BotHostTarget[] = []
 
 export function usePersonalBotChat(botId: string): boolean {
   return useBotsStore((s) => {
@@ -49,7 +50,7 @@ export function useBotChannels(botId: string): BotChannelView[] {
 
 /** The computers a Bot can be granted, as its home host lists them, read once on mount. */
 export function useBotTargets(home: string | null): BotHostTarget[] {
-  const targets = useBotsStore((s) => s.targets)
+  const targets = useBotsStore((s) => (s.targetsHome === home ? s.targets : NO_TARGETS))
   const refreshTargets = useBotsStore((s) => s.refreshTargets)
   useEffect(() => {
     void refreshTargets(home)

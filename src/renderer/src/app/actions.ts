@@ -73,9 +73,7 @@ import {
 import {
   draftModelMentions,
   restoreDraftModelMentions,
-  restoreDraftHostMentions,
   setDraftModelMentions,
-  setDraftHostMentions,
 } from '@renderer/features/session/composer/model-mentions'
 import {
   draftMentions,

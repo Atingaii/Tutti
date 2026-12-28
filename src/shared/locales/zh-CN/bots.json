@@ -965,6 +965,7 @@
     "nameLabel": "名字",
     "handleLabel": "代号",
     "livesOn": "住在 {{host}}",
+    "homeReset": "已保留名称和职责。请在新电脑上重新选择模型、资源授权和自定义头像。",
     "chooseHome": "主电脑",
     "role": "职责",
     "fromExample": "选择模板",

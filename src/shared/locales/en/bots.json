@@ -972,6 +972,7 @@
     "nameLabel": "Name",
     "handleLabel": "Handle",
     "livesOn": "Lives on {{host}}",
+    "homeReset": "Name and instructions kept. Choose the model, resource access and any custom avatar on the new computer.",
     "chooseHome": "Home computer",
     "role": "Role",
     "fromExample": "Use template",

@@ -208,10 +208,9 @@ export function RoomEditor({
               hostId={newHome}
               invitation={{
                 cancel,
-                changeHome: setNewHome,
-                created: (botId) => {
+                created: (botId, createdHome) => {
                   const hostId = toBotPerspectiveHostId(
-                    newHome,
+                    createdHome,
                     home,
                     useHostsStore.getState().status?.self.hostId,
                   )

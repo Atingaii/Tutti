@@ -40,7 +40,6 @@ import { useHostDefaultAgent } from '@renderer/stores/host-scope'
 import { isAway, otherHosts, useHostsStore, useResolvedHostLabel } from '@renderer/stores/hosts'
 import {
   openBot,
-  openBotEditor,
   openNewSession,
   useViewStore,
   type BotPrefillDraft,
@@ -78,13 +77,12 @@ export default function NewBotPage({
   example,
   template,
   prefill = null,
-  hostId: home = null,
+  hostId: initialHome = null,
   invitation,
 }: {
   invitation?: {
     cancel: () => void
-    changeHome: (home: string | null) => void
-    created: (botId: string) => void
+    created: (botId: string, home: string | null) => void
   }
   example?: BotExampleId | null
   template?: BotRoleTemplate
@@ -97,6 +95,7 @@ export default function NewBotPage({
   const createBot = useBotsStore((s) => s.create)
   const uploadAvatar = useBotsStore((s) => s.uploadAvatar)
   const applyPackAvatar = useBotsStore((s) => s.applyPackAvatar)
+  const [home, setHome] = useState(initialHome)
   const targets = useBotTargets(home)
   const servers = useSshServers(home)
   const agents = useBotAgentChoices(home)
@@ -173,6 +172,24 @@ export default function NewBotPage({
   const sshGrants = grants.flatMap((grant, index) =>
     grant.kind === 'ssh' ? [{ grant, index }] : [],
   )
+  function changeHome(next: string | null) {
+    if (next === home || saving || picker.loading) return
+    // Keep the in-memory identity and instructions. Resource ids and model choices are host-specific.
+    if (grants.length || picked || pendingPack || upload) toast(t('create.homeReset'))
+    setPicked(null)
+    setGrants([])
+    setNewLevel(exampleLevel(start?.id))
+    setAvatarOpen(false)
+    if (avatar.kind === 'image' || avatar.kind === 'pack') {
+      setAvatar(DEFAULT_AVATAR)
+      setAvatarTouched(false)
+    }
+    setUpload(null)
+    setPendingPack(null)
+    picker.reset()
+    setHome(next)
+  }
+
   const problem = picker.loading
     ? t('create.readingTemplate')
     : picker.replace
@@ -256,7 +273,7 @@ export default function NewBotPage({
           grants,
           limits,
           roleMarkdown: role,
-          ...(prefill?.createdBy ? { createdBy: prefill.createdBy } : {}),
+          ...(home === initialHome && prefill?.createdBy ? { createdBy: prefill.createdBy } : {}),
         },
         home,
       )
@@ -276,7 +293,7 @@ export default function NewBotPage({
           createdBotId: bot.id,
         }).catch(() => undefined)
       }
-      if (invitation) invitation.created(bot.id)
+      if (invitation) invitation.created(bot.id, home)
       else openBot(bot.id)
     } catch (error) {
       toast(errorMessage(error), undefined, { tone: 'warning' })
@@ -333,6 +350,7 @@ export default function NewBotPage({
               >
                 <div className="kbn-avatar-pop__body">
                   <AvatarPicker
+                    key={home}
                     value={avatar}
                     name={name}
                     hostId={home}
@@ -396,17 +414,14 @@ export default function NewBotPage({
                     label: h.name,
                     icon: h.id === null ? LaptopIcon : ComputerIcon,
                     checked: h.id === home,
-                    onSelect: () => {
-                      if (h.id === home) return
-                      if (invitation) invitation.changeHome(h.id)
-                      else openBotEditor(null, { replace: true, hostId: h.id })
-                    },
+                    onSelect: () => changeHome(h.id),
                   }))}
                   title={t('create.chooseHome')}
                   trigger={({ open, toggle }) => (
                     <button
                       type="button"
                       className="kbn-ident__home"
+                      disabled={saving || picker.loading}
                       aria-haspopup="menu"
                       aria-expanded={open}
                       onClick={toggle}
@@ -423,6 +438,7 @@ export default function NewBotPage({
                       ·
                     </span>
                     <AgentModelPicker
+                      key={home}
                       hostId={home}
                       owner={name.trim() || t('create.namePlaceholder')}
                       value={choice}
@@ -443,7 +459,7 @@ export default function NewBotPage({
                 <h2>{t('create.role')}</h2>
               </span>
               <span className="k-head-actions">
-                <BotTemplateMenu home={home} disabled={saving} picker={picker} />
+                <BotTemplateMenu key={home} home={home} disabled={saving} picker={picker} />
               </span>
             </header>
             <BotTemplateNotice picker={picker} />
@@ -463,7 +479,7 @@ export default function NewBotPage({
             <h2>{t('create.resources')}</h2>
             <p>{t('create.resourcesNote')}</p>
           </header>
-          <div className="k-groups">
+          <div key={home} className="k-groups">
             <ResourceGroup label={t('create.space')}>
               <div className="k-row">
                 <div className="ui-sg-row kbg-row">
@@ -519,7 +535,7 @@ export default function NewBotPage({
             <span className="kbn__note">
               {problem ?? t(invitation ? 'rooms.inviteNote' : 'create.footNote')}
             </span>
-            <Button type="button" variant="secondary" onClick={leave}>
+            <Button type="button" variant="secondary" disabled={saving} onClick={leave}>
               {t('create.cancel')}
             </Button>
             <Button

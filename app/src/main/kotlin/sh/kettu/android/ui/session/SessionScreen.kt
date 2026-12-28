@@ -701,6 +701,7 @@ fun SessionScreen(
     var scrollJob by remember(scrollStateKey) { mutableStateOf<Job?>(null) }
     var followScrollJob by remember(scrollStateKey) { mutableStateOf<Job?>(null) }
     var pageAsked by remember(scrollStateKey) { mutableStateOf<Int?>(null) }
+    var pendingFind by remember(scrollStateKey) { mutableStateOf<Pair<String, String>?>(null) }
     var lastObservedVisibleRows by remember(scrollStateKey) {
         mutableStateOf<List<VisibleTranscriptRow>>(emptyList())
     }
@@ -875,9 +876,11 @@ fun SessionScreen(
     // programmatic jumps, short-screen upward drags, or top history pagination.
     LaunchedEffect(listState, scrollStateKey) {
         snapshotFlow { listState.layoutInfo to listState.isScrollInProgress }.collect { (info, scrolling) ->
+            val userScroll = readerScroll.take()
+            if (userScroll != UserScrollDirection.NONE) pendingFind = null
             val update = resolveTranscriptFollowAction(
                 followBottom = followBottom,
-                userScroll = readerScroll.take(),
+                userScroll = userScroll,
                 isScrollInProgress = scrolling,
                 isLoadingOlderAnchorPending = pageAsked != null,
                 distanceToEndPx = info.distanceToEnd(),
@@ -925,18 +928,23 @@ fun SessionScreen(
     // Top history pagination: detaches from bottom explicitly and anchors the visible row once
     // the older page lands above it.
     fun loadOlder() {
+        if (sessionModel.state.value.loadingOlder) return
         val before = sessionModel.state.value.olderCursor ?: return
         detachFromBottom()
         pageAsked = before
         val loading = sessionModel.loadOlderPage()
         if (loading == null) {
+            pendingFind = null
             pageAsked = null
             return
         }
         scope.launch {
             loading.join()
             // A page that did not land leaves nothing to keep in place.
-            if (sessionModel.state.value.olderCursor == before) pageAsked = null
+            if (sessionModel.state.value.olderCursor == before && pageAsked == before) {
+                pendingFind = null
+                pageAsked = null
+            }
         }
     }
     val nearTopForAutoLoad by remember(listState, scrollStateKey) {
@@ -952,7 +960,7 @@ fun SessionScreen(
     }
     // Keyed on the page's cursor, so a page that failed is asked again only on coming back to the top.
     LaunchedEffect(scrollStateKey, nearTopForAutoLoad, sessionState.olderCursor) {
-        if (nearTopForAutoLoad && sessionState.hasOlder) loadOlder()
+        if (nearTopForAutoLoad && sessionState.hasOlder && pendingFind == null) loadOlder()
     }
     // Preserve the reader's exact visual anchor once the older page lands above the viewport.
     val asked = pageAsked
@@ -969,7 +977,13 @@ fun SessionScreen(
                 newItems = items,
                 headerCount = headerCount,
             )
-            if (anchor != null) {
+            val target = pendingFind?.takeIf {
+                sessionState.findOpen && it.first == sessionState.findQuery
+            }?.let { findTranscriptIndexForEntry(items, it.second, headerCount) } ?: -1
+            if (target >= 0) {
+                pendingFind = null
+                listState.requestScrollToItem(target)
+            } else if (anchor != null) {
                 listState.requestScrollToItem(anchor.lazyListIndex, anchor.scrollOffsetPx)
             }
             pageAsked = null
@@ -1058,16 +1072,38 @@ fun SessionScreen(
         findMatchIds = localIds
     }
 
+    // A remote match may be several pages back. Continue only for the same explicit jump.
+    LaunchedEffect(scrollStateKey, pendingFind, sessionState.findOpen, sessionState.findQuery,
+        sessionState.olderCursor, sessionState.loadingOlder, pageAsked, isOnline) {
+        val (query, id) = pendingFind ?: return@LaunchedEffect
+        if (!sessionState.findOpen || query != sessionState.findQuery || !isOnline) {
+            pendingFind = null
+            return@LaunchedEffect
+        }
+        if (pageAsked != null || sessionState.loadingOlder) return@LaunchedEffect
+        val index = findTimelineIndexForEntry(id)
+        when {
+            index >= 0 -> {
+                pendingFind = null
+                jumpToTimelineIndex(index, animated = false)
+            }
+            sessionState.hasOlder -> loadOlder()
+            else -> pendingFind = null
+        }
+    }
+
     fun jumpToFindMatch(nextIndex: Int) {
         if (findMatchIds.isEmpty()) return
         val wrapped = ((nextIndex % findMatchIds.size) + findMatchIds.size) % findMatchIds.size
         findMatchIndex = wrapped
         val entryId = findMatchIds[wrapped]
         val idx = findTimelineIndexForEntry(entryId)
+        pendingFind = null
         if (idx >= 0) {
             jumpToTimelineIndex(idx)
-        } else if (sessionState.hasOlder) {
-            loadOlder()
+        } else if (sessionState.hasOlder && isOnline) {
+            detachFromBottom()
+            pendingFind = sessionState.findQuery to entryId
             app.showToast(KettuStrings.t("Loading earlier messages\u2026"))
         }
     }

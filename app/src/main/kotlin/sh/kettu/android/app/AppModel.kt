@@ -869,17 +869,13 @@ class AppModel(val context: Context) {
             val fetchedBodies = HashMap<String, String>()
             if (showsDetails) {
                 for (reply in caughtUp.take(5)) {
-                    val cachedReply = host.sessionOutputs.value[reply.sessionId]?.reply
-                    val text = if (!cachedReply.isNullOrBlank()) {
-                        cachedReply
-                    } else if (host.isOnline) {
-                        kotlinx.coroutines.withTimeoutOrNull(2_000L) {
-                            runCatching { host.client.sessionOutputs(reply.sessionId).reply }.getOrNull()
-                        }
-                    } else {
-                        null
+                    if (!host.isOnline) break
+                    // The UI cache keeps stale bodies across reconnects, even after a failed fetch.
+                    val text = kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                        runCatchingActive { host.client.sessionOutputs(reply.sessionId).reply }.getOrNull()
                     }
-                    if (!text.isNullOrBlank()) {
+                    val latest = host.sessionSummary(reply.sessionId) ?: continue
+                    if (!text.isNullOrBlank() && BotReplyCatchUpTracker.extractReplyId(latest)?.replyKey == reply.replyKey) {
                         fetchedBodies[reply.sessionId] = text
                     }
                 }

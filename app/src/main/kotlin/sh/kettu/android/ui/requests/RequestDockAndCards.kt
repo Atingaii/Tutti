@@ -4139,18 +4139,20 @@ internal fun BotDeliveryRequestBody(
                     compact = compact,
                 )
             } else {
-                KettuButton(
-                    text = KettuStrings.t("Push PR"),
-                    onClick = { onAnswer("push_pr", emptyMap()) },
-                    style = KettuButtonStyle.Primary,
-                    modifier = Modifier.mainAnswer().weight(1f),
-                    compact = compact,
-                )
+                if (!delivery.hasPr) {
+                    KettuButton(
+                        text = KettuStrings.t("Push PR"),
+                        onClick = { onAnswer("push_pr", emptyMap()) },
+                        style = KettuButtonStyle.Primary,
+                        modifier = Modifier.mainAnswer().weight(1f),
+                        compact = compact,
+                    )
+                }
                 KettuButton(
                     text = KettuStrings.t("Merge"),
                     onClick = { onAnswer("merge", emptyMap()) },
-                    style = KettuButtonStyle.Subtle,
-                    modifier = Modifier.weight(1f),
+                    style = if (delivery.hasPr) KettuButtonStyle.Primary else KettuButtonStyle.Subtle,
+                    modifier = if (delivery.hasPr) Modifier.mainAnswer().weight(1f) else Modifier.weight(1f),
                     compact = compact,
                 )
             }

@@ -1893,13 +1893,15 @@ private fun BotWorktreeDeliveryStickyDock(
                 enabled = connected && !busy,
                 onClick = { onAction(BotDeliveryAction.DISCARD, KettuStrings.t("Discard worktree")) },
             )
-            KettuButton(
-                text = KettuStrings.t("Push & open PR"),
-                style = KettuButtonStyle.Subtle,
-                compact = true,
-                enabled = connected && !busy,
-                onClick = { onAction(BotDeliveryAction.PUSH_PR, KettuStrings.t("Push & open PR")) },
-            )
+            if (delivery?.hasPr != true) {
+                KettuButton(
+                    text = KettuStrings.t("Push & open PR"),
+                    style = KettuButtonStyle.Subtle,
+                    compact = true,
+                    enabled = connected && !busy,
+                    onClick = { onAction(BotDeliveryAction.PUSH_PR, KettuStrings.t("Push & open PR")) },
+                )
+            }
             if (isHeld) {
                 KettuButton(
                     text = KettuStrings.t("Continue merge"),

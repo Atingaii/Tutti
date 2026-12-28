@@ -14,6 +14,15 @@ import org.junit.jupiter.api.Test
  * with cards in them.
  */
 class ReplyCardTest {
+    @Test
+    fun numericGalleryPaths() {
+        val source = "| File | Caption |\n|---|---|\n| 1.png | First |\n| 2.png | Second |\n"
+        for (done in listOf(false, true)) {
+            val card = ReplyCard.parse("gallery", if (done) source else source + "| 3.p", done)
+            assertEquals(listOf("1.png", "2.png"), card.galleryItems().map { it.path })
+        }
+    }
+
     private val samples = Json.parseToJsonElement(
         checkNotNull(javaClass.classLoader.getResource("reply-cards.json")).readText(),
     ).jsonObject

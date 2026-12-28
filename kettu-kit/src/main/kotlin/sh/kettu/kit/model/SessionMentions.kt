@@ -114,8 +114,13 @@ fun SessionMentionsPrompt.parts(): List<SessionMentionPart> {
     return out
 }
 
-/** A sent message as its thread shows it in plain text, without the block written for the agent. */
+/** A sent message as its thread shows it in plain text, without the blocks written for the agent. */
 fun visibleUserText(raw: String): String {
-    val split = splitSessionMentionsPrompt(raw) ?: return raw
-    return split.text.ifEmpty { split.sessions.joinToString(" ") { it.marker } }
+    val sessionSplit = splitSessionMentionsPrompt(raw)
+    val afterSessions = sessionSplit?.text ?: raw
+    val afterHosts = readableHostMentionsText(afterSessions)
+    if (sessionSplit != null && afterHosts.isEmpty()) {
+        return sessionSplit.sessions.joinToString(" ") { it.marker }
+    }
+    return afterHosts
 }

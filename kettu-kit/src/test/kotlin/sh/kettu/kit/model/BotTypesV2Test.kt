@@ -342,6 +342,26 @@ class BotTypesV2Test {
         assertEquals(true, failedStep.stuck?.failed)
         assertEquals(BotDeliveryStepKind.CI, failedStep.stuck?.step?.kind)
 
+        // While the Bot's owning chat is triaging a stuck delivery, it must not wait for the user.
+        val triagingPr = BotDelivery(
+            summary = "CI failed on PR",
+            rule = "Open PR and merge when CI passes",
+            steps = listOf(
+                BotDeliveryStep(kind = BotDeliveryStepKind.PUSH, state = BotDeliveryStepState.DONE),
+                BotDeliveryStep(kind = BotDeliveryStepKind.PR, state = BotDeliveryStepState.DONE, pr = 13067),
+                BotDeliveryStep(kind = BotDeliveryStepKind.CI, state = BotDeliveryStepState.FAILED),
+                BotDeliveryStep(kind = BotDeliveryStepKind.MERGE, state = BotDeliveryStepState.TODO, into = "dev"),
+            ),
+            stoppedAt = 1000.0,
+            triaging = true,
+            reportedAt = 900.0,
+        )
+        assertTrue(triagingPr.hasPr)
+        assertFalse(triagingPr.isUnfinished)
+        assertFalse(triagingPr.waits)
+        assertFalse(triagingPr.isPendingDecision)
+        assertFalse(triagingPr.canHold)
+
         // Live botRequests overlay resolves stale entry snapshots so resolved deliveries clear from pending dock.
         val staleEntry = ThreadEntry.BotDelivery(
             BotDeliveryEntry(

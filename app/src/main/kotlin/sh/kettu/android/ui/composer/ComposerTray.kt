@@ -1333,11 +1333,17 @@ fun ComposerTray(
                     value = effectiveTextFieldValue,
                     onValueChange = { incomingValue ->
                         val incoming = incomingValue.text
-                        val delta = incoming.length - draft.length
-                        if (delta > PASTE_COLLAPSE_THRESHOLD) {
-                            val pastedText = extractInsertedSegment(draft, incoming)
-                            if (pastedText.length > PASTE_COLLAPSE_THRESHOLD) {
-                                sessionModel.addPaste(pastedText)
+                        val previous = textFieldValue
+                        if (incoming.length - previous.text.length > PASTE_COLLAPSE_THRESHOLD && previous.composition == null) {
+                            val range = previous.selection
+                            val replace = range.min == 0 && range.max == previous.text.length
+                            // A collapsed paste is sent after the draft. Keep middle edits inline
+                            // so the unselected suffix stays after the pasted text.
+                            val append = range.collapsed && range.max == previous.text.length && incoming.startsWith(previous.text)
+                            if (replace || append) {
+                                val pasted = if (replace) incoming else incoming.substring(previous.text.length)
+                                sessionModel.addPaste(pasted, replaceDraft = replace)
+                                if (replace) textFieldValue = programmaticDraftValue("")
                                 haptics.contextClick()
                                 return@BasicTextField
                             }
@@ -4888,18 +4894,4 @@ private fun extractTrailingAtQuery(draft: String): String? {
     val tail = draft.substring(idx + 1)
     if (tail.any { it.isWhitespace() }) return null
     return tail
-}
-
-private fun extractInsertedSegment(previous: String, incoming: String): String {
-    var prefix = 0
-    val minLen = minOf(previous.length, incoming.length)
-    while (prefix < minLen && previous[prefix] == incoming[prefix]) prefix++
-    var suffix = 0
-    while (suffix < minLen - prefix &&
-        previous[previous.length - 1 - suffix] == incoming[incoming.length - 1 - suffix]
-    ) {
-        suffix++
-    }
-    val end = (incoming.length - suffix).coerceAtLeast(prefix)
-    return incoming.substring(prefix, end)
 }

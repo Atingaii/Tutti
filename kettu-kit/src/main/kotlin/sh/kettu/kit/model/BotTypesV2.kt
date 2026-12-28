@@ -963,6 +963,8 @@ data class BotDelivery(
     val cleanedAt: Double? = null,
     val empty: Boolean? = null,
     val stoppedAt: Double? = null,
+    /** When a stuck rule-based delivery is being triaged by the Bot's owning chat via its work report. */
+    val triaging: Boolean? = null,
     /** When the user moved on in chat, or its session went back to work, so the delivery stops waiting. */
     val passedAt: Double? = null,
     val reportedAt: Double = 0.0,
@@ -975,9 +977,13 @@ data class BotDelivery(
     val prNumber: Int?
         get() = steps.firstOrNull { it.kind == BotDeliveryStepKind.PR }?.pr
 
-    /** Nothing is decided yet: the user has not gone on in chat, and it is not merged, discarded or cleaned up. */
+    /** True once a pull request has already been opened (completed `pr` step or recorded PR number). */
+    val hasPr: Boolean
+        get() = steps.any { it.kind == BotDeliveryStepKind.PR && (it.state == BotDeliveryStepState.DONE || it.pr != null) }
+
+    /** Nothing is decided yet: the user has not gone on in chat, the Bot chat is not triaging it, and it is not merged, discarded or cleaned up. */
     private val isOpen: Boolean
-        get() = empty != true && choice != BotDeliveryChoice.DISCARD && cleanedAt == null && passedAt == null && !isMerged
+        get() = empty != true && choice != BotDeliveryChoice.DISCARD && cleanedAt == null && passedAt == null && triaging != true && !isMerged
 
     /** The user went on in chat, or its session is back at work, so nothing is answered on it any more. */
     val isPassed: Boolean

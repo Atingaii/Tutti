@@ -211,6 +211,7 @@ import sh.kettu.kit.model.UserEntry
 import sh.kettu.kit.model.WorkflowSuggestion
 import sh.kettu.kit.model.parseGenUiActionNotice
 import sh.kettu.kit.model.plainText
+import sh.kettu.kit.model.splitHostMentionsPrompt
 import sh.kettu.kit.model.splitSessionMentionsPrompt
 import sh.kettu.kit.model.unwrapFencedOutput
 import sh.kettu.kit.model.visibleUserText
@@ -468,7 +469,10 @@ internal class IncrementalTimelineGrouper {
 }
 
 private fun isTurnBoundaryUser(entry: ThreadEntry): Boolean =
-    entry is ThreadEntry.User && entry.entry.approval != true
+    entry is ThreadEntry.User &&
+        entry.entry.approval != true &&
+        entry.entry.steered != true &&
+        entry.entry.kettuEvent?.isKettuDivider != true
 
 private fun groupTimelineRange(
     entries: List<ThreadEntry>,
@@ -510,7 +514,7 @@ private fun groupTimelineRange(
         flushWork()
         when (entry) {
             is ThreadEntry.User -> {
-                lastTurnAgentReply = null
+                if (isTurnBoundaryUser(entry)) lastTurnAgentReply = null
                 into.add(SessionTimelineItem.Entry(entry))
             }
             is ThreadEntry.Agent -> {
@@ -1938,6 +1942,7 @@ internal fun UserMessageBubble(
         return
     }
     val prompt = remember(text) { splitSessionMentionsPrompt(text) }
+    val hostPrompt = remember(text, prompt) { splitHostMentionsPrompt(prompt?.text ?: text) }
     val shownText = remember(text) { visibleUserText(text) }
     val isQuotedInput = entry.from != null || entry.kettu == true || entry.channel != null
     var showMenu by remember(entry.id) { mutableStateOf(false) }
@@ -2060,9 +2065,10 @@ internal fun UserMessageBubble(
                 if (text.isNotEmpty()) {
                     val bubbleStyle = KettuType.body.copy(fontSize = 15.5.sp, lineHeight = 23.5.sp)
                     val bubbleMaxLines = if (isLongMessage && !expandedLong) 6 else Int.MAX_VALUE
-                    if (prompt != null) {
+                    if (prompt != null || hostPrompt != null) {
                         SessionMentionsText(
                             prompt = prompt,
+                            hostPrompt = hostPrompt,
                             sessionId = sessionId,
                             host = host,
                             highlightQuery = highlightQuery,
@@ -4750,6 +4756,7 @@ internal fun ThreadRequestTimelineCard(
             val (label, tone) = when {
                 d.waits -> KettuStrings.t("Waiting for you (board)") to HistoryTone.Waiting
                 d.isPassed -> KettuStrings.t("Continued in chat") to HistoryTone.Neutral
+                d.triaging == true -> KettuStrings.t("Delivering…") to HistoryTone.Neutral
                 d.steps.any { it.state == sh.kettu.kit.model.BotDeliveryStepState.FAILED } ->
                     KettuStrings.t("Failed") to HistoryTone.Negative
                 else -> KettuStrings.t("Done") to HistoryTone.Positive

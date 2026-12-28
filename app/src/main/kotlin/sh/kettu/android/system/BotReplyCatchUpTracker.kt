@@ -411,7 +411,7 @@ internal class BotReplyCatchUpTracker(
                         sessionId = snap.sessionId,
                         botId = snap.botId,
                         title = formatReplyTitle(snap),
-                        fallbackBody = snap.description?.trim().orEmpty(),
+                        fallbackBody = "",
                         agentId = snap.agentId,
                         endedAtMs = reply.endedAtMs,
                         replyKey = reply.replyKey,
@@ -454,11 +454,9 @@ internal class BotReplyCatchUpTracker(
     }
 
     fun markSessionSeen(hostId: String, sessionId: String, summary: SessionSummary?) = synchronized(lock) {
-        liveNotifiedAtMs[liveKey(hostId, sessionId)] = clock()
-        if (summary != null) {
-            val reply = extractReplyId(summary) ?: return
-            recordHandledReplyLocked(hostId, sessionId, reply)
-        }
+        // Only a live delivery needs a grace period while its summary catches up.
+        val reply = summary?.let { extractReplyId(it) } ?: return
+        recordHandledReplyLocked(hostId, sessionId, reply)
     }
 
     fun forgetHost(hostId: String) = synchronized(lock) {

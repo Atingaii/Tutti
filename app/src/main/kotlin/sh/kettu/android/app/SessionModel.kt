@@ -1554,8 +1554,13 @@ class SessionModel(
         maybeAttachEarly(tab.mentionToken)
     }
 
-    fun addPaste(text: String) {
-        editDraft { it.copy(pasted = it.pasted + PastedText(text = text)) }
+    fun addPaste(text: String, replaceDraft: Boolean = false) {
+        editDraft {
+            it.copy(
+                draft = if (replaceDraft) "" else it.draft,
+                pasted = it.pasted + PastedText(text = text),
+            )
+        }
     }
 
     fun removePaste(id: String) {

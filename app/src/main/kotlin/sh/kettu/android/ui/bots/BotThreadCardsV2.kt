@@ -329,6 +329,7 @@ fun BotDeliveryCard(
                     fg = when {
                         needsAction -> colors.att
                         liveDelivery.isPassed -> colors.ink2
+                        liveDelivery.triaging == true -> colors.fox
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.FAILED } -> colors.dangerStrong
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.RUNNING } -> colors.fox
                         else -> colors.success
@@ -336,6 +337,7 @@ fun BotDeliveryCard(
                     bg = when {
                         needsAction -> colors.attTint
                         liveDelivery.isPassed -> colors.subtle
+                        liveDelivery.triaging == true -> colors.controlTint
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.FAILED } -> colors.dangerTint
                         liveDelivery.steps.any { it.state == BotDeliveryStepState.RUNNING } -> colors.controlTint
                         else -> colors.successTint
@@ -523,20 +525,22 @@ fun BotDeliveryDetailBlock(
         when {
             delivery.awaitsChoice -> {
                 AnswerRow {
-                    KettuButton(
-                        text = BotV2Labels.deliveryActionLabel(BotDeliveryAction.PUSH_PR),
-                        style = KettuButtonStyle.Primary,
-                        compact = true,
-                        enabled = online && busyAction == null,
-                        modifier = Modifier.mainAnswer().weight(1.2f),
-                        onClick = { trigger(BotDeliveryAction.PUSH_PR) },
-                    )
+                    if (!delivery.hasPr) {
+                        KettuButton(
+                            text = BotV2Labels.deliveryActionLabel(BotDeliveryAction.PUSH_PR),
+                            style = KettuButtonStyle.Primary,
+                            compact = true,
+                            enabled = online && busyAction == null,
+                            modifier = Modifier.mainAnswer().weight(1.2f),
+                            onClick = { trigger(BotDeliveryAction.PUSH_PR) },
+                        )
+                    }
                     KettuButton(
                         text = BotV2Labels.deliveryActionLabel(BotDeliveryAction.MERGE),
-                        style = KettuButtonStyle.Subtle,
+                        style = if (delivery.hasPr) KettuButtonStyle.Primary else KettuButtonStyle.Subtle,
                         compact = true,
                         enabled = online && busyAction == null,
-                        modifier = Modifier.weight(1f),
+                        modifier = if (delivery.hasPr) Modifier.mainAnswer().weight(1.2f) else Modifier.weight(1f),
                         onClick = { trigger(BotDeliveryAction.MERGE) },
                     )
                     KettuButton(

@@ -320,6 +320,26 @@ class BotBackgroundAndCatchUpTest {
     }
 
     @Test
+    fun `opening a Bot chat records only the reply seen before a short disconnect`() {
+        var now = 100_000L
+        val store = FakeStore()
+        val tracker = BotReplyCatchUpTracker(store = store, clock = { now })
+        val old = botMainSession("s", endedAtMs = 50_000L)
+        val next = botMainSession("s", endedAtMs = 110_000L)
+        fun snapshots(session: SessionSummary) =
+            BotReplyCatchUpTracker.collectSnapshots(listOf(session), emptyList())
+
+        assertTrue(tracker.reconcileOnReconnect("host", snapshots(old)).isEmpty())
+        tracker.markSessionSeen("host", "s", old)
+        now += 12_000
+        assertTrue(tracker.reconcileOnReconnect("host", snapshots(old)).isEmpty())
+        val caught = tracker.reconcileOnReconnect("host", snapshots(next))
+        assertEquals(listOf(110_000L), caught.map { it.endedAtMs })
+        val restarted = BotReplyCatchUpTracker(store = store, clock = { now })
+        assertTrue(restarted.reconcileOnReconnect("host", snapshots(next)).isEmpty())
+    }
+
+    @Test
     fun `reconnect catch-up handles 0, 1, and multiple replies, seen elsewhere, live notified, double reconnect, and process restart`() {
         var nowMs = 100_000L
         val store = FakeStore()

@@ -172,7 +172,10 @@ export class RolesService {
   /** The roles for New session and the tools. */
   async list(): Promise<TuttiRole[]> {
     const all = await this.entries()
-    return all.map((entry) => this.describe(entry, all))
+    return all.map((entry) => ({
+      ...this.describe(entry, all),
+      ...(entry.version ? { version: entry.version } : {}),
+    }))
   }
 
   /** 为 Marketplace 返回包含来源与本地文件路径的自定义角色列表。 */

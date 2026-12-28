@@ -1903,6 +1903,8 @@ export interface RoleDraft {
 
 /** One of Tutti's roles that a file holds, a plugin's or the user's own. */
 export interface TuttiRole {
+  /** A user template revision for on-demand reads. Absent on older hosts and plugin templates. */
+  version?: string
   /** What names it where a session starts as it: its own name, qualified when two share it. */
   ref: string
   title: string

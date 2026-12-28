@@ -56,12 +56,17 @@ it('edits user roles without replacing unrelated files or erasing tool metadata'
     const first = await roles.read('review')
     expect(first).toMatchObject(draft)
     expect(first.version).toMatch(/^[a-f0-9]{64}$/)
+    const [summary] = await roles.list()
+    expect(summary).toMatchObject({ ref: 'review', version: first.version })
+    expect(summary).not.toHaveProperty('body')
+    expect(summary).not.toHaveProperty('file')
     const source =
       '---\nname: Review # keep\ntracking: extra\nskills: [existing]\n---\nOld instructions\n'
     await writeFile(file, source)
     await expect(roles.save(first)).rejects.toThrow()
     await expect(roles.delete('review', first.version!)).rejects.toThrow()
     const current = await roles.read('review')
+    expect(current.version).not.toBe(summary?.version)
     await roles.save({ ...current, title: 'Review again', body: 'Check again.' })
     const saved = await roles.read('review')
     expect(saved.needs.skills).toEqual(['existing'])

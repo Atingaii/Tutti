@@ -307,18 +307,18 @@ struct BotRoleEditor: View {
       }
       .background { Color.clear.raised(.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous)) }
       .padding(.horizontal, 16)
-      if let host, host.isMine {
+      if let host {
         NavigationLink {
           RolesPage(
-            host: host, currentInstructions: text,
-            use: { _, instructions in
-              text = instructions
+            host: host, currentInstructions: text, currentName: name,
+            use: { draft, _ in
+              text = draft.body
               preview = true
             })
         } label: {
-          Label("Use role template", image: .users)
+          Label("Choose a template", image: .users)
         }
-        .disabled(!host.state.isConnected || saving)
+        .disabled(saving)
       }
       if text.utf16.count > RoleDraft.botInstructionLimit {
         Text("Bot instructions can be up to 20,000 characters.").foregroundStyle(Palette.danger)

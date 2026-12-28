@@ -1701,38 +1701,43 @@ public struct BotCopiedSessionResult: Codable, Hashable, Sendable {
   }
 }
 
-// MARK: - 内置 3 个 Bot 示例模板
+// MARK: - Built-in Bot templates
 
-/// 新建 Bot 页面“从示例开始”的内置模板规格。
+/// The order and stable IDs match the Bot gallery in the workspace.
 public struct BotExampleSpec: Hashable, Sendable, Identifiable {
+  public enum Group: String, CaseIterable, Sendable {
+    case build, quality, team, writing
+  }
+
   public var id: String
+  public var group: Group
   public var defaultHandle: String
   public var avatar: BotAvatar
   public var defaultChatLevel: BotGrantLevel
   public var limits: BotLimits
 
+  private static func starter(
+    _ id: String, _ group: Group, _ handle: String, _ preset: BotAvatarPreset,
+    _ palette: BotAvatarPalette, _ level: BotGrantLevel
+  ) -> BotExampleSpec {
+    BotExampleSpec(
+      id: id, group: group, defaultHandle: handle, avatar: .preset(preset: preset, palette: palette),
+      defaultChatLevel: level, limits: .standard)
+  }
+
   public static let all: [BotExampleSpec] = [
-    BotExampleSpec(
-      id: "dev-manager",
-      defaultHandle: "dev",
-      avatar: .preset(preset: .fox, palette: .fox),
-      defaultChatLevel: .commands,
-      limits: .standard
-    ),
-    BotExampleSpec(
-      id: "pr-reviewer",
-      defaultHandle: "reviewer",
-      avatar: .preset(preset: .owl, palette: .indigo),
-      defaultChatLevel: .read,
-      limits: .standard
-    ),
-    BotExampleSpec(
-      id: "ci-oncall",
-      defaultHandle: "oncall",
-      avatar: .preset(preset: .penguin, palette: .amber),
-      defaultChatLevel: .commands,
-      limits: .standard
-    ),
+    starter("dev-manager", .build, "dev", .fox, .fox, .commands),
+    starter("pr-reviewer", .quality, "reviewer", .owl, .indigo, .read),
+    starter("ci-oncall", .quality, "oncall", .penguin, .amber, .commands),
+    starter("architect", .build, "architect", .elephant, .cyan, .read),
+    starter("code-reviewer", .quality, "code-review", .bear, .sage, .read),
+    starter("test-engineer", .build, "tester", .rabbit, .rose, .commands),
+    starter("product-planner", .team, "planner", .lion, .amber, .read),
+    starter("design-reviewer", .team, "ux", .bat, .plum, .read),
+    starter("meeting-notes", .team, "scribe", .snail, .rose, .read),
+    starter("docs-writer", .writing, "docs", .turtle, .sage, .write),
+    starter("translator", .writing, "translator", .lamb, .cyan, .read),
+    starter("release-notes", .writing, "release", .whale, .indigo, .read),
   ]
 }
 

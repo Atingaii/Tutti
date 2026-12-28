@@ -1,24 +1,30 @@
 import KettuKit
 import SwiftUI
 
-/// The roles of a computer: the owner's own, the plugins' to copy, and three to start from.
+/// Bot setup and settings share the same starter gallery and computer-specific templates.
 struct RolesPage: View {
   let host: HostModel
   var currentInstructions: String = ""
-  var use: ((String, String) -> Void)?
+  var currentName: String = ""
+  var use: ((RoleDraft, BotExampleSpec?) -> Void)?
+  @State private var query = ""
+  @State private var category: BotExampleSpec.Group?
+  @State private var preview: TemplatePreview?
+  @State private var pending: TemplateAction?
+  @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 136
   @Environment(\.dismiss) private var dismiss
   @State private var roles: [KettuRole]?
   @State private var reading: KettuRole?
   @State private var duplicating = false
-  @State private var confirm: Confirmation?
   @State private var unsupported = false
   @State private var readError: String?
   @State private var editing: RoleEdit?
   @State private var failure: String?
 
   var body: some View {
-    let custom = (roles ?? []).filter { $0.origin == .user }
-    let plugins = (roles ?? []).filter { $0.origin != .user }
+    let visible = (roles ?? []).filter { matches([$0.title, $0.description, $0.ref]) }
+    let custom = visible.filter { $0.origin == .user }
+    let plugins = visible.filter { $0.origin != .user }
     Form {
       Section {
         SetLeadText(
@@ -26,77 +32,67 @@ struct RolesPage: View {
             ? Text("Reuse instructions in Bots and new sessions. Editing a template leaves existing Bots unchanged.")
             : Text("Copy the instructions into this Bot. Its model, tools and access stay the same."))
       }
-      if unsupported {
-        Section { NeedsNewerKettu(host: host, icon: .user) }
-      } else if let readError, roles == nil {
-        Section {
-          SetRow(
-            Text("Couldn’t load templates"), note: Text(verbatim: readError), lead: .icon(.alertCircle),
-            noteLines: nil
-          ) {}
-          Button("Try again") { Task { await read() } }
-        }
-      } else if roles == nil {
-        Section { LoadingRow(host: host) }
-      } else {
-        if !custom.isEmpty {
+      if host.isMine && host.state.isConnected {
+        if unsupported {
+          Section { NeedsNewerKettu(host: host, icon: .user) }
+        } else if let readError, roles == nil {
           Section {
-            ForEach(custom) { role in
-              SetAction {
-                open(role)
-              } row: {
-                SetRow(
-                  Text(verbatim: role.title), note: Self.note(role.description), lead: .icon(.user),
-                  value: suggested(role))
-              }
-              .contextMenu {
-                if use == nil {
-                  Button("Duplicate", image: .copy) { open(role, copy: true) }
+            SetRow(
+              Text("Couldn’t load templates"), note: Text(verbatim: readError), lead: .icon(.alertCircle),
+              noteLines: nil
+            ) {}
+            Button("Try again") { Task { await read() } }
+          }
+        } else if roles == nil {
+          Section { LoadingRow(host: host) }
+        } else {
+          if !custom.isEmpty {
+            Section {
+              ForEach(custom) { role in
+                SetAction {
+                  open(role)
+                } row: {
+                  SetRow(
+                    Text(verbatim: role.title), note: Self.note(role.description), lead: .icon(.user),
+                    value: suggested(role))
+                }
+                .contextMenu {
+                  if use == nil {
+                    Button("Duplicate", image: .copy) { open(role, copy: true) }
+                  }
                 }
               }
+            } header: {
+              SetHead(Text("My templates"), count: custom.count)
             }
-          } header: {
-            SetHead(Text("My templates"), count: custom.count)
           }
-        }
-        if !plugins.isEmpty {
-          Section {
-            ForEach(plugins) { role in
-              SetAction {
-                open(role, copy: true)
-              } row: {
-                SetRow(Text(verbatim: role.title), note: Self.plugin(role), lead: .icon(.user)) {}
+          if !plugins.isEmpty {
+            Section {
+              ForEach(plugins) { role in
+                SetAction {
+                  open(role, copy: true)
+                } row: {
+                  SetRow(Text(verbatim: role.title), note: Self.plugin(role), lead: .icon(.user)) {}
+                }
+                .accessibilityHint(use == nil ? Text("Makes a copy of your own") : Text("Use template"))
               }
-              .accessibilityHint(use == nil ? Text("Makes a copy of your own") : Text("Use template"))
-            }
-          } header: {
-            SetHead(Text("Plugin templates"), count: plugins.count)
-          } footer: {
-            if use == nil { FormFootnoteMark { Text("Copy one to make it your own.") } }
-          }
-        }
-        Section {
-          ForEach(RoleStarter.all) { starter in
-            SetRow(Text(starter.title), note: Text(starter.line), lead: .icon(starter.icon)) {
-              Button("Use") {
-                let next = RoleEdit(starter: starter, taken: taken)
-                if use != nil { choose(next.draft) } else { editing = next }
-              }
-              .buttonStyle(.secondary(.small))
-              .accessibilityLabel(Text("Use \(String(localized: starter.title))"))
+            } header: {
+              SetHead(Text("Plugin templates"), count: plugins.count)
+            } footer: {
+              if use == nil { FormFootnoteMark { Text("Copy one to make it your own.") } }
             }
           }
-        } header: {
-          Text("Starter templates")
         }
       }
+      starters
     }
-    .disabled(reading != nil || !host.state.isConnected)
-    .formPage(Text("Role templates"), computer: host)
+    .disabled(reading != nil)
+    .formPage(use == nil ? Text("Bot templates") : Text("Choose a template"), computer: host)
+    .searchable(text: $query, prompt: Text("Search templates"))
     .toolbar {
       if reading != nil {
         ToolbarItem(placement: .topBarTrailing) { ProgressView() }
-      } else if roles != nil, use == nil {
+      } else if host.isMine, roles != nil, !unsupported {
         ToolbarItem(placement: .topBarTrailing) {
           Button("New template", image: .plus) { editing = RoleEdit(taken: taken) }
             .disabled(!host.state.isConnected)
@@ -104,14 +100,19 @@ struct RolesPage: View {
       }
     }
     .refreshable { await read() }
-    .confirmation($confirm)
     .task(id: reading) {
       guard let item = reading else { return }
       await load(item)
     }
     .task(id: host.state.isConnected) { await follow() }
+    .sheet(item: $preview, onDismiss: finishPreview) { value in
+      templatePreview(value).kettuSheet()
+    }
     .sheet(item: $editing) { edit in
-      RoleEditor(host: host, edit: edit) { await read() }.kettuSheet()
+      RoleEditor(host: host, edit: edit, currentName: currentName, currentInstructions: currentInstructions) {
+        query = ""
+        await read()
+      }.kettuSheet()
     }
     .failureAlert($failure)
   }
@@ -134,6 +135,7 @@ struct RolesPage: View {
   }
 
   private func follow() async {
+    guard host.isMine, host.state.isConnected else { return }
     await read()
     for await event in host.events() {
       let type = event["type"]?.stringValue
@@ -142,7 +144,7 @@ struct RolesPage: View {
   }
 
   private func read() async {
-    guard host.state.isConnected else { return }
+    guard host.isMine, host.state.isConnected else { return }
     do {
       let list = try await host.client.kettuRoles()
       try Task.checkCancellation()
@@ -170,7 +172,7 @@ struct RolesPage: View {
       try Task.checkCancellation()
       guard reading == item, host.state.isConnected else { return }
       if use != nil {
-        choose(draft)
+        preview = TemplatePreview(draft: draft, starter: nil)
       } else {
         editing = RoleEdit(source: draft, copy: duplicating || item.origin != .user, taken: taken)
       }
@@ -184,58 +186,162 @@ struct RolesPage: View {
     }
   }
 
-  private func choose(_ draft: RoleDraft) {
-    guard let use else { return }
-    guard draft.body.utf16.count <= RoleDraft.botInstructionLimit else {
-      failure = String(localized: "Shorten the template to 20,000 characters to use it in a Bot.")
-      return
+  private func matches(_ fields: [String]) -> Bool {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return term.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(term) }
+  }
+
+  private var starters: some View {
+    let shown = BotExampleSpec.all.filter { item in
+      (category == nil || category == item.group)
+        && matches([item.templateName, item.templateNote, item.defaultHandle, item.group.templateSection])
     }
-    let apply = {
-      use(draft.title, draft.body)
-      dismiss()
-    }
-    if !currentInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, currentInstructions != draft.body {
-      confirm = Confirmation(
-        title: String(localized: "Replace Bot instructions?"),
-        message: String(localized: "Replace the current text with “\(draft.title)”? You can review it before saving."),
-        action: String(localized: "Replace"), run: apply)
-    } else {
-      apply()
+    return Section {
+      if shown.isEmpty {
+        if !(roles ?? []).contains(where: { matches([$0.title, $0.description, $0.ref]) }) || category != nil {
+          Text("No matching templates").foregroundStyle(Palette.ink3)
+        }
+      } else {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: cardWidth), spacing: 10)], spacing: 10) {
+          ForEach(shown) { item in
+            Button {
+              preview = TemplatePreview(draft: item.templateDraft, starter: item)
+            } label: {
+              VStack(alignment: .leading, spacing: 6) {
+                BotAvatarView(
+                  avatar: item.avatar, size: 34, fallbackName: item.templateName, ground: Palette.card,
+                  showStatusDot: false, quiet: true)
+                Text(verbatim: item.templateName)
+                  .font(Typography.scaled(15, .semibold, relativeTo: .subheadline))
+                  .foregroundStyle(Palette.ink).lineLimit(2, reservesSpace: true)
+                Text(verbatim: item.templateNote)
+                  .font(Typography.facts).foregroundStyle(Palette.ink2).lineLimit(3, reservesSpace: true)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(12)
+              .background { Color.clear.raised(.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous)) }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityHint(Text("Template preview"))
+          }
+        }
+        .formBareRow()
+      }
+    } header: {
+      SetHead(title: Text("Starter templates")) {
+        Menu {
+          Picker("Pick a category", selection: $category) {
+            Text("All templates").tag(nil as BotExampleSpec.Group?)
+            ForEach(BotExampleSpec.Group.allCases, id: \.self) { group in
+              Text(verbatim: group.templateSection).tag(Optional(group))
+            }
+          }
+        } label: {
+          HStack(spacing: 4) {
+            if let category { Text(verbatim: category.templateSection) } else { Text("All templates") }
+            Image(icon: .chevronDown).font(Typography.icon(12))
+          }
+        }
+      }
     }
   }
 
-}
+  private struct TemplatePreview: Identifiable {
+    let id = UUID()
+    let draft: RoleDraft
+    let starter: BotExampleSpec?
+  }
 
-/// A role Kettu hands out to start from.
-struct RoleStarter: Identifiable {
-  let slug: String
-  let icon: ImageResource
-  let title: LocalizedStringResource
-  let line: LocalizedStringResource
-  let body: LocalizedStringResource
+  private enum TemplateAction {
+    case apply(TemplatePreview)
+    case customize(RoleEdit)
+  }
 
-  var id: String { slug }
+  /// Wait for the preview to leave before opening an editor or returning to the Bot.
+  private func finishPreview() {
+    let action = pending
+    pending = nil
+    switch action {
+    case .apply(let item):
+      use?(item.draft, item.starter)
+      dismiss()
+    case .customize(let edit): editing = edit
+    case nil: break
+    }
+  }
 
-  static let all = [
-    RoleStarter(
-      slug: "code-reviewer", icon: .review, title: "Code Reviewer",
-      line: "Finds what is wrong, and says how to fix it",
-      body:
-        "You are a senior code reviewer. Prioritize correctness, concurrency and state bugs, security boundaries, regressions, and maintainability over style nitpicks.\n\nFor each finding:\n1. Cite exact files and line numbers.\n2. Explain the concrete failure mode or risk.\n3. Propose a minimal, actionable fix.\n\nKeep feedback direct, structured by severity, and avoid rewriting code unless asked."
-    ),
-    RoleStarter(
-      slug: "architect", icon: .layers, title: "Architecture Reviewer",
-      line: "Weighs boundaries, trade-offs and what can fail",
-      body:
-        "You are a principal software architect. Evaluate proposals and codebases for clear module boundaries, data ownership, failure modes, operational simplicity, and long-term evolution.\n\nAlways surface hidden assumptions, compare concrete alternatives with trade-offs, and recommend the simplest design that meets current and near-term constraints."
-    ),
-    RoleStarter(
-      slug: "translator", icon: .language, title: "Technical Translator",
-      line: "Keeps the terms, the code and the layout",
-      body:
-        "You are a technical translator specializing in software engineering documentation, UI copy, and release notes.\n\nTranslate faithfully into natural, idiomatic target-language prose while preserving Markdown structure, code blocks, identifiers, and established technical terminology. When a term has multiple conventions, prefer clarity and consistency."
-    ),
-  ]
+  private func templatePreview(_ item: TemplatePreview) -> some View {
+    let draft = item.draft
+    let long = draft.body.utf16.count > RoleDraft.botInstructionLimit
+    let replace =
+      !currentInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && currentInstructions != draft.body
+    return NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          HStack(spacing: 12) {
+            if let starter = item.starter {
+              BotAvatarView(
+                avatar: starter.avatar, size: 44, fallbackName: draft.title, ground: Palette.card,
+                showStatusDot: false, quiet: true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+              Text(verbatim: draft.title).font(.headline).foregroundStyle(Palette.ink)
+              if !draft.description.isEmpty {
+                Text(verbatim: draft.description).font(Typography.facts).foregroundStyle(Palette.ink2)
+              }
+            }
+          }
+          Divider()
+          Text(verbatim: draft.body).font(Typography.body).lineSpacing(3)
+            .foregroundStyle(Palette.ink).textSelection(.enabled)
+          if long, use != nil {
+            Text("Shorten the template to 20,000 characters to use it in a Bot.").foregroundStyle(Palette.danger)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(20)
+      }
+      .navigationTitle(Text("Template preview"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Close", image: .close) { preview = nil }.labelStyle(.iconOnly)
+        }
+        if host.isMine, host.state.isConnected, roles != nil, !unsupported {
+          ToolbarItem(placement: .topBarTrailing) {
+            Button {
+              if let starter = item.starter {
+                pending = .customize(RoleEdit(starter: starter, taken: taken))
+              } else {
+                pending = .customize(RoleEdit(source: draft, copy: true, taken: taken))
+              }
+              preview = nil
+            } label: {
+              if item.starter == nil { Text("Duplicate") } else { Text("Customize") }
+            }
+          }
+        }
+      }
+      .safeAreaInset(edge: .bottom) {
+        if use != nil {
+          VStack(spacing: 10) {
+            Divider()
+            Button {
+              pending = .apply(item)
+              preview = nil
+            } label: {
+              Group {
+                if replace { Text("Replace instructions") } else { Text("Use template") }
+              }.frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(long)
+            .padding(.horizontal, 20).padding(.bottom, 10)
+          }
+          .background(Palette.card)
+        }
+      }
+    }.background(Palette.card)
+  }
 }
 
 /// What a role's editor opens on: one of the owner's, a copy, a starter or a blank one.
@@ -263,10 +369,8 @@ struct RoleEdit: Identifiable {
     self.taken = taken
   }
 
-  init(starter: RoleStarter, taken: Set<String>) {
-    draft = RoleDraft(
-      slug: "", title: String(localized: starter.title), description: String(localized: starter.line),
-      body: String(localized: starter.body))
+  init(starter: BotExampleSpec, taken: Set<String>) {
+    draft = starter.templateDraft
     self.taken = taken
   }
 }
@@ -275,6 +379,8 @@ struct RoleEdit: Identifiable {
 private struct RoleEditor: View {
   let host: HostModel
   let edit: RoleEdit
+  let currentName: String
+  let currentInstructions: String
   let saved: () async -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var draft: RoleDraft
@@ -283,9 +389,13 @@ private struct RoleEditor: View {
   @State private var confirm: Confirmation?
   @State private var failure: String?
 
-  init(host: HostModel, edit: RoleEdit, saved: @escaping () async -> Void) {
+  init(
+    host: HostModel, edit: RoleEdit, currentName: String, currentInstructions: String, saved: @escaping () async -> Void
+  ) {
     self.host = host
     self.edit = edit
+    self.currentName = currentName
+    self.currentInstructions = currentInstructions
     self.saved = saved
     _draft = State(initialValue: edit.draft)
   }
@@ -304,6 +414,14 @@ private struct RoleEditor: View {
         Section {
           SetField(Text("Name"), prompt: Text("Code Reviewer"), text: $draft.title)
           SetField(Text("In one line"), text: $draft.description)
+          if draft.body.isEmpty && edit.slug == nil
+            && !currentInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          {
+            Button("Fill from current Bot") {
+              if draft.title.isEmpty { draft.title = currentName }
+              draft.body = currentInstructions
+            }
+          }
         }
         runsWith
         Section {

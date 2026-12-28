@@ -101,6 +101,20 @@ struct NewBotRoute: Hashable, Codable {
 
 // MARK: - Bot v2 共享文案与色彩语义
 
+extension BotExampleSpec {
+  var templateName: String { NSLocalizedString("bot.template.\(id).name", comment: "") }
+  var templateNote: String { NSLocalizedString("bot.template.\(id).description", comment: "") }
+  var instructions: String { NSLocalizedString("bot.template.\(id).role", comment: "") }
+
+  var templateDraft: RoleDraft {
+    RoleDraft(slug: "", title: templateName, description: templateNote, body: instructions)
+  }
+}
+
+extension BotExampleSpec.Group {
+  var templateSection: String { NSLocalizedString("bot.template.group.\(rawValue)", comment: "") }
+}
+
 enum BotV2Labels {
   static func grantLevelTitle(_ level: BotGrantLevel) -> String {
     switch level {
@@ -301,64 +315,6 @@ enum BotV2Labels {
 
   static func byteSizeText(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-  }
-
-  static func exampleTitle(_ id: String) -> String {
-    switch id {
-    case "dev-manager": String(localized: "Dev manager")
-    case "pr-reviewer": String(localized: "Reviewer")
-    case "ci-oncall": String(localized: "On call")
-    default: id
-    }
-  }
-
-  /// What it does in two words, under its name on a card.
-  static func exampleLine(_ id: String) -> String {
-    switch id {
-    case "dev-manager": String(localized: "Ships code")
-    case "pr-reviewer": String(localized: "Reads PRs")
-    case "ci-oncall": String(localized: "Watches")
-    default: ""
-    }
-  }
-
-  /// The name a Bot made from it starts with.
-  static func exampleName(_ id: String) -> String {
-    id == "dev-manager" ? String(localized: "Dev") : exampleTitle(id)
-  }
-
-  static func exampleDescription(_ id: String) -> String {
-    switch id {
-    case "dev-manager": String(localized: "Coordinates feature work, bug fixes, and pull requests across projects.")
-    case "pr-reviewer": String(localized: "Reviews pull requests for correctness, edge cases, and regressions.")
-    case "ci-oncall": String(localized: "Investigates failing CI runs, flaky tests, and build regressions.")
-    default: ""
-    }
-  }
-
-  static func exampleRoleMarkdown(_ id: String) -> String {
-    switch id {
-    case "dev-manager":
-      """
-      # Role
-      Split work into jobs, hand each to a session, report back here. Keep big requests in separate sessions and say clearly how far each one is.
-
-      # Delivery
-      After tests pass, push the branch and open a pull request targeting `dev`. Wait for review before merging.
-      """
-    case "pr-reviewer":
-      """
-      # Role
-      Inspect diffs and pull requests with read-only discipline. Flag correctness bugs, concurrency issues, and missing tests concisely.
-      """
-    case "ci-oncall":
-      """
-      # Role
-      Triage failed CI checks and broken builds. Reproduce failures locally, isolate root causes, and propose minimal fixes.
-      """
-    default:
-      ""
-    }
   }
 
   static func webhookCauseText(_ cause: BotWebhookCause?, fallback: String?) -> String {

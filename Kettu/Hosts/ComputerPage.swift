@@ -485,7 +485,7 @@ struct ComputerSections: View {
   private var bots: some View {
     Section {
       row("New Bot", .plus, to: .newBot(NewBotRoute(hostId: host.id))) { EmptyView() }
-      row("Role templates", .users, to: .manage(host.id, .roles)) { count(facts.roles, zero: false) }
+      row("Bot templates", .users, to: .manage(host.id, .roles)) { count(facts.roles, zero: false) }
       ForEach(host.bots.prefix(showAllBots ? host.bots.count : 3)) { bot in
         SetLink(.botSettings(BotSettingsRoute(hostId: host.id, botId: bot.id))) {
           SetRow(

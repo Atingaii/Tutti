@@ -13,6 +13,8 @@ struct NewBotPage: View {
   @State private var connecting = false
   /// The example it starts from; nil for a blank one or one that was suggested.
   @State private var example: BotExampleSpec?
+  @State private var namedByUser = false
+  @State private var picturePicked = false
   @State private var home: String
   @State private var name: String
   @State private var avatar: BotAvatar
@@ -31,16 +33,14 @@ struct NewBotPage: View {
   init(hostId: String?, prefill: NewBotRoute.Prefill? = nil) {
     self.hostId = hostId
     self.prefill = prefill
-    let start = prefill == nil ? BotExampleSpec.all.first : nil
-    _example = State(initialValue: start)
     _home = State(initialValue: hostId ?? "")
-    _name = State(initialValue: prefill?.name ?? start.map { BotV2Labels.exampleName($0.id) } ?? "")
-    _avatar = State(initialValue: prefill?.avatar ?? start?.avatar ?? .preset(preset: .fox, palette: .fox))
+    _name = State(initialValue: prefill?.name ?? "")
+    _avatar = State(initialValue: prefill?.avatar ?? .preset(preset: .fox, palette: .fox))
     _agentId = State(initialValue: prefill?.agentId ?? "")
     _model = State(initialValue: prefill?.model)
     _effort = State(initialValue: prefill?.effort)
     _grants = State(initialValue: prefill?.grants ?? [])
-    _role = State(initialValue: prefill?.roleMarkdown ?? start.map { BotV2Labels.exampleRoleMarkdown($0.id) } ?? "")
+    _role = State(initialValue: prefill?.roleMarkdown ?? "")
   }
 
   private var host: HostModel? {
@@ -97,7 +97,10 @@ struct NewBotPage: View {
       }
     }
     .drawer(isPresented: $picking) {
-      BotAvatarPicker(initialAvatar: avatar, botName: name) { avatar = $0 }
+      BotAvatarPicker(initialAvatar: avatar, botName: name) {
+        picturePicked = true
+        avatar = $0
+      }
     }
     .drawer(isPresented: $adding) {
       if let host {
@@ -117,40 +120,45 @@ struct NewBotPage: View {
 
   /// A Bot made here: what it starts from, who it is, what it runs on and what it can touch.
   @ViewBuilder private var own: some View {
-    if prefill == nil {
-      Section {
-        starts.formBareRow()
-        if let host, host.isMine {
-          SetPush {
-            RolesPage(
-              host: host, currentInstructions: customInstructions,
-              use: { title, instructions in
-                guard self.host?.id == host.id else { return }
-                if trimmedName.isEmpty || name == example.map({ BotV2Labels.exampleName($0.id) }) {
-                  name = title.utf16.count <= 60 ? title : ""
-                }
-                example = nil
-                role = instructions
-              })
-          } label: {
-            SetRow(Text("Use role template"), lead: .icon(.users)) {}
-          }
-          .disabled(!online || creating)
-        }
-      } header: {
-        Text("Start from")
-      }
-    }
     Section {
-      if example == nil { pictureRow }
+      if let host {
+        SetPush {
+          RolesPage(
+            host: host, currentInstructions: role, currentName: name,
+            use: { draft, starter in
+              guard self.host?.id == host.id else { return }
+              if trimmedName.isEmpty || (!namedByUser && prefill == nil) {
+                name = draft.title.utf16.count <= 60 ? draft.title : ""
+                namedByUser = false
+              }
+              if !picturePicked && prefill?.avatar == nil {
+                avatar = starter?.avatar ?? .preset(preset: .fox, palette: .fox)
+              }
+              example = starter
+              role = draft.body
+            })
+        } label: {
+          SetRow(Text("Choose a template"), lead: .icon(.users)) {}
+        }
+        .disabled(creating)
+      }
+      pictureRow
       HStack(spacing: 16) {
         Text("Name").foregroundStyle(Palette.ink)
-        TextField("Name", text: $name, prompt: Text("Such as Dev").foregroundStyle(Palette.faint))
-          .multilineTextAlignment(.trailing)
-          .font(Typography.scaled(15, relativeTo: .subheadline))
-          .foregroundStyle(Palette.ink2)
-          .focused($naming)
-          .submitLabel(.done)
+        TextField(
+          "Name",
+          text: Binding(
+            get: { name },
+            set: { next in
+              namedByUser = true
+              name = next
+            }), prompt: Text("Such as Dev").foregroundStyle(Palette.faint)
+        )
+        .multilineTextAlignment(.trailing)
+        .font(Typography.scaled(15, relativeTo: .subheadline))
+        .foregroundStyle(Palette.ink2)
+        .focused($naming)
+        .submitLabel(.done)
       }
       Button {
         writing = true
@@ -191,77 +199,6 @@ struct NewBotPage: View {
     }
   }
 
-  // MARK: Start from
-
-  private var starts: some View {
-    ScrollView(.horizontal) {
-      HStack(spacing: 8) {
-        ForEach(BotExampleSpec.all) { item in
-          start(on: example == item, name: BotV2Labels.exampleTitle(item.id), line: BotV2Labels.exampleLine(item.id)) {
-            BotAvatarView(
-              avatar: item.avatar, size: 30, fallbackName: BotV2Labels.exampleTitle(item.id), ground: Palette.card,
-              showStatusDot: false, quiet: true)
-          } pick: {
-            begin(from: item)
-          }
-        }
-        start(on: example == nil, name: String(localized: "Blank"), line: nil) {
-          Image(icon: .plus).font(Typography.icon(21)).foregroundStyle(Palette.ink).frame(width: 30, height: 30)
-        } pick: {
-          begin(from: nil)
-        }
-      }
-      .padding(.vertical, 2)
-      .padding(.horizontal, 16)
-    }
-    .scrollIndicators(.hidden)
-    .padding(.horizontal, -16)
-  }
-
-  private func start<Art: View>(
-    on: Bool, name: String, line: String?, @ViewBuilder art: () -> Art, pick: @escaping () -> Void
-  ) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-    return Button(action: pick) {
-      VStack(spacing: 1) {
-        art().padding(.bottom, 7)
-        Text(verbatim: name).font(Typography.scaled(14, .medium, relativeTo: .subheadline)).foregroundStyle(Palette.ink)
-        if let line {
-          Text(verbatim: line).font(Typography.scaled(12.5, relativeTo: .caption)).foregroundStyle(Palette.ink3)
-        }
-      }
-      .lineLimit(1)
-      .padding(.horizontal, 8)
-      .padding(.vertical, 12)
-      .frame(minWidth: 95, minHeight: 92)
-      .background {
-        if on {
-          shape.fill(Palette.primaryBg).strokeBorder(Palette.control, lineWidth: 1.5)
-        } else {
-          Color.clear.raised(.card, in: shape)
-        }
-      }
-      .contentShape(shape)
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(on ? .isSelected : [])
-  }
-
-  /// Another start brings its own name, picture and role, unless they were changed by hand.
-  private func begin(from next: BotExampleSpec?) {
-    guard next != example else { return }
-    let was = example
-    if trimmedName.isEmpty || trimmedName == was.map({ BotV2Labels.exampleName($0.id) }) {
-      name = next.map { BotV2Labels.exampleName($0.id) } ?? ""
-    }
-    if role.isEmpty || role == was.map({ BotV2Labels.exampleRoleMarkdown($0.id) }) {
-      role = next.map { BotV2Labels.exampleRoleMarkdown($0.id) } ?? ""
-    }
-    if let next { avatar = next.avatar }
-    withAnimation(.snappy(duration: 0.2)) { example = next }
-    if next == nil, trimmedName.isEmpty { naming = true }
-  }
-
   private var pictureRow: some View {
     Button {
       picking = true
@@ -275,10 +212,6 @@ struct NewBotPage: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-  }
-
-  private var customInstructions: String {
-    role == example.map({ BotV2Labels.exampleRoleMarkdown($0.id) }) ? "" : role
   }
 
   private var roleLine: String {
@@ -387,13 +320,13 @@ struct NewBotPage: View {
     guard let host else { return }
     creating = true
     // The example's handle while it keeps the example's name, with a number when another Bot has it.
-    let named = example.flatMap { BotV2Labels.exampleName($0.id) == trimmedName ? $0.defaultHandle : nil }
+    let named = example.flatMap { $0.templateName == trimmedName ? $0.defaultHandle : nil }
     let wanted = prefill?.handle ?? named ?? BotDisplay.slugifyHandle(trimmedName)
     let taken = Set(host.bots.map(\.handle))
     let handle =
       taken.contains(wanted) ? (2...99).map { "\(wanted)-\($0)" }.first { !taken.contains($0) } ?? wanted : wanted
     let summary =
-      prefill?.description ?? example.map { BotV2Labels.exampleDescription($0.id) }
+      prefill?.description ?? example.flatMap { role == $0.instructions ? $0.templateNote : nil }
       ?? BotDisplay.roleFirstSentence(role, name: trimmedName) ?? ""
     let draft = BotDraft(
       name: trimmedName, handle: handle.isEmpty ? nil : handle, description: summary, avatar: avatar,

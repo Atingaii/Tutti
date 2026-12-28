@@ -2475,6 +2475,7 @@ data class KettuRole(
     val description: String = "",
     val suggests: RoleSuggests = RoleSuggests(),
     val origin: CommandOrigin,
+    val version: String? = null,
 ) {
     val id: String get() = ref
 }

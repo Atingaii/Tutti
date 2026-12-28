@@ -53,6 +53,19 @@ class BotTypesTest {
         KettuJson.parseToJsonElement(raw) as JsonObject
 
     @Test
+    fun botEditsPinOnlyExplicitRoleChangesToTheLoadedRevision() {
+        val revision = "a".repeat(64)
+        val bot = ModelJson.decodeFromString<BotView>(
+            """{"id":"bot-1","name":"Scout","handle":"scout","roleHash":"$revision"}""",
+        )
+        assertEquals(revision, bot.roleHash)
+        val change = BotChanges(roleMarkdown = "Review it.", expectedRoleHash = bot.roleHash).toJsonObject()
+        assertEquals(revision, change.str("expectedRoleHash"))
+        assertNull(BotChanges(name = "Reviewer").toJsonObject()["expectedRoleHash"])
+        assertNull(BotChanges(roleMarkdown = "Keep it.").toJsonObject()["expectedRoleHash"])
+    }
+
+    @Test
     fun `decodes and encodes all BotAvatar variants and preset animal mappings`() {
         val expectedAnimals = mapOf(
             BotAvatarPreset.Architect to "fox",

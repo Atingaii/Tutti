@@ -36,6 +36,47 @@ import sh.kettu.kit.model.PluginViewResult
 class HostClientMarketMcpTest {
 
     @Test
+    fun roleTemplatesReadOnlyTheSelectedBodyAndCheckRevision() = runTest {
+        val revision = "a".repeat(64)
+        val channel = FixtureChannel()
+            .respondJson(
+                "roles.list",
+                """{"roles":[{"ref":"user:review","origin":{"kind":"user"},"title":"Review","version":"$revision"}]}""",
+            )
+            .respondJson(
+                "roles.read",
+                """{"slug":"review","title":"Review","version":"$revision","body":"Check it.","needs":{"skills":["review"]}}""",
+            )
+        val client = HostClient(channel)
+        val template = client.kettuRoles().single()
+        assertEquals("roles.list", channel.lastRequest?.method)
+        assertEquals("Check it.", client.botInstructions(template))
+        assertEquals("roles.read", channel.lastRequest?.method)
+        assertEquals("user:review", channel.lastRequest?.params?.str("name"))
+        for (stale in listOf(template.copy(version = "b".repeat(64)), template.copy(ref = "other"))) {
+            val error = runCatching { client.botInstructions(stale) }.exceptionOrNull()
+            assertEquals("template_changed", (error as? HostRpcException)?.code)
+        }
+    }
+
+    @Test
+    fun aPluginTemplateCanBeCopiedWithoutAVersion() = runTest {
+        val channel = FixtureChannel()
+            .respondJson(
+                "roles.list",
+                """{"roles":[{"ref":"team:review","title":"Review","origin":{"kind":"plugin","id":"p","name":"team","title":"Team"}}]}""",
+            )
+            .respondJson("roles.read", """{"slug":"review","title":"Review","body":"Read it."}""")
+        val client = HostClient(channel)
+        val source = client.kettuRoles().single()
+        assertEquals("Read it.", client.botInstructions(source))
+        val changed = source.copy(origin = sh.kettu.kit.model.CommandOrigin.User, ref = "review")
+        val error = runCatching { client.botInstructions(changed) }.exceptionOrNull()
+        assertEquals("template_changed", (error as? HostRpcException)?.code)
+    }
+
+
+    @Test
     fun `MCP 发现、导入、预览、洞察、日志与工具变更 RPC 契约正确`() = runTest {
         val channel = FixtureChannel()
             .respondJson(

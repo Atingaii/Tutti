@@ -1107,6 +1107,7 @@ data class BotView(
     val handoffs: List<BotHandoffView>? = null,
     val grantAsks: List<BotGrantAsk>? = null,
     val pausedCalls: List<BotPausedCall>? = null,
+    val roleHash: String? = null,
 ) {
     /** Effective aggregate status, ensuring paused flag is reflected when idle. */
     val effectiveStatus: BotStatus
@@ -1453,6 +1454,7 @@ data class BotChanges(
     val chatLevel: BotGrantLevel? = null,
     val notify: BotNotify? = null,
     val collab: BotCollab? = null,
+    val expectedRoleHash: String? = null,
 ) {
     /** Encodes only populated keys accepted by the host `bots.update` validator. */
     fun toJsonObject(): JsonObject = buildJsonObject {
@@ -1489,7 +1491,10 @@ data class BotChanges(
         if (channels != null) {
             put("channels", ModelJson.encodeToJsonElement(BotChannelsConfigSerializer, channels))
         }
-        if (roleMarkdown != null) put("roleMarkdown", roleMarkdown)
+        if (roleMarkdown != null) {
+            put("roleMarkdown", roleMarkdown)
+            if (expectedRoleHash != null) put("expectedRoleHash", expectedRoleHash)
+        }
         if (paused != null) put("paused", paused)
         if (chatLevel != null) put("chatLevel", chatLevel.rawValue)
         if (notify != null) put("notify", ModelJson.encodeToJsonElement(BotNotify.serializer(), notify))

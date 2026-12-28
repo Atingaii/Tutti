@@ -166,7 +166,7 @@ fun BotSettingsScreen(
 
     var avatarPickerOpen by remember { mutableStateOf(false) }
     var identitySheetOpen by remember { mutableStateOf(false) }
-    var roleEditorOpen by remember { mutableStateOf(false) }
+    var roleEditorOpen by remember(host.id, botId) { mutableStateOf(false) }
     var addResourceOpen by remember { mutableStateOf(false) }
     var pendingFullConfirm by remember { mutableStateOf<BotGrant?>(null) }
     var newWebhookOpen by remember { mutableStateOf(false) }
@@ -735,11 +735,12 @@ fun BotSettingsScreen(
 
         if (roleEditorOpen) {
             BotRoleEditorSheet(
+                host = host,
                 bot = bot,
                 isOnline = isOnline,
-                onSave = { markdown ->
+                onSaved = {
                     roleEditorOpen = false
-                    instantUpdate(BotChanges(roleMarkdown = markdown), KettuStrings.t("ROLE.md saved"))
+                    app.showToast(KettuStrings.t("Bot instructions saved"))
                 },
                 onDismiss = { roleEditorOpen = false },
             )
@@ -1140,7 +1141,7 @@ private fun BotRoleSettingsCard(
     val updatedAt = BotV2Labels.formatRelativeTime(bot.roleChangedAt)
 
     BotFormSectionCard(
-        title = KettuStrings.t("Role"),
+        title = KettuStrings.t("Bot instructions"),
         footer = KettuStrings.tf(
             "Include a Delivery section if you want %@ to push, open PRs, or merge automatically.",
             bot.name,
@@ -1198,17 +1199,23 @@ private fun BotRoleSettingsCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BotRoleEditorSheet(
+    host: HostModel,
     bot: BotView,
     isOnline: Boolean,
-    onSave: (String) -> Unit,
+    onSaved: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = Palette.colors
-    var roleText by remember(bot.id, bot.roleMarkdown) { mutableStateOf(bot.roleMarkdown) }
-    val dirty = roleText != bot.roleMarkdown
+    val scope = rememberCoroutineScope()
+    val original = remember(host.id, bot.id) { bot.roleMarkdown }
+    val revision = remember(host.id, bot.id) { bot.roleHash }
+    var roleText by remember(host.id, bot.id) { mutableStateOf(original) }
+    var saving by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val canSave = isOnline && roleText != original && !saving && roleText.length <= BOT_ROLE_MAX_CHARS
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!saving) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = colors.app,
     ) {
@@ -1225,26 +1232,49 @@ private fun BotRoleEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) {
+                TextButton(enabled = !saving, onClick = onDismiss) {
                     Text(KettuStrings.t("Cancel"), color = colors.ink2)
                 }
                 Text(
-                    text = "ROLE.md",
+                    text = KettuStrings.t("Bot instructions"),
                     style = KettuType.navTitle.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.ink,
                     modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 TextButton(
-                    enabled = isOnline && dirty,
-                    onClick = { onSave(roleText) },
+                    enabled = canSave,
+                    onClick = {
+                        if (saving) return@TextButton
+                        saving = true
+                        failure = null
+                        val changes = BotChanges(roleMarkdown = roleText, expectedRoleHash = revision)
+                        scope.launch {
+                            try {
+                                host.updateBot(bot.id, changes)
+                                    .onSuccess { onSaved() }
+                                    .onFailure { failure = it.message ?: KettuStrings.t("Save failed") }
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
                 ) {
                     Text(
                         text = KettuStrings.t("Save"),
-                        color = if (isOnline && dirty) colors.control else colors.disabled,
+                        color = if (canSave) colors.control else colors.disabled,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+            BotTemplateButton(host, roleText, isOnline && !saving) { _, instructions ->
+                roleText = instructions
+                failure = null
+            }
+            if (roleText.length > BOT_ROLE_MAX_CHARS) {
+                Text(KettuStrings.t("Bot instructions can be up to 20,000 characters."), color = colors.dangerStrong)
+            } else {
+                failure?.let { Text(it, style = KettuType.facts, color = colors.dangerStrong) }
             }
 
             Surface(
@@ -1271,7 +1301,7 @@ private fun BotRoleEditorSheet(
                     BasicTextField(
                         value = roleText,
                         onValueChange = { roleText = it },
-                        readOnly = !isOnline,
+                        readOnly = !isOnline || saving,
                         minLines = 12,
                         textStyle = KettuType.code.copy(fontSize = 13.5.sp, lineHeight = 20.sp, color = colors.ink),
                         cursorBrush = SolidColor(colors.control),

@@ -830,7 +830,7 @@ internal fun NewSessionAgentSheet(
 
             if (roles.isNotEmpty()) {
                 Text(
-                    text = KettuStrings.t("Roles"),
+                    text = KettuStrings.t("Role templates"),
                     style = KettuType.section.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.ink3,
                     modifier = Modifier.padding(start = 4.dp, top = 4.dp),

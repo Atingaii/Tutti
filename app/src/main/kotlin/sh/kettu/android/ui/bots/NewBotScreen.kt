@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,6 +59,7 @@ import cn.sparkon.tutti.theme.KettuMonoFont
 import cn.sparkon.tutti.theme.KettuType
 import cn.sparkon.tutti.theme.LocalLanguageVersion
 import cn.sparkon.tutti.theme.Palette
+import cn.sparkon.tutti.ui.common.AlertDialog
 import cn.sparkon.tutti.ui.common.DropdownMenu
 import cn.sparkon.tutti.ui.common.KettuButton
 import cn.sparkon.tutti.ui.common.KettuButtonStyle
@@ -105,23 +107,19 @@ fun NewBotScreen(
         )
     }
     val onlineHosts = remember(onlineHostPairs) { onlineHostPairs.map { it.first } }
-    var selectedHostId by remember(initialHostId, onlineHosts.size) {
-        mutableStateOf(
-            initialHostId?.takeIf { id -> onlineHosts.any { it.id == id } }
-                ?: onlineHosts.firstOrNull()?.id
-                ?: initialHostId
-                ?: appState.hosts.firstOrNull()?.id,
-        )
+    var selectedHostId by remember(initialHostId, prefill) {
+        mutableStateOf(initialHostId ?: onlineHosts.firstOrNull()?.id ?: appState.hosts.firstOrNull()?.id)
     }
-    val host: HostModel? = remember(appState.hosts, onlineHosts, selectedHostId) {
-        selectedHostId?.let { app.hostById(it) } ?: onlineHosts.firstOrNull()
+    val host = if (selectedHostId == null) onlineHosts.firstOrNull() else selectedHostId?.let(app::hostById)
+    LaunchedEffect(host?.id) {
+        if (selectedHostId == null) selectedHostId = host?.id
     }
     val hostState = host?.let { target ->
         allHostPairs.firstOrNull { it.first.id == target.id }?.second
             ?: key(target.id, target.state) { target.state.collectAsState().value }
     }
 
-    LaunchedEffect(host?.id) {
+    LaunchedEffect(host?.id, host?.isOnline) {
         if (host != null && host.isOnline) {
             host.refreshAgentOptions()
             host.refreshBotTargets()
@@ -134,7 +132,8 @@ fun NewBotScreen(
     var handle by remember(prefill) { mutableStateOf(prefill?.handle.orEmpty()) }
     var description by remember(prefill) { mutableStateOf(prefill?.description.orEmpty()) }
     var roleMarkdown by remember(prefill) { mutableStateOf(prefill?.roleMarkdown.orEmpty()) }
-    var grants by remember(prefill) { mutableStateOf(prefill?.grants.orEmpty()) }
+    val source = prefill.takeIf { initialHostId == host?.id }
+    var grants by remember(host?.id, source) { mutableStateOf(source?.grants.orEmpty()) }
     var limits by remember { mutableStateOf(BotLimits.STANDARD) }
     var defaultChatLevel by remember(prefill) { mutableStateOf(prefill?.defaultChatLevel ?: BotGrantLevel.COMMANDS) }
 
@@ -143,23 +142,24 @@ fun NewBotScreen(
         val listed = raw.menuAgents()
         if (listed.isNotEmpty()) listed else raw
     }
-    var agentId by remember(prefill, availableAgents.size) {
+    var agentId by remember(host?.id, source, availableAgents.isEmpty()) {
         mutableStateOf(
-            prefill?.agentId?.takeIf { it.isNotBlank() }
+            source?.agentId?.takeIf { it.isNotBlank() }
                 ?: availableAgents.firstOrNull()?.id
                 ?: "claude-code",
         )
     }
-    var model by remember(prefill) { mutableStateOf(prefill?.model.orEmpty()) }
-    var effort by remember(prefill) { mutableStateOf(prefill?.effort.orEmpty()) }
+    var model by remember(host?.id, source) { mutableStateOf(source?.model.orEmpty()) }
+    var effort by remember(host?.id, source) { mutableStateOf(source?.effort.orEmpty()) }
 
     var examplesMenuOpen by remember { mutableStateOf(false) }
+    var pendingExample by remember(host?.id) { mutableStateOf<BotExampleSpec?>(null) }
     var hostMenuOpen by remember { mutableStateOf(false) }
     var agentMenuOpen by remember { mutableStateOf(false) }
     var modelMenuOpen by remember { mutableStateOf(false) }
     var levelMenuOpen by remember { mutableStateOf(false) }
     var avatarPickerOpen by remember { mutableStateOf(false) }
-    var addResourceOpen by remember { mutableStateOf(false) }
+    var addResourceOpen by remember(host?.id) { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -257,7 +257,11 @@ fun NewBotScreen(
                                 },
                                 onClick = {
                                     examplesMenuOpen = false
-                                    applyExample(spec)
+                                    if (name.isNotBlank() || description.isNotBlank() || handle.isNotBlank() || roleMarkdown.isNotBlank()) {
+                                        pendingExample = spec
+                                    } else {
+                                        applyExample(spec)
+                                    }
                                 },
                             )
                         }
@@ -323,15 +327,14 @@ fun NewBotScreen(
                 }
             }
 
-            // Home computer selector (when 2+ hosts exist)
-            if (appState.hosts.size > 1 && host != null) {
+            if (appState.hosts.size > 1 || host == null) {
                 item(key = "newbot_host") {
                     BotFormSectionCard(title = KettuStrings.t("Home computer")) {
                         Box {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { hostMenuOpen = true }
+                                    .clickable(enabled = !creating && prefill?.changeSessionId.isNullOrBlank()) { hostMenuOpen = true }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -342,7 +345,7 @@ fun NewBotScreen(
                                     tint = colors.ink2,
                                 )
                                 Text(
-                                    text = hostState?.name ?: host.id,
+                                    text = hostState?.name ?: KettuStrings.t("Choose a computer"),
                                     style = KettuType.rowTitle.copy(fontSize = 15.sp),
                                     color = colors.ink,
                                     modifier = Modifier.weight(1f),
@@ -357,7 +360,7 @@ fun NewBotScreen(
                                 onlineHostPairs.forEach { (candidate, st) ->
                                     DropdownMenuItem(
                                         text = { Text(st.name, style = KettuType.facts, color = colors.ink) },
-                                        trailingIcon = if (candidate.id == host.id) {
+                                        trailingIcon = if (candidate.id == host?.id) {
                                             { KettuIconView(icon = KettuIcon.Check, size = 14.dp, tint = colors.control) }
                                         } else null,
                                         onClick = {
@@ -611,7 +614,17 @@ fun NewBotScreen(
 
             // ROLE.md editor
             item(key = "newbot_role") {
-                BotFormSectionCard(title = "ROLE.md") {
+                BotFormSectionCard(
+                    title = KettuStrings.t("Bot instructions"),
+                    headerTrailing = {
+                        if (host != null) {
+                            BotTemplateButton(host, roleMarkdown, host.isOnline && !creating) { title, instructions ->
+                                if (name.isBlank() && title.length <= BOT_NAME_MAX_CHARS) name = title
+                                roleMarkdown = instructions
+                            }
+                        }
+                    },
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -637,6 +650,11 @@ fun NewBotScreen(
                 }
             }
 
+            if (roleMarkdown.length > BOT_ROLE_MAX_CHARS) {
+                item(key = "newbot_role_limit") {
+                    Text(KettuStrings.t("Bot instructions can be up to 20,000 characters."), color = colors.dangerStrong)
+                }
+            }
             if (!error.isNullOrBlank()) {
                 item(key = "newbot_err") {
                     Text(text = error!!, style = KettuType.facts, color = colors.dangerStrong)
@@ -656,7 +674,8 @@ fun NewBotScreen(
                 KettuButton(
                     text = if (creating) KettuStrings.t("Creating…") else KettuStrings.t("Create Bot"),
                     style = KettuButtonStyle.Primary,
-                    enabled = host != null && host.isOnline && name.trim().isNotEmpty() && !creating,
+                    enabled = host != null && host.isOnline && name.trim().isNotEmpty() &&
+                        roleMarkdown.length <= BOT_ROLE_MAX_CHARS && !creating,
                     modifier = Modifier.fillMaxWidth(),
                     onClick = {
                         val h = host ?: return@KettuButton
@@ -702,6 +721,22 @@ fun NewBotScreen(
         }
     }
 
+    pendingExample?.let { example ->
+        AlertDialog(
+            onDismissRequest = { pendingExample = null },
+            title = { Text(KettuStrings.t("Use this example?")) },
+            text = { Text(KettuStrings.t("This replaces the Bot’s identity, instructions, limits and chat access.")) },
+            dismissButton = {
+                TextButton(onClick = { pendingExample = null }) { Text(KettuStrings.t("Cancel")) }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    applyExample(example)
+                    pendingExample = null
+                }) { Text(KettuStrings.t("Use example")) }
+            },
+        )
+    }
     if (avatarPickerOpen) {
         BotAvatarPickerSheet(
             initialAvatar = avatar,

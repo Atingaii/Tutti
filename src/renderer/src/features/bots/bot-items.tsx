@@ -217,7 +217,7 @@ export default function BotItems({
                 )}
               </div>
               {result.brief && !result.briefChanges && (
-                <p className="whitespace-pre-wrap select-text">{result.brief}</p>
+                <p className="border-s-2 border-primary ps-3 font-medium">{t('items.changed')}</p>
               )}
               {!!result.affectedRequestIds?.length && (
                 <p role="status">

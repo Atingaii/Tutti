@@ -88,7 +88,8 @@ export interface BotItemDelegation {
 
 export interface BotItemActivity {
   requestId: string
-  at: number
+  /** Earlier hosts omitted the event time from their textual progress log. */
+  at?: number
   status: BotRequestStatus
   review?: BotReviewState
   progress?: string

@@ -1,5 +1,32 @@
-import type { BotItemDecision } from './bot-items'
-import { BOT_TERMINAL_STATUSES, botTaskIdOf, type BotRequest } from './bots'
+import { BOT_REVIEW_STATES } from './bot-review'
+import type { BotItemActivity, BotItemDecision } from './bot-items'
+import { BOT_REQUEST_STATUSES, BOT_TERMINAL_STATUSES, botTaskIdOf, type BotRequest } from './bots'
+
+// v1 journals store the stage emitted by stage(). Decode it only at the read
+// boundary, so older records need no migration and clients can localize them.
+export function itemActivity({
+  requestId,
+  at,
+  status: saved,
+}: {
+  requestId: string
+  at?: number
+  status: string
+}): BotItemActivity[] {
+  const [code, state, progress] = saved.split(' ')
+  const status = BOT_REQUEST_STATUSES.find((s) => s === code)
+  if (!status) return []
+  const review = BOT_REVIEW_STATES.find((s) => s === state)
+  return [
+    {
+      requestId,
+      at,
+      status,
+      ...(review ? { review } : {}),
+      ...(review && progress && /^\d+\/\d+$/.test(progress) ? { progress } : {}),
+    },
+  ]
+}
 
 export function effective(decision: BotItemDecision, now: number): boolean {
   return (

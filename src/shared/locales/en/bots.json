@@ -1269,6 +1269,7 @@
       "evidence": "Check the missing evidence in the original work session.",
       "ongoing": "Review the current tasks before starting more work."
     },
+    "changed": "This item changed since your last visit.",
     "sinceLastVisit": "Since your last visit",
     "affected": "Check the updated decision against the {{total}} linked tasks it affects.",
     "search": "Search work items",

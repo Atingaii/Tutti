@@ -2,20 +2,14 @@ import { createHash } from 'node:crypto'
 import { estimatedTokens } from './context-budget'
 import type {
   BotItem,
-  BotItemActivity,
   BotItemDecision,
   BotItemMessage,
   BotItemSuggestion,
   BotItemTurn,
 } from '@shared/bot-items'
-import { effective, currentAttempts, itemBriefFacts } from '@shared/bot-item-brief'
-import { BOT_REVIEW_STATES, botReviewProgress, type BotProof } from '@shared/bot-review'
-import {
-  BOT_REQUEST_STATUSES,
-  BOT_TERMINAL_STATUSES,
-  botTaskIdOf,
-  type BotRequest,
-} from '@shared/bots'
+import { effective, currentAttempts, itemActivity, itemBriefFacts } from '@shared/bot-item-brief'
+import { botReviewProgress, type BotProof } from '@shared/bot-review'
+import { BOT_TERMINAL_STATUSES, botTaskIdOf, type BotRequest } from '@shared/bots'
 import type { ItemEvent, StoredItem, StoredList } from './items-store'
 import { passed } from './review'
 
@@ -111,24 +105,6 @@ export function sourceRefs({ item, requests }: Candidate): BotItem['sources'] {
   return sources
 }
 
-// v1 journals store the stage emitted by stage(). Decode it only at the read
-// boundary, so older records need no migration and clients can localize them.
-function activity({ requestId, at, status: saved }: ItemEvent): BotItemActivity[] {
-  const [code, state, progress] = saved.split(' ')
-  const status = BOT_REQUEST_STATUSES.find((s) => s === code)
-  if (!status) return []
-  const review = BOT_REVIEW_STATES.find((s) => s === state)
-  return [
-    {
-      requestId,
-      at,
-      status,
-      ...(review ? { review } : {}),
-      ...(review && progress && /^\d+\/\d+$/.test(progress) ? { progress } : {}),
-    },
-  ]
-}
-
 export function project(
   item: StoredItem,
   requests: BotRequest[],
@@ -155,7 +131,7 @@ export function project(
     sources: sourceRefs({ item, requests }),
     decisions: item.decisions,
     manual: item.manual,
-    ...(forOwner ? { activity: progress.flatMap(activity) } : {}),
+    ...(forOwner ? { activity: progress.flatMap(itemActivity) } : {}),
     automatic: {
       latest: latest
         ? [

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { itemBriefFacts } from '@shared/bot-item-brief'
+import { itemActivity, itemBriefFacts } from '@shared/bot-item-brief'
 import {
   BOT_BRIEF_SECTIONS,
   type BotBriefSection,
@@ -121,6 +121,19 @@ type SaveNote = (change: {
   text: string
 }) => Promise<boolean>
 
+function progressLog(item: BotItem) {
+  if (item.activity) return item.activity
+  // Earlier hosts only sent "<request> r<round> <stage>". Ignore unknown rows.
+  return item.automatic.progress
+    .split('\n')
+    .slice(-20)
+    .flatMap((line) => {
+      const match = /^(\S+) r\d+ (.+)$/.exec(line)
+      if (!match || !item.requestIds.includes(match[1]!)) return []
+      return itemActivity({ requestId: match[1]!, status: match[2]! })
+    })
+}
+
 function useSections(
   item: BotItem,
   byId: Map<string, BotRequest>,
@@ -152,25 +165,24 @@ function useSections(
     decisions: facts.decisions.map(describe).join('\n'),
     questions: facts.questions.map(describe).join('\n'),
     next: facts.next.map(taskLabel).join('\n'),
-    progress:
-      item.activity
-        ?.flatMap((event) => {
-          const request = byId.get(event.requestId)
-          if (!request) return []
-          return [
-            [
-              monthDayTime(event.at),
-              request.title,
-              t(`requestStatus.${event.status}`),
-              event.review && t(`review.states.${event.review}`),
-              event.progress,
-            ]
-              .filter(Boolean)
-              .join(' · '),
+    progress: progressLog(item)
+      .flatMap((event) => {
+        const request = byId.get(event.requestId)
+        if (!request) return []
+        return [
+          [
+            event.at !== undefined && monthDayTime(event.at),
+            request.title,
+            t(`requestStatus.${event.status}`),
+            event.review && t(`review.states.${event.review}`),
+            event.progress,
           ]
-        })
-        .reverse()
-        .join('\n') ?? item.automatic.progress,
+            .filter(Boolean)
+            .join(' · '),
+        ]
+      })
+      .reverse()
+      .join('\n'),
   }
 }
 

@@ -1,6 +1,7 @@
 // Builds the structured bots.sendMain payload from a PromptBox draft snapshot so text,
 // file/image attachments, attached artifacts, and plugin mentions are delivered on the first turn.
 
+import { serializeHostMentionsPrompt } from '@shared/host-mentions'
 import { serializeSessionMentionsPrompt } from '@shared/bot-session-mentions'
 import { serializeModelMentionsPrompt } from '@shared/model-mentions'
 import type { UserContent } from '@shared/thread'
@@ -19,13 +20,14 @@ const BOT_SEND_TEXT_LIMIT = 4_096
  */
 export function buildBotFirstPromptContent(
   taken: Pick<Taken, 'prompt' | 'held' | 'artifacts' | 'mentions'> &
-    Partial<Pick<Taken, 'quotes' | 'sessionMentions' | 'modelMentions'>>,
+    Partial<Pick<Taken, 'quotes' | 'sessionMentions' | 'modelMentions' | 'hostMentions'>>,
 ): { text: string; content: UserContent[] } {
   const expandedQuotes = serializeComposerQuotes(taken.prompt, taken.quotes ?? [])
   const withModels = serializeModelMentionsPrompt(expandedQuotes, taken.modelMentions ?? [], {
     includeMode: false,
   })
-  const withSessions = serializeSessionMentionsPrompt(withModels, taken.sessionMentions ?? [])
+  const withHosts = serializeHostMentionsPrompt(withModels, taken.hostMentions ?? [])
+  const withSessions = serializeSessionMentionsPrompt(withHosts, taken.sessionMentions ?? [])
   const formatted = formatAttachedArtifactsPrompt(withSessions, taken.artifacts)
   const trimmed = formatted.trim()
   const content: UserContent[] = [

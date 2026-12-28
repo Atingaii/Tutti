@@ -1,3 +1,9 @@
+import {
+  formatHostMentionInlineMarker,
+  splitHostMentionsPrompt,
+  type HostMentionRef,
+} from '@shared/host-mentions'
+import { currentHostPerspective } from '../composer/host-mentions'
 import { createElement, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { BubbleChatIcon, File01Icon, Link01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -28,7 +34,7 @@ import { relativeToRoot } from '@renderer/features/files/file-location'
 import { AgentFileLink, FileLink } from '@renderer/features/files/file-link'
 import { ProjectPathContext, useAgentFileRef, useFileRef } from '@renderer/features/files/file-refs'
 import { ReferenceHoverCard } from '@renderer/features/git/gh-reference'
-import { host } from '@renderer/lib/host'
+import { host, sessionHost } from '@renderer/lib/host'
 import { onHost } from '@renderer/lib/host-paths'
 import { hostPlatform, isWeb } from '@renderer/lib/platform'
 import { cn } from '@renderer/lib/utils'
@@ -158,8 +164,14 @@ export function UserContentView({
   const afterBrowser = parsedBrowser ? parsedBrowser.text : afterArtifacts
   const parsedSessions = splitSessionMentionsPrompt(afterBrowser)
   const afterSessions = parsedSessions ? parsedSessions.text : afterBrowser
-  const parsedModels = splitModelMentionsPrompt(afterSessions)
-  const text = parsedModels ? parsedModels.text : afterSessions
+  const parsedHosts = splitHostMentionsPrompt(
+    afterSessions,
+    'h',
+    currentHostPerspective(sessionId ? sessionHost(sessionId) : null),
+  )
+  const afterHosts = parsedHosts?.text ?? afterSessions
+  const parsedModels = splitModelMentionsPrompt(afterHosts)
+  const text = parsedModels ? parsedModels.text : afterHosts
   const attachedArtifacts = parsedArtifacts?.artifacts ?? []
   const browserAnnotations = parsedBrowser?.annotations ?? []
   const mentionedSessions: ParsedSessionMention[] = parsedSessions?.sessions ?? []
@@ -196,6 +208,7 @@ export function UserContentView({
               entryId={entryId}
               markdown={markdown}
               models={mentionedModels}
+              hosts={parsedHosts?.hosts ?? []}
             />
           </Clamp>
         </div>
@@ -491,6 +504,7 @@ function ChipText({
   entryId,
   markdown,
   models,
+  hosts,
 }: {
   text: string
   /** The name of a command of Tutti's the text starts with. */
@@ -499,6 +513,7 @@ function ChipText({
   entryId?: string
   markdown: boolean
   models: readonly ModelMentionRef[]
+  hosts: readonly HostMentionRef[]
 }) {
   const projectPath = useContext(ProjectPathContext)
   const ownerProject = useProjectsStore((s) =>
@@ -609,6 +624,11 @@ function ChipText({
   const commands = useThreadsStore((s) =>
     sessionId && hasSlash ? s.replicas[sessionId]?.state?.session.commands : undefined,
   )
+  const resolveHost = useMemo(
+    () =>
+      hosts.length > 0 ? (id: string) => hosts.find((item) => item.id === id) ?? null : undefined,
+    [hosts],
+  )
   const resolveModel = useMemo(
     () =>
       models.length > 0 ? (id: string) => models.find((item) => item.id === id) ?? null : undefined,
@@ -623,10 +643,11 @@ function ChipText({
       skills: commands?.filter(isSkillCommand).map((c) => c.name) ?? [],
       resolve,
       ...(resolveModel ? { resolveModel } : {}),
+      ...(resolveHost ? { resolveHost } : {}),
       githubRepo,
       githubRepos,
     }),
-    [commands, command, resolve, resolveModel, githubRepo, githubRepos],
+    [commands, command, resolve, resolveModel, resolveHost, githubRepo, githubRepos],
   )
   const links = useLinkOpener(sessionId)
   const opener = (chip: Chip): ((from: HTMLElement) => void) | null => {
@@ -634,6 +655,7 @@ function ChipText({
       chip.kind === 'command' ||
       chip.kind === 'quote' ||
       chip.kind === 'session' ||
+      chip.kind === 'host' ||
       chip.kind === 'model'
     )
       return null
@@ -749,6 +771,16 @@ function ChipText({
         </>
       )
     }
+    if (chip.kind === 'host') {
+      return (
+        <>
+          <span title={chip.host.name} className="select-none">
+            <ChipView chip={chip} surface />
+          </span>
+          <span className="sr-only">{formatHostMentionInlineMarker(chip.host)}</span>
+        </>
+      )
+    }
     if (chip.kind === 'model') {
       const m = chip.model
       const tooltipLines = [
@@ -806,7 +838,7 @@ function ChipText({
 
 type SentMentionChip = Exclude<
   Chip,
-  { kind: 'command' | 'skill' | 'link' | 'quote' | 'session' | 'model' }
+  { kind: 'command' | 'skill' | 'link' | 'quote' | 'session' | 'model' | 'host' }
 >
 
 /**

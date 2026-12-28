@@ -3,6 +3,10 @@
 // and structured prompt serialization/parsing so Bots receive exact `sessionId` / `projectPath` /
 // `hostId` context for `get_session`, `read_session_history`, and `send_message`.
 
+import {
+  resolveRemoteDispatchTargetHostId,
+  resolveDelegatedTargetHostId,
+} from './cross-host-delegation'
 import { grantLevelForTarget, grantLevelRank } from './bot-grants'
 import {
   botProjectBasename,
@@ -456,4 +460,39 @@ export function filterGrantedBotSessions(
 
   matched.sort((a, b) => b.updatedAt - a.updatedAt || a.sessionId.localeCompare(b.sessionId))
   return matched.slice(0, Math.max(0, limit))
+}
+
+export interface ComposerHostPerspective {
+  /** Client-perspective id of the host the composer's session or Bot lives on (null for this computer). */
+  composerHostId: string | null
+  /** This computer's host id as paired hosts know it, or null while it is unknown. */
+  selfHostId: string | null
+}
+
+/**
+ * Translates a client-perspective host id into the composer host's own perspective, where `null`
+ * means that host itself. Returns `undefined` when this computer's identity there is unknown, in
+ * which case the session must not be referenced.
+ */
+export function toComposerHostId(
+  clientHostId: string | null,
+  { composerHostId, selfHostId }: ComposerHostPerspective,
+): string | null | undefined {
+  return resolveRemoteDispatchTargetHostId({
+    originHostId: composerHostId,
+    targetHostId: clientHostId,
+    selfHostId,
+  })
+}
+
+/** Inverse of `toComposerHostId`: a host id written on the composer's host, as this window names it. */
+export function toClientHostId(
+  hostId: string | null,
+  { composerHostId, selfHostId }: ComposerHostPerspective,
+): string | null {
+  return resolveDelegatedTargetHostId({
+    originHostId: composerHostId,
+    recordedTargetHostId: hostId,
+    selfHostId,
+  })
 }

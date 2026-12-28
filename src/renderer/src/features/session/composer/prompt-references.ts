@@ -1,3 +1,5 @@
+import { serializeHostMentionsPrompt } from '@shared/host-mentions'
+import { draftHostMentions } from './host-mentions'
 import { serializeSessionMentionsPrompt } from '@shared/bot-session-mentions'
 import { serializeModelMentionsPrompt } from '@shared/model-mentions'
 import { draftQuotes, serializeComposerQuotes } from './draft-quotes'
@@ -8,7 +10,7 @@ import type { Taken } from './use-prompt-box'
 /** A send takes its own snapshot. A preview reads the live draft without consuming it. */
 export function formatPromptReferences(
   text: string,
-  source: string | Pick<Taken, 'quotes' | 'modelMentions' | 'sessionMentions'>,
+  source: string | Pick<Taken, 'quotes' | 'modelMentions' | 'sessionMentions' | 'hostMentions'>,
   includeMode = true,
   includeArtifactComments = true,
 ): string {
@@ -17,6 +19,7 @@ export function formatPromptReferences(
       ? {
           quotes: draftQuotes(source),
           modelMentions: draftModelMentions(source),
+          hostMentions: draftHostMentions(source),
           sessionMentions: draftSessionMentions(source),
         }
       : source
@@ -26,9 +29,10 @@ export function formatPromptReferences(
 
 export function formatPromptMentions(
   expanded: string,
-  refs: Pick<Taken, 'modelMentions' | 'sessionMentions'>,
+  refs: Pick<Taken, 'modelMentions' | 'sessionMentions' | 'hostMentions'>,
   includeMode: boolean,
 ): string {
   const withModels = serializeModelMentionsPrompt(expanded, refs.modelMentions, { includeMode })
-  return serializeSessionMentionsPrompt(withModels, refs.sessionMentions)
+  const withHosts = serializeHostMentionsPrompt(withModels, refs.hostMentions)
+  return serializeSessionMentionsPrompt(withHosts, refs.sessionMentions)
 }

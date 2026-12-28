@@ -1,3 +1,5 @@
+import { referencedHostMentions, type HostMentionRef } from '@shared/host-mentions'
+import { splitEditableHostMentions, setDraftHostMentions } from './host-mentions'
 import { Archive02Icon, ArrowTurnBackwardIcon } from '@hugeicons/core-free-icons'
 import {
   serializeSessionMentionsPrompt,
@@ -77,6 +79,7 @@ export interface ComposerRestoreExtras {
   quotes: readonly DraftQuote[]
   sessionMentions: readonly SessionMentionRef[]
   modelMentions?: readonly ModelMentionRef[]
+  hostMentions?: readonly HostMentionRef[]
   artifacts: readonly AttachedArtifact[]
   browserAnnotations: readonly BrowserElementAnnotation[]
 }
@@ -90,6 +93,7 @@ const EMPTY_EXTRAS: ComposerRestoreExtras = {
   quotes: [],
   sessionMentions: [],
   modelMentions: [],
+  hostMentions: [],
   artifacts: [],
   browserAnnotations: [],
 }
@@ -131,8 +135,10 @@ function payloadFromThreadEntry(entry: UserThreadEntry, hostId: string | null): 
   const afterArtifacts = parsedArtifacts ? parsedArtifacts.text : raw
   const parsedBrowser = splitBrowserAnnotationsPrompt(afterArtifacts)
   const afterBrowser = parsedBrowser ? parsedBrowser.text : afterArtifacts
-  const parsedModels = splitModelMentionsPrompt(afterBrowser)
-  const text = parsedModels ? parsedModels.text : afterBrowser
+  const parsedHosts = splitEditableHostMentions(afterBrowser, hostId)
+  const afterHosts = parsedHosts?.text ?? afterBrowser
+  const parsedModels = splitModelMentionsPrompt(afterHosts)
+  const text = parsedModels ? parsedModels.text : afterHosts
   const attachments: SavedAttachment[] = contentAttachments(entry.content).map((attachment) => ({
     attachment,
     pixels: null,
@@ -147,6 +153,7 @@ function payloadFromThreadEntry(entry: UserThreadEntry, hostId: string | null): 
       quotes: [],
       sessionMentions: [],
       modelMentions: parsedModels ? parsedModels.models : [],
+      hostMentions: parsedHosts?.hosts ?? [],
       artifacts: parsedArtifacts ? parsedArtifacts.artifacts : [],
       browserAnnotations: parsedBrowser ? parsedBrowser.annotations : [],
     },
@@ -211,6 +218,7 @@ export function trackComposerSend(
         quotes,
         sessionMentions: input.taken.sessionMentions,
         modelMentions: referencedModelMentions(text, input.taken.modelMentions),
+        hostMentions: referencedHostMentions(text, input.taken.hostMentions),
         artifacts: input.taken.artifacts,
         browserAnnotations: input.taken.browserAnnotations,
       },
@@ -252,6 +260,7 @@ export function trackNewSessionSend(
     heldMentions: readonly PluginMentionRef[]
     heldQuotes: readonly DraftQuote[]
     heldModelMentions?: readonly ModelMentionRef[]
+    heldHostMentions?: readonly HostMentionRef[]
     heldArtifacts: readonly AttachedArtifact[]
     heldBrowserAnnotations: readonly BrowserElementAnnotation[]
   },
@@ -269,6 +278,7 @@ export function trackNewSessionSend(
         quotes: referencedDraftQuotes(text, input.heldQuotes),
         sessionMentions: [],
         modelMentions: referencedModelMentions(text, input.heldModelMentions ?? []),
+        hostMentions: referencedHostMentions(text, input.heldHostMentions ?? []),
         artifacts: input.heldArtifacts,
         browserAnnotations: input.heldBrowserAnnotations,
       },
@@ -279,8 +289,10 @@ export function trackNewSessionSend(
     const afterArtifacts = parsedArtifacts ? parsedArtifacts.text : raw
     const parsedBrowser = splitBrowserAnnotationsPrompt(afterArtifacts)
     const afterBrowser = parsedBrowser ? parsedBrowser.text : afterArtifacts
-    const parsedModels = splitModelMentionsPrompt(afterBrowser)
-    const text = parsedModels ? parsedModels.text : afterBrowser
+    const parsedHosts = splitEditableHostMentions(afterBrowser, input.hostId)
+    const afterHosts = parsedHosts?.text ?? afterBrowser
+    const parsedModels = splitModelMentionsPrompt(afterHosts)
+    const text = parsedModels ? parsedModels.text : afterHosts
     payload = {
       text,
       attachments: contentAttachments(input.prompt).map((attachment) => ({
@@ -294,6 +306,7 @@ export function trackNewSessionSend(
         quotes: [],
         sessionMentions: [],
         modelMentions: parsedModels ? parsedModels.models : [],
+        hostMentions: parsedHosts?.hosts ?? [],
         artifacts: parsedArtifacts ? parsedArtifacts.artifacts : [],
         browserAnnotations: parsedBrowser ? parsedBrowser.annotations : [],
       },
@@ -335,6 +348,7 @@ function applyRestoreToComposer(
   setDraftMentions(sessionId, extras.mentions)
   setDraftSessionMentions(sessionId, extras.sessionMentions)
   setDraftModelMentions(sessionId, extras.modelMentions ?? [])
+  setDraftHostMentions(sessionId, extras.hostMentions ?? [])
   setDraftArtifactAttachments(sessionId, extras.artifacts)
   setDraftBrowserAnnotations(sessionId, extras.browserAnnotations)
   writeDraft(sessionId, payload.text)
@@ -366,6 +380,7 @@ async function applyStashPreservingDraft(
     mentions: extras.mentions,
     quotes: referencedDraftQuotes(stashText, extras.quotes),
     modelMentions: referencedModelMentions(payload.text, extras.modelMentions ?? []),
+    hostMentions: referencedHostMentions(payload.text, extras.hostMentions ?? []),
     artifacts: extras.artifacts,
     browserAnnotations: extras.browserAnnotations,
   })

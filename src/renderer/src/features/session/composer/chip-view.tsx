@@ -1,3 +1,5 @@
+import { HostIcon } from '@renderer/features/settings/remote-parts'
+import { useHostMentionLiveInfo } from './host-mentions'
 import { useEffect, useLayoutEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -62,6 +64,7 @@ export function ChipView({
     chip.kind !== 'link' &&
     chip.kind !== 'quote' &&
     chip.kind !== 'session' &&
+    chip.kind !== 'host' &&
     chip.kind !== 'model' &&
     !!chip.missing
   return (
@@ -94,7 +97,10 @@ export function ChipView({
                   ? 'text-tertiary outline-1 -outline-offset-1 outline-border-strong outline-dashed'
                   : state === 'selected'
                     ? 'bg-[color-mix(in_srgb,var(--control-on)_6%,var(--bg-raised))] shadow-[inset_0_0_0_1.5px_var(--control-on)]'
-                    : chip.kind === 'bot' || chip.kind === 'session' || chip.kind === 'model'
+                    : chip.kind === 'bot' ||
+                        chip.kind === 'session' ||
+                        chip.kind === 'host' ||
+                        chip.kind === 'model'
                       ? 'bg-[color-mix(in_srgb,var(--control-on)_9%,var(--bg-raised))] shadow-[inset_0_0_0_0.5px_color-mix(in_srgb,var(--control-on)_34%,var(--border-default)),var(--elevation-raised)] hover:shadow-[inset_0_0_0_0.5px_color-mix(in_srgb,var(--control-on)_52%,var(--border-strong)),var(--elevation-raised)]'
                       : chip.kind === 'skill'
                         ? 'bg-[color-mix(in_srgb,var(--control-on)_6%,var(--bg-raised))] shadow-[inset_0_0_0_0.5px_color-mix(in_srgb,var(--control-on)_28%,var(--border-default)),var(--elevation-raised)] hover:shadow-[inset_0_0_0_0.5px_color-mix(in_srgb,var(--control-on)_45%,var(--border-strong)),var(--elevation-raised)]'
@@ -213,6 +219,27 @@ function SessionBody({
   )
 }
 
+function HostBody({ chip }: { chip: Extract<Chip, { kind: 'host' }> }) {
+  const live = useHostMentionLiveInfo(chip.host, useGitHostId())
+  const unavailable = live.removed || live.status !== 'online'
+  return (
+    <>
+      <HostIcon
+        platform={live.platform}
+        className={cn('size-3.25 shrink-0', unavailable ? 'text-tertiary' : 'text-control-on')}
+      />
+      <span
+        className={cn(
+          'min-w-0 truncate font-medium',
+          unavailable ? 'text-tertiary' : 'text-primary',
+        )}
+      >
+        {live.name}
+      </span>
+    </>
+  )
+}
+
 function ModelBody({
   chip,
   surface,
@@ -269,6 +296,7 @@ function ModelBody({
 function ChipBody({ chip, missing, surface }: { chip: Chip; missing: boolean; surface: boolean }) {
   if (chip.kind === 'quote') return <QuoteBody chip={chip} />
   if (chip.kind === 'session') return <SessionBody chip={chip} surface={surface} />
+  if (chip.kind === 'host') return <HostBody chip={chip} />
   if (chip.kind === 'model') return <ModelBody chip={chip} surface={surface} />
   if (chip.kind === 'command') {
     return (

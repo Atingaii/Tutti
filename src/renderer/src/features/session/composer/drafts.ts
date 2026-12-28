@@ -1,3 +1,4 @@
+import { HOST_MENTION_LIMIT, isHostMentionRef, type HostMentionRef } from '@shared/host-mentions'
 import { isRecipients, type BotRecipient } from '@shared/bot-rooms'
 import { isArtifactCommentDelivery, type ArtifactCommentDelivery } from '@shared/artifact-comments'
 import { useWorkspaceStore } from '@renderer/stores/workspace'
@@ -201,6 +202,7 @@ interface Draft {
   quotes: DraftQuote[]
   sessionMentions: SessionMentionRef[]
   modelMentions: ModelMentionRef[]
+  hostMentions: HostMentionRef[]
   artifacts: AttachedArtifact[]
   browserAnnotations: BrowserElementAnnotation[]
   delegateTarget: DelegateTarget | null
@@ -217,6 +219,7 @@ const EMPTY: Draft = {
   quotes: [],
   sessionMentions: [],
   modelMentions: [],
+  hostMentions: [],
   artifacts: [],
   browserAnnotations: [],
   delegateTarget: null,
@@ -361,6 +364,16 @@ export function parseDraft(raw: string): Draft {
               })
               .slice(0, MODEL_MENTION_LIMIT * 2)
           : []
+        const seenHosts = new Set<string>()
+        const hostMentions = Array.isArray(value.hostMentions)
+          ? value.hostMentions
+              .filter((item): item is HostMentionRef => {
+                if (!isHostMentionRef(item) || seenHosts.has(item.id)) return false
+                seenHosts.add(item.id)
+                return true
+              })
+              .slice(0, HOST_MENTION_LIMIT * 2)
+          : []
         const seenArtifacts = new Set<string>()
         const artifacts = Array.isArray(value.artifacts)
           ? value.artifacts.filter((item): item is AttachedArtifact => {
@@ -391,6 +404,7 @@ export function parseDraft(raw: string): Draft {
           quotes,
           sessionMentions,
           modelMentions,
+          hostMentions,
           artifacts,
           browserAnnotations,
           delegateTarget,
@@ -409,6 +423,7 @@ export function parseDraft(raw: string): Draft {
     quotes: [],
     sessionMentions: [],
     modelMentions: [],
+    hostMentions: [],
     artifacts: [],
     browserAnnotations: [],
     delegateTarget: null,
@@ -449,6 +464,14 @@ const store = createDebouncedDraftStore<Draft>({
         ...persisted,
         modelMentions: persisted.modelMentions.filter((item) =>
           persisted.text.includes(`[[model:${item.id}]]`),
+        ),
+      }
+    }
+    if (persisted.hostMentions.length > 0) {
+      persisted = {
+        ...persisted,
+        hostMentions: persisted.hostMentions.filter((item) =>
+          persisted.text.includes(`[[host:${item.id}]]`),
         ),
       }
     }
@@ -537,6 +560,10 @@ export function readDraftModelMentions(sessionId: string): ModelMentionRef[] {
   return read(sessionId).modelMentions
 }
 
+export function readDraftHostMentions(sessionId: string): HostMentionRef[] {
+  return read(sessionId).hostMentions
+}
+
 export function readDraftArtifacts(sessionId: string): AttachedArtifact[] {
   return read(sessionId).artifacts
 }
@@ -620,6 +647,10 @@ export function writeDraftSessionMentions(
 
 export function writeDraftModelMentions(sessionId: string, modelMentions: ModelMentionRef[]): void {
   write(sessionId, { ...read(sessionId), modelMentions })
+}
+
+export function writeDraftHostMentions(sessionId: string, hostMentions: HostMentionRef[]): void {
+  write(sessionId, { ...read(sessionId), hostMentions })
 }
 
 export function writeDraftArtifacts(sessionId: string, artifacts: AttachedArtifact[]): void {

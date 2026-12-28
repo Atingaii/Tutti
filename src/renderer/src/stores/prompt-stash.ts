@@ -1,4 +1,9 @@
 import {
+  referencedHostMentions,
+  isHostMentionRef,
+  type HostMentionRef,
+} from '@shared/host-mentions'
+import {
   isModelMentionRef,
   referencedModelMentions,
   type ModelMentionRef,
@@ -58,6 +63,7 @@ export interface StashedPrompt {
   attachments: SavedAttachment[]
   mentions: PluginMentionRef[]
   modelMentions?: ModelMentionRef[]
+  hostMentions?: HostMentionRef[]
   quotes: DraftQuote[]
   artifacts: AttachedArtifact[]
   browserAnnotations: BrowserElementAnnotation[]
@@ -69,6 +75,7 @@ export interface StashedPromptInput {
   attachments: readonly SavedAttachment[]
   mentions: readonly PluginMentionRef[]
   modelMentions?: readonly ModelMentionRef[]
+  hostMentions?: readonly HostMentionRef[]
   quotes: readonly DraftQuote[]
   artifacts: readonly AttachedArtifact[]
   browserAnnotations: readonly BrowserElementAnnotation[]
@@ -173,6 +180,7 @@ function normalizeInput(input: StashedPromptInput): Omit<StashedPrompt, 'id' | '
   const attachments = dedupeAttachments(input.attachments)
   const mentions = dedupeMentions(input.mentions, text)
   const modelMentions = referencedModelMentions(text, input.modelMentions ?? [])
+  const hostMentions = referencedHostMentions(text, input.hostMentions ?? [])
   const quotes = referencedDraftQuotes(text, input.quotes)
   const artifacts = dedupeArtifacts(input.artifacts)
   const browserAnnotations = dedupeBrowserAnnotations(input.browserAnnotations)
@@ -181,6 +189,7 @@ function normalizeInput(input: StashedPromptInput): Omit<StashedPrompt, 'id' | '
     attachments,
     mentions,
     ...(modelMentions.length ? { modelMentions } : {}),
+    ...(hostMentions.length ? { hostMentions } : {}),
     quotes,
     artifacts,
     browserAnnotations,
@@ -220,6 +229,10 @@ function parseEntry(value: unknown): StashedPrompt | null {
         return true
       })
     : []
+  const hostMentions = referencedHostMentions(
+    text,
+    Array.isArray(value.hostMentions) ? value.hostMentions.filter(isHostMentionRef) : [],
+  )
   const modelMentions = referencedModelMentions(
     text,
     Array.isArray(value.modelMentions) ? value.modelMentions.filter(isModelMentionRef) : [],
@@ -241,6 +254,7 @@ function parseEntry(value: unknown): StashedPrompt | null {
     attachments,
     mentions,
     ...(modelMentions.length ? { modelMentions } : {}),
+    ...(hostMentions.length ? { hostMentions } : {}),
     quotes,
     artifacts,
     browserAnnotations,
@@ -608,6 +622,7 @@ export function updateStashedPrompt(id: string, nextText: string): UpdateStashRe
     text,
     mentions,
     modelMentions: referencedModelMentions(text, target.modelMentions ?? []),
+    hostMentions: referencedHostMentions(text, target.hostMentions ?? []),
     quotes,
   }
   const nextItems = [...current]

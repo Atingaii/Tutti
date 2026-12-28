@@ -1,3 +1,6 @@
+import { HostIcon } from '@renderer/features/settings/remote-parts'
+import { useHostMentionLiveInfo } from './host-mentions'
+import { platformName } from '@shared/platform'
 import { BubbleChatIcon, GlobalIcon, SparklesIcon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { isFullAccessMode } from '@shared/agents'
@@ -25,6 +28,39 @@ import type { Chip } from './chips'
 import { commandSourceName } from './command-source'
 import { MODE_GLYPH, modeLook } from './modes'
 
+function HostChipPreview({
+  chip,
+  hostId,
+}: {
+  chip: Extract<Chip, { kind: 'host' }>
+  hostId: string | null
+}) {
+  const { t } = useTranslation('composer')
+  const live = useHostMentionLiveInfo(chip.host, hostId)
+  return (
+    <div className="flex w-64 max-w-full flex-col gap-1.5 p-2.5">
+      <div className="flex items-center gap-1.75 text-small">
+        <HostIcon platform={live.platform} className="size-3.5 shrink-0 text-control-on" />
+        <span className="min-w-0 flex-1 font-medium break-words text-primary">{live.name}</span>
+      </div>
+      <div className="text-caption text-secondary">
+        {[
+          live.hostName !== live.name ? live.hostName : null,
+          platformName(live.platform),
+          live.removed
+            ? t('chips.hostRemoved')
+            : live.status === 'online'
+              ? t('crossHostDelegation.hostOnline')
+              : live.status === 'connecting'
+                ? t('crossHostDelegation.hostConnecting')
+                : t('crossHostDelegation.hostOffline'),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </div>
+    </div>
+  )
+}
 function ModelChipPreview({
   chip,
   hostId,
@@ -170,6 +206,7 @@ export function ChipPreview({
       </div>
     )
   }
+  if (chip.kind === 'host') return <HostChipPreview chip={chip} hostId={hostId ?? null} />
   if (chip.kind === 'model') {
     return <ModelChipPreview chip={chip} hostId={hostId} />
   }

@@ -644,7 +644,18 @@
     "modelAssignInherited": "Inherited",
     "modelAssignModeCeilingNote": "Modes wider than this session are disabled",
     "modelAssignLimit_one": "A message can include {{count}} agent & model assignment at most",
-    "modelAssignLimit_other": "A message can include {{count}} agent & model assignments at most"
+    "modelAssignLimit_other": "A message can include {{count}} agent & model assignments at most",
+    "computers": "Computers",
+    "computersHint": "Reference a computer in this chat",
+    "computerStandby": "Standby",
+    "computerOfflineTooltip": "{{name}} is offline; come back online to dispatch tasks",
+    "computerConnectingTooltip": "Connecting to {{name}}…",
+    "computerUnaddressableTooltip": "Turn on Remote access on {{name}} so remote sessions can dispatch tasks to it",
+    "computerLimit_one": "A message can reference {{count}} computer at most",
+    "computerLimit_other": "A message can reference {{count}} computers at most",
+    "sessionsOffline": "Offline",
+    "sessionsOfflineTooltip": "{{name}} is offline; come back online to reference it",
+    "computersMore": "Type a name to search all {{count}}"
   },
   "githubRefs": {
     "heading": "Issues & PRs",
@@ -683,7 +694,8 @@
     "sessionHost": "Computer",
     "modelTargetId": "Model ID",
     "modelProvider": "Provider",
-    "modelClickToEdit": "Click to edit"
+    "modelClickToEdit": "Click to edit",
+    "hostRemoved": "Computer removed"
   },
   "resize": {
     "label": "Resize the message box"

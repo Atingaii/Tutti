@@ -17,6 +17,7 @@ export interface MentionMenuLayoutInput {
   fileBrowseMode: boolean
   /** Number of matching Bot rows in the top section. */
   botCount: number
+  hostCount?: number
   /** Number of matching delegatable Agent rows in the top section. */
   agentCount: number
   /** True when the single "Assign agent & model ›" entry row is shown in the top section. */
@@ -81,7 +82,12 @@ export function resolveMentionMenuLayout(input: MentionMenuLayoutInput): Mention
   const showModelAssignGroup =
     Boolean(input.hasModelAssignEntry) || (input.modelCandidateCount ?? 0) > 0
   const showAgentsGroup = !input.inBotChat && input.agentCount > 0
-  const showTopZone = showSessionsGroup || showBotsGroup || showModelAssignGroup || showAgentsGroup
+  const showTopZone =
+    (input.hostCount ?? 0) > 0 ||
+    showSessionsGroup ||
+    showBotsGroup ||
+    showModelAssignGroup ||
+    showAgentsGroup
 
   const hasFileSection = input.hasBrowseFilesEntry || input.fileCount > 0
   const showBottomZone = hasFileSection || input.browserTabCount > 0 || input.pluginVisible

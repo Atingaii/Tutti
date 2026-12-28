@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next'
 import { ATTACHMENT_LIMIT } from '@shared/attachments'
 import type { SessionMentionRef } from '@shared/bot-session-mentions'
 import type { BrowserElementAnnotation } from '@shared/browser'
+import type { HostMentionRef } from '@shared/host-mentions'
 import type { ModelMentionRef } from '@shared/model-mentions'
 import type { PluginMentionRef } from '@shared/plugin-refs'
 import { mentionedSkills } from '@shared/slash'
@@ -80,6 +81,12 @@ import {
 import type { ComposerEditorHandle } from './editor'
 import { mapCaretOffset, normalizeLineBreaks } from './editor-selection'
 import {
+  draftHostMentions,
+  hydrateDraftHostMentions,
+  restoreDraftHostMentions,
+  setDraftHostMentions,
+} from './host-mentions'
+import {
   draftModelMentions,
   hydrateDraftModelMentions,
   restoreDraftModelMentions,
@@ -112,6 +119,7 @@ export interface Taken {
   quotes: readonly DraftQuote[]
   sessionMentions: readonly SessionMentionRef[]
   modelMentions: readonly ModelMentionRef[]
+  hostMentions: readonly HostMentionRef[]
   artifacts: readonly AttachedArtifact[]
   browserAnnotations: readonly BrowserElementAnnotation[]
   delegateTarget: DelegateTarget | null
@@ -228,6 +236,7 @@ export function usePromptBox({
     hydrateDraftQuotes(draft)
     hydrateDraftSessionMentions(draft)
     hydrateDraftModelMentions(draft)
+    hydrateDraftHostMentions(draft)
     hydrateDraftArtifactAttachments(draft)
     hydrateDraftBrowserAnnotations(draft)
     hydrateDraftDelegateTarget(draft)
@@ -282,6 +291,7 @@ export function usePromptBox({
     hydrateDraftQuotes(draft)
     hydrateDraftSessionMentions(draft)
     hydrateDraftModelMentions(draft)
+    hydrateDraftHostMentions(draft)
     hydrateDraftArtifactAttachments(draft)
     hydrateDraftBrowserAnnotations(draft)
     hydrateDraftDelegateTarget(draft)
@@ -608,6 +618,7 @@ export function usePromptBox({
     const quotes = draftQuotes(draft)
     const sessionMentions = draftSessionMentions(draft)
     const modelMentions = draftModelMentions(draft)
+    const hostMentions = draftHostMentions(draft)
     const attachedArtifacts = draftArtifactAttachments(draft)
     const annotations = draftBrowserAnnotations(draft)
     const delegate = draftDelegateTarget(draft)
@@ -622,6 +633,7 @@ export function usePromptBox({
     setDraftQuotes(draft, [])
     setDraftSessionMentions(draft, [])
     setDraftModelMentions(draft, [])
+    setDraftHostMentions(draft, [])
     setDraftArtifactAttachments(draft, [])
     setDraftBrowserAnnotations(draft, [])
     setDraftDelegateTarget(draft, null)
@@ -634,6 +646,7 @@ export function usePromptBox({
       quotes,
       sessionMentions,
       modelMentions,
+      hostMentions,
       artifacts: attachedArtifacts,
       browserAnnotations: annotations,
       delegateTarget: delegate,
@@ -649,6 +662,7 @@ export function usePromptBox({
       quotes,
       sessionMentions,
       modelMentions,
+      hostMentions,
       artifacts: attachedArtifacts,
       browserAnnotations: annotations,
       delegateTarget: delegate,
@@ -659,6 +673,7 @@ export function usePromptBox({
         restoreDraftQuotes(draft, quotes)
         restoreDraftSessionMentions(draft, sessionMentions)
         restoreDraftModelMentions(draft, modelMentions)
+        restoreDraftHostMentions(draft, hostMentions)
         putBackDraft(draft, prompt, held)
         restoreDraftMentions(draft, mentions)
         restoreDraftArtifactAttachments(draft, attachedArtifacts)

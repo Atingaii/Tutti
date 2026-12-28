@@ -1,3 +1,6 @@
+import { HOST_MENTION_LIMIT, type MentionableHostRow } from '@shared/host-mentions'
+import { addDraftHostMention, useMentionableHosts } from './host-mentions'
+import { HostMentionItem } from './mention-hosts'
 import {
   Fragment,
   memo,
@@ -164,6 +167,7 @@ import { useBoxText, type PromptBoxState } from './use-prompt-box'
 // and `#` popovers and the attachments, kept in a draft, inside the Chat Composer's writing area.
 // What sends, and how, is each one's own.
 
+type HostMentionRow = { kind: 'host'; host: MentionableHostRow }
 type BotMentionRow = { kind: 'bot'; bot: BotView }
 type AssignModelEntryRow = { kind: 'assign_model_entry' }
 type ModelCandidateMentionRow = { kind: 'model_candidate'; candidate: MatchedModelMentionCandidate }
@@ -175,6 +179,7 @@ const BROWSE_FILES_ROW: BrowseFilesMentionRow = { kind: 'browse_files' }
 type PopoverItem =
   | SlashCommand
   | BotMentionRow
+  | HostMentionRow
   | AssignModelEntryRow
   | ModelCandidateMentionRow
   | ProjectSessionMentionRow
@@ -194,6 +199,8 @@ interface MentionView extends MentionList {
   showEmptySessionsNote: boolean
   hasBotGrants: boolean
   bots: BotMentionRow[]
+  hosts: HostMentionRow[]
+  totalHosts: number
   hasModelAssignEntry: boolean
   modelCandidates: ModelCandidateMentionRow[]
   browseFiles: boolean
@@ -213,6 +220,8 @@ type PopoverView =
 /** Why there are no commands to list yet: none reported so far, or no project chosen. */
 export type SlashNote = 'loading' | 'chooseProject'
 
+const isHostRow = (item: PopoverItem): item is HostMentionRow =>
+  'kind' in item && item.kind === 'host'
 const isBotRow = (item: PopoverItem): item is BotMentionRow => 'kind' in item && item.kind === 'bot'
 const isAssignModelEntryRow = (item: PopoverItem): item is AssignModelEntryRow =>
   'kind' in item && item.kind === 'assign_model_entry'
@@ -227,8 +236,12 @@ const isBrowserTabRow = (item: PopoverItem): item is BrowserTabMentionRow => 'br
 const isPluginRow = (item: PopoverItem): item is PluginRow => 'plugin' in item
 const isGitHubRefRow = (item: PopoverItem): item is GitHubRefRow => 'githubRef' in item
 
+function selectableItem(item: PopoverItem | undefined) {
+  return !!item && (!isHostRow(item) || item.host.selectable)
+}
+
 function firstSelectablePopoverIndex(items: readonly PopoverItem[]): number {
-  return items.length > 0 ? 0 : -1
+  return items.findIndex(selectableItem)
 }
 
 function moveSelectablePopoverHighlight(
@@ -236,7 +249,13 @@ function moveSelectablePopoverHighlight(
   current: number,
   key: 'ArrowDown' | 'ArrowUp',
 ): number {
-  return moveHighlight(current, items.length, key)
+  let next = current
+  for (let count = 0; count < items.length; count++) {
+    next = moveHighlight(next, items.length, key)
+    const item = items[next]
+    if (selectableItem(item)) return next
+  }
+  return -1
 }
 
 /** A source with no items still shows a line when it is searching or failed. */
@@ -578,6 +597,11 @@ export const PromptBox = memo(function PromptBox({
     () => grantedSessions.rows.map((session) => ({ kind: 'project_session', session })),
     [grantedSessions.rows],
   )
+  const computers = useMentionableHosts(hostId, shown && !fileBrowseMode ? mention!.query : null)
+  const hostRows = useMemo<HostMentionRow[]>(
+    () => computers.slice(0, mention?.query ? 12 : 4).map((host) => ({ kind: 'host', host })),
+    [computers, mention?.query],
+  )
   const botsById = useBotsStore((s) => (shown && !fileBrowseMode ? s.byId : null))
   const chair = activeBotId ? botsById?.[activeBotId] : undefined
   const addressChat = useMemo(
@@ -656,6 +680,8 @@ export const PromptBox = memo(function PromptBox({
       showEmptySessionsNote,
       hasBotGrants: grantedSessions.hasGrants,
       bots: botRows,
+      hosts: hostRows,
+      totalHosts: computers.length,
       hasModelAssignEntry,
       modelCandidates: modelCandidateRows,
       browseFiles,
@@ -673,6 +699,8 @@ export const PromptBox = memo(function PromptBox({
       showEmptySessionsNote,
       grantedSessions.hasGrants,
       botRows,
+      hostRows,
+      computers.length,
       hasModelAssignEntry,
       modelCandidateRows,
       browseFiles,
@@ -690,6 +718,7 @@ export const PromptBox = memo(function PromptBox({
     modelAssignState === null &&
     (fileBrowseMode ||
       botRows.length > 0 ||
+      hostRows.length > 0 ||
       hasModelAssignEntry ||
       modelCandidateRows.length > 0 ||
       projectSessionRows.length > 0 ||
@@ -754,6 +783,7 @@ export const PromptBox = memo(function PromptBox({
         inBotChat: listing.inBotChat,
         fileBrowseMode: listing.fileBrowseMode,
         botCount: listing.bots.length,
+        hostCount: listing.hosts.length,
         agentCount: 0,
         hasModelAssignEntry: listing.hasModelAssignEntry,
         modelCandidateCount: listing.modelCandidates.length,
@@ -776,6 +806,7 @@ export const PromptBox = memo(function PromptBox({
               ...(listing.hasModelAssignEntry ? [ASSIGN_MODEL_ENTRY_ROW] : []),
               ...listing.modelCandidates,
               ...listing.bots,
+              ...listing.hosts,
               ...(listing.browseFiles ? [BROWSE_FILES_ROW] : []),
               ...listing.rows,
               ...listing.browserTabs,
@@ -875,11 +906,7 @@ export const PromptBox = memo(function PromptBox({
     setHighlightTarget(null)
   }
   const active =
-    rows.length === 0
-      ? -1
-      : highlight.index >= 0 && highlight.index < rows.length
-        ? highlight.index
-        : defaultIndex
+    rows.length === 0 ? -1 : selectableItem(rows[highlight.index]) ? highlight.index : defaultIndex
   const mentionRows = listing?.rows
   const mentionDisambiguations = useMemo(
     () => (mentionRows && mentionRows.length > 1 ? disambiguateMentionDirs(mentionRows) : null),
@@ -1048,6 +1075,26 @@ export const PromptBox = memo(function PromptBox({
     },
     [effectiveCanAssignModel, inBotChat],
   )
+  const chooseHost = (row: HostMentionRow) => {
+    if (!mention || !row.host.selectable) return
+    const liveText = editor.current?.text() ?? source.text
+    const token = addDraftHostMention(draft, liveText, {
+      hostId: row.host.hostId,
+      clientHostId: row.host.clientHostId,
+      name: row.host.name,
+      ...(row.host.hostName ? { hostName: row.host.hostName } : {}),
+      platform: row.host.platform,
+      status: row.host.status,
+    })
+    if (token === null) {
+      box.setError(t('mentions.computerLimit', { count: HOST_MENTION_LIMIT }))
+      return
+    }
+    const before = `${liveText.slice(0, mention.start)}${token}`
+    const after = liveText.slice(mention.start + 1 + mention.query.length)
+    const nextText = after.startsWith(' ') ? `${before}${after}` : `${before} ${after}`
+    update(nextText, before.length + 1)
+  }
   const chooseProjectSession = (row: ProjectSessionMentionRow) => {
     if (!mention) return
     const token = addDraftSessionMention(draft, source.text, {
@@ -1079,6 +1126,7 @@ export const PromptBox = memo(function PromptBox({
     else if (isAssignModelEntryRow(item)) openModelAssignPickerFromMention(null)
     else if (isModelCandidateRow(item)) chooseModelCandidate(item)
     else if (isBotRow(item)) chooseBot(item)
+    else if (isHostRow(item)) chooseHost(item)
     else if (isProjectSessionRow(item)) chooseProjectSession(item)
     else if (isBrowseFilesRow(item)) chooseBrowseFiles()
     else if (isBrowserTabRow(item)) chooseBrowserTab(item)
@@ -1339,12 +1387,14 @@ export const PromptBox = memo(function PromptBox({
       ? 0
       : (listing.hasModelAssignEntry ? 1 : 0) + listing.modelCandidates.length
   const mentionBotsStart = mentionModelAssignStart + mentionModelAssignCount
+  const mentionHostsStart = mentionBotsStart + (listing?.bots.length ?? 0)
   const mentionTopCount =
     !listing || listing.fileBrowseMode
       ? 0
       : (listing.inBotChat ? listing.projectSessions.length : 0) +
         mentionModelAssignCount +
-        listing.bots.length
+        listing.bots.length +
+        listing.hosts.length
   const mentionBrowseIndex = mentionTopCount
   const mentionFilesStart = mentionTopCount + (listing?.browseFiles ? 1 : 0)
   const mentionBrowserTabsStart = mentionFilesStart + (listing?.rows.length ?? 0)
@@ -1642,6 +1692,31 @@ export const PromptBox = memo(function PromptBox({
                         })}
                       </div>
                     )}
+                    {listing.hosts.length > 0 && (
+                      <div role="group" aria-label={t('mentions.computers')}>
+                        <div className="flex h-6.5 items-center justify-between gap-2 px-2 text-small font-medium text-tertiary">
+                          <span className="shrink-0">{t('mentions.computers')}</span>
+                          <span className="min-w-0 truncate text-caption font-normal">
+                            {listing.hosts.length < listing.totalHosts
+                              ? t('mentions.computersMore', { count: listing.totalHosts })
+                              : t('mentions.computersHint')}
+                          </span>
+                        </div>
+                        {listing.hosts.map((row, i) => {
+                          const index = mentionHostsStart + i
+                          return (
+                            <HostMentionItem
+                              key={row.host.key}
+                              id={optionId(index)}
+                              row={row.host}
+                              highlighted={index === active}
+                              onHighlight={() => highlightRow(index)}
+                              onChoose={() => chooseHost(row)}
+                            />
+                          )
+                        })}
+                      </div>
+                    )}
                     {mentionLayout.showDivider && <MentionDivider />}
                     {mentionLayout.showReferenceFilesHeading && (
                       <div
@@ -1769,6 +1844,7 @@ export const PromptBox = memo(function PromptBox({
                         onChoose={chooseGitHubRef}
                       />
                     ) : !isBotRow(item) &&
+                      !isHostRow(item) &&
                       !isAssignModelEntryRow(item) &&
                       !isModelCandidateRow(item) &&
                       !isProjectSessionRow(item) &&
@@ -1809,6 +1885,7 @@ export const PromptBox = memo(function PromptBox({
                       ? 0
                       : listing.projectSessions.length +
                         listing.bots.length +
+                        listing.hosts.length +
                         (listing.hasModelAssignEntry ? 1 : 0) +
                         listing.modelCandidates.length +
                         (listing.browseFiles ? 1 : 0) +

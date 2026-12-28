@@ -1,3 +1,4 @@
+import { referencedHostMentions, rebaseHostMentions } from '@shared/host-mentions'
 // 输入框提示词暂存与草稿箱（Prompt Stash）交互 Hook：
 // 绑定当前 Composer 的暂存、一键恢复（含非空自动互换，绝不自动发送）、单条删除、清空、
 // 活跃输入框桥接注册（供右侧悬浮抽屉调用）以及 `Alt+Shift+S` 快速暂存事件。
@@ -39,6 +40,7 @@ import {
 import { draftBrowserAnnotations, setDraftBrowserAnnotations } from './browser-annotations'
 import { draftQuotes, referencedDraftQuotes, setDraftQuotes } from './draft-quotes'
 import { flushDraft, hasMessage } from './drafts'
+import { currentHostPerspective, draftHostMentions, setDraftHostMentions } from './host-mentions'
 import { draftModelMentions, setDraftModelMentions } from './model-mentions'
 import { draftMentions, setDraftMentions } from './plugin-mentions'
 import { useBoxText, type PromptBoxState } from './use-prompt-box'
@@ -144,6 +146,7 @@ export function usePromptStash({
     const mentions = draftMentions(box.draft)
     const quotes = referencedDraftQuotes(text, draftQuotes(box.draft))
     const modelMentions = referencedModelMentions(text, draftModelMentions(box.draft))
+    const hostMentions = referencedHostMentions(text, draftHostMentions(box.draft))
     const artifacts = draftArtifactAttachments(box.draft)
     const browserAnnotations = draftBrowserAnnotations(box.draft)
     return {
@@ -152,6 +155,7 @@ export function usePromptStash({
       mentions,
       quotes,
       modelMentions,
+      hostMentions,
       artifacts,
       browserAnnotations,
     }
@@ -195,10 +199,18 @@ export function usePromptStash({
       setDraftQuotes(box.draft, restored.quotes)
       setDraftMentions(box.draft, restored.mentions)
       setDraftModelMentions(box.draft, restored.modelMentions ?? [])
+      const perspective = currentHostPerspective(hostId)
+      const rebound = rebaseHostMentions(
+        restored.text,
+        restored.hostMentions ?? [],
+        perspective,
+        perspective,
+      )
+      setDraftHostMentions(box.draft, rebound.refs)
       setDraftArtifactAttachments(box.draft, restored.artifacts)
       setDraftBrowserAnnotations(box.draft, restored.browserAnnotations)
       restoreSavedAttachments(box.draft, compatible, hostId)
-      box.update(restored.text, restored.text.length)
+      box.update(rebound.text, rebound.text.length)
       box.setError(null)
       flushDraft(box.draft)
       setPromptStashDrawerOpen(false)

@@ -1109,6 +1109,8 @@ private struct BotTaskProgressTimeline: View {
       if let d = request.delivery {
         if d.isPassed {
           .done
+        } else if d.triaging == true {
+          .active
         } else if d.steps.contains(where: { $0.state == .failed }) {
           .failed
         } else if d.steps.contains(where: { $0.state == .running }) || d.waits {
@@ -1385,9 +1387,11 @@ struct BotDeliveryDetailBlock: View {
         }
       } else if delivery.awaitsChoice {
         HStack(spacing: 8) {
-          Button("Push & PR") { onAction(.pushPr) }
-            .buttonStyle(.secondary(.regular, fill: true))
-            .disabled(busy || disabled)
+          if !delivery.hasPr {
+            Button("Push & PR") { onAction(.pushPr) }
+              .buttonStyle(.secondary(.regular, fill: true))
+              .disabled(busy || disabled)
+          }
           Button("Merge") { onAction(.merge) }
             .buttonStyle(.secondary(.regular, fill: true))
             .disabled(busy || disabled)

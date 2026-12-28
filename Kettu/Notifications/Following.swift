@@ -253,9 +253,13 @@ final class Following {
       case .task(_, let id):
         host.homeTree.first { node in if case .task(let task) = node.kind { task.id == id } else { false } }
           .map { node in
-            var state = FollowState(SessionsSnapshot.Row(node))
-            if !node.needsYou, !node.running { state.phase = .resting }
-            return state
+            if node.needsYou {
+              if let row = waiting.first(where: { $0.isTask && $0.hostId == host.id && $0.itemId == id }) {
+                return FollowState(row)
+              }
+              return FollowState(phase: .needsYou, count: 1)
+            }
+            return node.running ? FollowState(SessionsSnapshot.Row(node)) : FollowState(phase: .resting)
           }
       }
     guard var state else { return FollowState(phase: .resting) }

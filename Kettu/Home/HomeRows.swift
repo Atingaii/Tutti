@@ -10,6 +10,9 @@ struct HomeSessionRow<Label: View>: View {
   var swipes = true
   /// Sessions hang under it, so the menu offers to archive it alone.
   var hasKids = false
+  /// The row holds interactive buttons of its own (such as a tree toggle or sub-agent badge), so
+  /// taps are handled on the row container without nesting SwiftUI `Button`s.
+  var holdsButtons = false
   @ViewBuilder let label: () -> Label
   @Environment(AppModel.self) private var app
   @Environment(\.splitCanDockColumns) private var splitCanDockColumns
@@ -18,43 +21,52 @@ struct HomeSessionRow<Label: View>: View {
   @State private var archiving: ArchiveAsk?
 
   var body: some View {
-    Button(action: open, label: label)
-      .buttonStyle(RowPressStyle())
-      .accessibilityElement(children: .combine)
-      .contextMenu {
-        HomeSessionMenu(
-          host: host, summary: summary, hasKids: hasKids, rename: { renaming = true },
-          archive: archiveAll, delete: { deleting = true })
+    Group {
+      if holdsButtons {
+        label()
+          .contentShape(Rectangle())
+          .onTapGesture(perform: open)
+          .accessibilityAction(named: Text("Open"), open)
+      } else {
+        Button(action: open, label: label)
+          .buttonStyle(RowPressStyle())
+          .accessibilityElement(children: .combine)
       }
-      .deleteSessionAlert(isPresented: $deleting, host: host, summary: summary, dust: true)
-      .renameSessionAlert(isPresented: $renaming, host: host, summary: summary)
-      .sheet(item: $archiving) { ask in ArchiveSheet(ask: ask) }
-      .swipeActions(edge: .trailing) {
-        if swipes {
-          // Not the destructive role, which takes the row away before the user has confirmed.
-          SwipeButton(title: Text("Delete"), icon: .trash, color: Palette.dangerStrong) { deleting = true }
-          // The computer pins and archives only top-level sessions; a sub-session goes with its parent.
-          if summary.parentId == nil {
-            SwipeButton(title: Text("Archive"), icon: .archive, color: Palette.violet, action: archiveAll)
-          }
+    }
+    .contextMenu {
+      HomeSessionMenu(
+        host: host, summary: summary, hasKids: hasKids, rename: { renaming = true },
+        archive: archiveAll, delete: { deleting = true })
+    }
+    .deleteSessionAlert(isPresented: $deleting, host: host, summary: summary, dust: true)
+    .renameSessionAlert(isPresented: $renaming, host: host, summary: summary)
+    .sheet(item: $archiving) { ask in ArchiveSheet(ask: ask) }
+    .swipeActions(edge: .trailing) {
+      if swipes {
+        // Not the destructive role, which takes the row away before the user has confirmed.
+        SwipeButton(title: Text("Delete"), icon: .trash, color: Palette.dangerStrong) { deleting = true }
+        // The computer pins and archives only top-level sessions; a sub-session goes with its parent.
+        if summary.parentId == nil {
+          SwipeButton(title: Text("Archive"), icon: .archive, color: Palette.violet, action: archiveAll)
         }
       }
-      .swipeActions(edge: .leading) {
-        if swipes {
-          if summary.parentId == nil && !summary.isBotWork && host.state.isConnected {
-            SwipeButton(title: Text("Pin"), icon: .pin, color: Palette.usageOrange) {
-              app.pinning = PinPickerTarget(subject: .session(host, summary))
-            }
-          }
-          let unread = summary.attention == .unread
-          SwipeButton(
-            title: unread ? Text("Mark as read") : Text("Mark as unread"), icon: unread ? .circle : .inbox,
-            color: Palette.control
-          ) {
-            host.markUnread(summary.id, !unread)
+    }
+    .swipeActions(edge: .leading) {
+      if swipes {
+        if summary.parentId == nil && !summary.isBotWork && host.state.isConnected {
+          SwipeButton(title: Text("Pin"), icon: .pin, color: Palette.usageOrange) {
+            app.pinning = PinPickerTarget(subject: .session(host, summary))
           }
         }
+        let unread = summary.attention == .unread
+        SwipeButton(
+          title: unread ? Text("Mark as read") : Text("Mark as unread"), icon: unread ? .circle : .inbox,
+          color: Palette.control
+        ) {
+          host.markUnread(summary.id, !unread)
+        }
       }
+    }
   }
 
   private func open() {

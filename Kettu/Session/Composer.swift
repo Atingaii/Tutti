@@ -1055,8 +1055,9 @@ struct ComposerArea: View {
   }
 
   private func pickMention(_ row: MentionRow, at query: MentionQuery, in folder: String) {
-    let (text, at) = query.replaced(in: model.draft, with: row.name)
-    model.attachments.attachMention(projectPath: folder, path: row.path, folder: row.folder, token: "@" + row.name)
+    let name = model.attachments.mentionName(for: row)
+    let (text, at) = query.replaced(in: model.draft, with: name)
+    model.attachments.attachMention(projectPath: folder, path: row.path, folder: row.folder, token: "@" + name)
     model.draft = text
     moveCaret = at
   }

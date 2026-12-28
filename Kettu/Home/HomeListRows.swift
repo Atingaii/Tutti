@@ -87,28 +87,67 @@ struct HomeProjectRow: View {
 struct HomeNodeRow: View {
   let node: HomeNode
   let run: RunLine?
+  var runs: RunLines? = nil
   var place = HomeNodePlace.project
   /// In a list of several computers' rows, the one it is on.
   var computer: String?
   var selected = false
+  var isChildSelected: (HomeChild) -> Bool = { _ in false }
   @Environment(AppModel.self) private var app
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var host: HostModel { node.host }
 
   var body: some View {
+    let children = node.children
+    let hasChildren = !children.isEmpty
+    let expanded = hasChildren && app.folds.isOpen(node)
+    let swarmMembers = node.session.map { host.swarmSidebarMembers(for: $0) } ?? []
+    let hasInteractive = hasChildren || (node.session != nil && !node.allSubagents.isEmpty)
+    let rowSelected = selected || (hasChildren && !expanded && children.contains(where: isChildSelected))
+    let metrics = SessionTreeMetrics.home(place)
+    let toggle: (() -> Void)? =
+      hasChildren
+      ? {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
+          app.folds.set(node, open: !expanded)
+        }
+      }
+      : nil
+
     Group {
       switch node.kind {
       case .session(let summary):
-        HomeSessionRow(host: host, summary: summary, hasKids: !node.children.isEmpty) { label }
-          .dustAnchor(key: DustKey.session(hostId: host.id, sessionId: summary.id), background: Palette.app)
+        HomeSessionRow(host: host, summary: summary, hasKids: hasChildren, holdsButtons: hasInteractive) {
+          label(
+            childrenCount: children.count,
+            childrenOpen: expanded,
+            toggleChildren: toggle,
+            rolledUp: !expanded,
+            selected: rowSelected,
+            stub: expanded && swarmMembers.isEmpty,
+            metrics: metrics
+          )
+        }
+        .dustAnchor(key: DustKey.session(hostId: host.id, sessionId: summary.id), background: Palette.app)
       case .task(let task):
-        HomeTaskRow(host: host, task: task) { label }
-          .dustAnchor(key: DustKey.task(hostId: host.id, taskId: task.id), background: Palette.app)
+        HomeTaskRow(host: host, task: task, holdsButtons: hasChildren) {
+          label(
+            childrenCount: children.count,
+            childrenOpen: expanded,
+            toggleChildren: toggle,
+            rolledUp: !expanded,
+            selected: rowSelected,
+            stub: expanded,
+            metrics: metrics
+          )
+        }
+        .dustAnchor(key: DustKey.task(hostId: host.id, taskId: task.id), background: Palette.app)
       }
     }
     .plainRow()
     if let summary = node.session {
-      ForEach(host.swarmSidebarMembers(for: summary)) { member in
+      ForEach(swarmMembers) { member in
         SwarmSessionMemberRow(
           member: member,
           selected: member.sessionId.map { app.selection == SessionRef(hostId: host.id, sessionId: $0) } ?? false,
@@ -119,11 +158,42 @@ struct HomeNodeRow: View {
         .plainRow()
       }
     }
+    if expanded {
+      ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+        HomeChildRow(
+          node: node,
+          child: child,
+          place: SessionTreePlace(children, index),
+          metrics: metrics,
+          run: child.session.flatMap { runs?.line(host, $0) },
+          selected: isChildSelected(child)
+        )
+        .plainRow()
+      }
+    }
   }
 
-  private var label: some View {
-    HomeNodeLabel(node: node, run: run, place: place, computer: computer)
-      .homeRow(leading: place.leading, dim: host.isOffline, selected: selected)
+  private func label(
+    childrenCount: Int,
+    childrenOpen: Bool,
+    toggleChildren: (() -> Void)?,
+    rolledUp: Bool,
+    selected: Bool,
+    stub: Bool,
+    metrics: SessionTreeMetrics
+  ) -> some View {
+    HomeNodeLabel(
+      node: node,
+      run: run,
+      place: place,
+      computer: computer,
+      childrenCount: childrenCount,
+      childrenOpen: childrenOpen,
+      toggleChildren: toggleChildren,
+      rolledUp: rolledUp
+    )
+    .homeRow(leading: place.leading, dim: host.isOffline, selected: selected)
+    .sessionTreeStub(stub, metrics: metrics)
   }
 }
 
@@ -152,6 +222,10 @@ struct HomeNodeLabel: View {
   var computer: String?
   /// How many sub-agents run, which a tap lists; not where the whole row picks the session.
   var counts = true
+  var childrenCount = 0
+  var childrenOpen = false
+  var toggleChildren: (() -> Void)? = nil
+  var rolledUp = true
 
   private var host: HostModel { node.host }
   private var top: Bool { place == .top }
@@ -179,7 +253,15 @@ struct HomeNodeLabel: View {
       if counts, let session = node.session {
         SubagentBadge(host: host, session: session, subagents: node.allSubagents).fixedSize()
       }
-      HomeRowEndView(HomeRowEnd.of(node, run: run))
+      if counts, childrenCount > 0, let toggleChildren {
+        SessionTreeToggle(
+          count: childrenCount,
+          open: childrenOpen,
+          isTask: node.isTask,
+          toggle: toggleChildren
+        )
+      }
+      HomeRowEndView(HomeRowEnd.of(node, run: run, rolledUp: rolledUp))
     }
   }
 

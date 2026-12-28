@@ -189,6 +189,25 @@ struct BotTypesV2Tests {
     #expect(failedStep.isUnfinished)
     #expect(failedStep.stuckStep?.failed == true)
     #expect(failedStep.stuckStep?.step.kind == .ci)
+
+    // While the Bot's owning chat is triaging a stuck delivery, it must not wait for the user.
+    let triagingPr = BotDelivery(
+      summary: "CI failed on PR",
+      rule: "Open PR and merge when CI passes",
+      steps: [
+        BotDeliveryStep(kind: .push, state: .done),
+        BotDeliveryStep(kind: .pr, state: .done, pr: 13067),
+        BotDeliveryStep(kind: .ci, state: .failed),
+        BotDeliveryStep(kind: .merge, state: .todo, into: "dev"),
+      ],
+      stoppedAt: 1000,
+      triaging: true,
+      reportedAt: 900
+    )
+    #expect(triagingPr.hasPr)
+    #expect(!triagingPr.isUnfinished)
+    #expect(!triagingPr.waits)
+    #expect(!triagingPr.canHold)
   }
 
   @Test("What a Bot's chat offers follows whether it is the main, a channel's, archived or the only empty one")

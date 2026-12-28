@@ -97,10 +97,12 @@ public struct BotFace: Codable, Hashable, Sendable {
   public var stamp: String
   /// The Bot's sessions, so a notification or a Live Activity about one finds the face.
   public var sessions: [String]
+  /// The Bot's default main-chat session id, so notifications for it omit a redundant chat subtitle.
+  public var mainSessionId: String?
 
   public init(
     name: String, shape: Shape, color: CardColor, files: [String: String], shapes: [String: String],
-    tops: [String: CardColor]? = nil, stamp: String, sessions: [String] = []
+    tops: [String: CardColor]? = nil, stamp: String, sessions: [String] = [], mainSessionId: String? = nil
   ) {
     self.name = name
     self.shape = shape
@@ -110,6 +112,7 @@ public struct BotFace: Codable, Hashable, Sendable {
     self.tops = tops
     self.stamp = stamp
     self.sessions = sessions
+    self.mainSessionId = mainSessionId
   }
 
   /// Whether the avatar has a face for `mood`; without one the idle face carries the state's mark.

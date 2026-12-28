@@ -1050,6 +1050,8 @@ public struct BotDelivery: Codable, Hashable, Sendable {
   public var cleanedAt: Double?
   public var empty: Bool?
   public var stoppedAt: Double?
+  /// When a stuck rule-based delivery is being triaged by the Bot's owning chat via its work report.
+  public var triaging: Bool?
   /// When its result was handed on, which leaves nothing for the user to decide.
   public var passedAt: Double?
   public var reportedAt: Double
@@ -1059,10 +1061,15 @@ public struct BotDelivery: Codable, Hashable, Sendable {
     steps.contains { $0.kind == .merge && $0.state == .done }
   }
 
-  /// Whether something may still be decided on it: the user has not gone on in the chat, and it is not
-  /// merged, discarded or cleaned up.
+  /// Whether the delivery already opened a pull request (by completed `pr` step or recorded number).
+  public var hasPr: Bool {
+    steps.contains { $0.kind == .pr && ($0.state == .done || $0.pr != nil) }
+  }
+
+  /// Whether something may still be decided on it: the user has not gone on in the chat, the Bot
+  /// chat is not triaging it, and it is not merged, discarded or cleaned up.
   private var isOpen: Bool {
-    empty != true && choice != .discard && cleanedAt == nil && passedAt == nil && !isMerged
+    empty != true && choice != .discard && cleanedAt == nil && passedAt == nil && triaging != true && !isMerged
   }
 
   /// Whether the user went on in the chat, or its session is back at work, so nothing is answered on it any more.
@@ -1115,7 +1122,8 @@ public struct BotDelivery: Codable, Hashable, Sendable {
     summary: String, checks: [BotDeliveryCheck] = [], checksMs: Double? = nil, rule: String? = nil,
     steps: [BotDeliveryStep] = [], base: String? = nil, added: Int? = nil, removed: Int? = nil,
     files: Int? = nil, held: Bool? = nil, choice: BotDeliveryChoice? = nil, cleanedAt: Double? = nil,
-    empty: Bool? = nil, stoppedAt: Double? = nil, reportedAt: Double = 0
+    empty: Bool? = nil, stoppedAt: Double? = nil, triaging: Bool? = nil, passedAt: Double? = nil,
+    reportedAt: Double = 0
   ) {
     self.summary = summary
     self.checks = checks
@@ -1131,6 +1139,8 @@ public struct BotDelivery: Codable, Hashable, Sendable {
     self.cleanedAt = cleanedAt
     self.empty = empty
     self.stoppedAt = stoppedAt
+    self.triaging = triaging
+    self.passedAt = passedAt
     self.reportedAt = reportedAt
   }
 
@@ -1150,6 +1160,7 @@ public struct BotDelivery: Codable, Hashable, Sendable {
     cleanedAt = try c.decodeIfPresent(Double.self, forKey: .cleanedAt)
     empty = try c.decodeIfPresent(Bool.self, forKey: .empty)
     stoppedAt = try c.decodeIfPresent(Double.self, forKey: .stoppedAt)
+    triaging = try c.decodeIfPresent(Bool.self, forKey: .triaging)
     passedAt = try c.decodeIfPresent(Double.self, forKey: .passedAt)
     reportedAt = try c.decodeIfPresent(Double.self, forKey: .reportedAt) ?? 0
   }

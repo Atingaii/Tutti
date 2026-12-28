@@ -378,7 +378,8 @@ struct ProjectIconTests {
       ProjectIconImagePayload.decode(dataUrl: Self.dataUrl("image/png", Self.makeWebPVP8(width: 32, height: 32))) == nil
     )
     #expect(ProjectIconImagePayload.decode(dataUrl: Self.dataUrl("image/png", Data(svgMarkup.utf8))) == nil)
-    #expect(ProjectIconImagePayload.decode(dataUrl: Self.samplePngEnvelopeUrl) == nil)  // truncated PNG header without IHDR
+    // Truncated PNG header without IHDR.
+    #expect(ProjectIconImagePayload.decode(dataUrl: Self.samplePngEnvelopeUrl) == nil)
 
     // Invalid SVG payloads (non-SVG HTML, NUL bytes, invalid UTF-8) rejected.
     #expect(ProjectIconImagePayload.decode(dataUrl: Self.dataUrl("image/svg+xml", Data("<html></html>".utf8))) == nil)

@@ -16,7 +16,11 @@ nonisolated struct ThreadRefPart: Hashable, Sendable {
     case mark(ThreadRefMark, spoken: String)
     /// The session icon of a session the user referenced.
     case icon
+    /// The OS platform icon of a computer the user referenced.
+    case hostIcon(platform: String)
     case title
+    /// Computer display name on an inline computer chip.
+    case hostName
     /// Said quietly after the title: the project, the computer, or that it is not listed.
     case detail
   }
@@ -33,15 +37,37 @@ nonisolated enum ThreadRefAttribute: AttributedStringKey {
   static let name = "KettuThreadRef"
 }
 
-/// The sessions a sent message references and the project its thread is in.
+/// The sessions and computers a sent message references and the project its thread is in.
 struct SentSessions {
-  let mentions: SessionMentions
+  let mentions: SessionMentions?
+  let hosts: ParsedHostMentionsPrompt?
   var projectPath: String?
 
-  /// A message's Markdown with its sessions' places, without the block that lists them for the agent.
+  var hostsById: [String: HostMentionRef] { hosts?.hostsById ?? [:] }
+
+  /// Restores any placed session markers and computer tokens back to readable text (e.g. for code
+  /// blocks, quote lines, or outside a thread).
+  func restored(_ text: String) -> String {
+    let afterSessions = mentions?.restored(text) ?? text
+    guard let hosts else { return afterSessions }
+    return HostMentionPrompt.expandTokens(in: afterSessions, hostsById: hosts.hostsById)
+  }
+
+  /// A message's Markdown with its sessions' and computers' places, without the trailing blocks
+  /// that list them for the agent.
   static func read(_ message: String, in projectPath: String?) -> (markdown: String, sent: SentSessions?) {
-    guard let mentions = SessionMentions(message) else { return (message, nil) }
-    return (mentions.placed, SentSessions(mentions: mentions, projectPath: projectPath))
+    let sessionMentions = SessionMentions(message)
+    let afterSessions = sessionMentions?.text ?? message
+    let hostMentions = HostMentionPrompt.split(afterSessions)
+    let afterHosts = hostMentions?.text ?? afterSessions
+    guard sessionMentions != nil || hostMentions != nil else { return (message, nil) }
+    let placedSessions: SessionMentions? = sessionMentions.map {
+      var copy = $0
+      copy.text = afterHosts
+      return copy
+    }
+    let shown = placedSessions?.placed ?? afterHosts
+    return (shown, SentSessions(mentions: placedSessions, hosts: hostMentions, projectPath: projectPath))
   }
 }
 
@@ -141,17 +167,24 @@ final class ThreadRefDirectory {
       let code = run.inlinePresentationIntent?.contains(.code) == true
       if code, let target = ThreadRefs.parse(inlineCode: string), let record = find(target) {
         out += reference(target, record, words: nil, base: run.attributes)
-      } else if let sent, let pieces = sent.mentions.pieces(of: string) {
+      } else if let sent,
+        let pieces = sent.mentions?.pieces(of: string)
+          ?? (sent.hosts != nil && string.contains("[[host:") ? [.words(string)] : nil)
+      {
         guard !code else {
-          out += AttributedString(sent.mentions.restored(string), attributes: run.attributes)
+          out += AttributedString(sent.restored(string), attributes: run.attributes)
           continue
         }
+        let hostsById = sent.hostsById
         for piece in pieces {
           switch piece {
-          case .words(let words): out += AttributedString(words, attributes: run.attributes)
+          case .words(let words):
+            out += linkingHosts(in: words, hostsById: hostsById, chips: &chips, base: run.attributes)
           case .session(let at):
-            out += mention(sent.mentions.sessions[at], in: sent.projectPath, chip: chips, base: run.attributes)
-            chips += 1
+            if let session = sent.mentions?.sessions[at] {
+              out += mention(session, in: sent.projectPath, chip: chips, base: run.attributes)
+              chips += 1
+            }
           }
         }
       } else {
@@ -231,6 +264,37 @@ final class ThreadRefDirectory {
     return Self.piece("\u{FFFC}", .icon, part, base) + Self.piece(ReferenceLook.clipped(title), .title, part, base)
       + (details.isEmpty
         ? AttributedString() : Self.piece(" · " + details.joined(separator: " · "), .detail, part, base))
+  }
+
+  /// Replaces resolved `[[host:<id>]]` tokens inside a plain text stretch with inline computer
+  /// chip parts (OS mark + computer name).
+  private func linkingHosts(
+    in text: String,
+    hostsById: [String: HostMentionRef],
+    chips: inout Int,
+    base: AttributeContainer
+  ) -> AttributedString {
+    guard !hostsById.isEmpty else { return AttributedString(text, attributes: base) }
+    let tokens = HostMentionPrompt.findTokens(in: text) { hostsById[$0] }
+    guard !tokens.isEmpty else { return AttributedString(text, attributes: base) }
+    var out = AttributedString()
+    var cursor = text.startIndex
+    for token in tokens {
+      if cursor < token.range.lowerBound {
+        out += AttributedString(String(text[cursor..<token.range.lowerBound]), attributes: base)
+      }
+      var chipBase = base
+      chipBase.link = nil
+      let part = ThreadRefPart(role: .hostName, dim: false, chip: chips)
+      out += Self.piece("\u{FFFC}", .hostIcon(platform: token.host.platform), part, chipBase)
+      out += Self.piece(ReferenceLook.clipped(token.host.name), .hostName, part, chipBase)
+      chips += 1
+      cursor = token.range.upperBound
+    }
+    if cursor < text.endIndex {
+      out += AttributedString(String(text[cursor..<text.endIndex]), attributes: base)
+    }
+    return out
   }
 
   private static func piece(
@@ -389,6 +453,22 @@ extension ReplyAttributes {
       let out = NSMutableAttributedString(attributedString: symbol(.chat, Palette.ink3, tag: "chat"))
       out.append(NSAttributedString(string: "\u{202F}", attributes: attributes))
       return out
+    case .hostIcon(let platform):
+      let tint = UIColor(Palette.control).resolvedColor(with: traits)
+      let image = UIImage.hostPlatformMark(platform, size: (font.pointSize * 0.85).rounded(), tint: tint)
+      let attachment = KeyedTextAttachment(
+        image: image, cacheKey: "host:\(platform):\(font.pointSize):\(traits.userInterfaceStyle.rawValue)")
+      attachment.bounds = CGRect(
+        x: 0, y: (font.capHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      let out = NSMutableAttributedString(attachment: attachment)
+      out.append(NSAttributedString(string: "\u{202F}", attributes: attributes))
+      attributes[.link] = nil
+      out.addAttributes(attributes, range: NSRange(location: 0, length: out.length))
+      return out
+    case .hostName:
+      attributes[.foregroundColor] = UIColor(Palette.ink)
+      attributes[.font] = UIFont.systemFont(ofSize: font.pointSize, weight: .medium)
+      return NSAttributedString(string: string, attributes: attributes)
     case .title, .detail:
       let quiet = part.role == .detail
       attributes[.foregroundColor] = UIColor(quiet ? Palette.ink3 : part.dim ? Palette.ink2 : Palette.ink)
@@ -413,6 +493,13 @@ extension ThreadRefPart {
     case .icon:
       let icon = Text(Image(icon: .chat)).font(Typography.icon(14)).foregroundStyle(Palette.ink3)
       return Text("\(icon)\u{00A0}")
+    case .hostIcon(let platform):
+      let icon = Text(Image(hostPlatform: platform, size: 13.5)).baselineOffset(-2).foregroundStyle(Palette.control)
+      return Text("\(icon)\u{00A0}")
+    case .hostName:
+      var piece = piece
+      piece.foregroundColor = Palette.threadInk
+      return Text(piece).fontWeight(.medium)
     case .title, .detail:
       var piece = piece
       piece.foregroundColor = role == .detail ? Palette.ink3 : dim ? Palette.ink2 : Palette.ink

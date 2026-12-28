@@ -192,8 +192,9 @@ struct HomeView: View {
             content.pinnedComputerProjects, open: open, across: several, scope: "pinned.computer", inPinned: true)
           ForEach(content.pinnedNodes) { node in
             HomeNodeRow(
-              node: node, run: node.session.flatMap { runs.line(node.host, $0) }, place: .top,
-              computer: several ? node.host.displayName : nil, selected: isOpen(node))
+              node: node, run: node.session.flatMap { runs.line(node.host, $0) }, runs: runs, place: .top,
+              computer: several ? node.host.displayName : nil, selected: isOpen(node),
+              isChildSelected: { isOpen($0, on: node.host) })
           }
         }
       } header: {
@@ -235,8 +236,8 @@ struct HomeView: View {
           inPinned: false)
         ForEach(group.pinnedNodes) { node in
           HomeNodeRow(
-            node: node, run: node.session.flatMap { runs.line(node.host, $0) }, place: .top, computer: nil,
-            selected: isOpen(node))
+            node: node, run: node.session.flatMap { runs.line(node.host, $0) }, runs: runs, place: .top, computer: nil,
+            selected: isOpen(node), isChildSelected: { isOpen($0, on: node.host) })
         }
         projects(
           group.projects, open: open, across: false, scope: "computer.\(group.host.id).regular",
@@ -422,7 +423,9 @@ struct HomeView: View {
         ForEach(shown) { row in
           if row.botId == nil {
             ForEach(row.nodes) { node in
-              HomeNodeRow(node: node, run: node.session.flatMap { runs.line(item.host, $0) }, selected: isOpen(node))
+              HomeNodeRow(
+                node: node, run: node.session.flatMap { runs.line(item.host, $0) }, runs: runs,
+                selected: isOpen(node), isChildSelected: { isOpen($0, on: item.host) })
             }
           } else {
             botWork(row)
@@ -438,14 +441,21 @@ struct HomeView: View {
   /// A Bot's work sessions in a project, folded until the user opens them.
   @ViewBuilder private func botWork(_ row: HomeRow) -> some View {
     let unfolded = app.folds.isOpen(key: row.id, defaultOpen: false)
-    HomeBotWorkRow(row: row, open: unfolded, selected: !unfolded && row.nodes.contains(where: isOpen)) {
+    HomeBotWorkRow(
+      row: row, open: unfolded,
+      selected: !unfolded
+        && row.nodes.contains(where: { node in
+          isOpen(node) || node.children.contains { isOpen($0, on: node.host) }
+        })
+    ) {
       withAnimation(.snappy(duration: 0.22)) { app.folds.set(key: row.id, open: !unfolded) }
     }
     .plainRow()
     if unfolded {
       ForEach(row.nodes) { node in
         HomeNodeRow(
-          node: node, run: node.session.flatMap { runs.line(node.host, $0) }, place: .underBot, selected: isOpen(node))
+          node: node, run: node.session.flatMap { runs.line(node.host, $0) }, runs: runs, place: .underBot,
+          selected: isOpen(node), isChildSelected: { isOpen($0, on: node.host) })
       }
     }
   }
@@ -495,6 +505,12 @@ struct HomeView: View {
       return app.selection == nil && app.paths[.home]?.first == .task(TaskRef(hostId: node.host.id, taskId: task.id))
     }
     return false
+  }
+
+  private func isOpen(_ child: HomeChild, on host: HostModel) -> Bool {
+    guard inSplitLayout, let sessionId = child.sessionId else { return false }
+    let ref = SessionRef(hostId: host.id, sessionId: sessionId)
+    return app.selection == ref || app.paths[.home]?.first == .session(ref)
   }
 
   private func isOpen(_ item: HostBot) -> Bool {
@@ -612,10 +628,20 @@ struct HomeView: View {
     let rows = content.allProjects.filter { open[$0.foldKey] == true }.flatMap(\.visibleRows)
       .filter { $0.botId == nil || app.folds.isOpen(key: $0.id, defaultOpen: false) }
     let nodes = content.allPinnedNodes + rows.flatMap(\.nodes)
-    return nodes.compactMap { node in
-      guard let summary = node.session, summary.status.isRunning else { return nil }
-      return (node.host, summary)
+    var out: [HomeSession] = []
+    for node in nodes {
+      if let summary = node.session, summary.status.isRunning {
+        out.append((node.host, summary))
+      }
+      if !node.children.isEmpty && app.folds.isOpen(node) {
+        for child in node.children {
+          if let summary = child.session, summary.status.isRunning {
+            out.append((node.host, summary))
+          }
+        }
+      }
     }
+    return out
   }
 }
 

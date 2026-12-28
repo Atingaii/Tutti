@@ -20,20 +20,31 @@ struct ProjectSessionRow: View, Equatable {
   let request: OpenRequest?
   /// Under its Bot's row, which says whose it is.
   var underBot = false
+  var childrenCount = 0
+  var childrenOpen = false
+  var rolledUpUnread = false
+  var toggleChildren: (() -> Void)? = nil
   @Environment(AppModel.self) private var app
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.host === rhs.host && lhs.summary == rhs.summary && lhs.part == rhs.part && lhs.line == rhs.line
       && lhs.request == rhs.request && lhs.underBot == rhs.underBot
+      && lhs.childrenCount == rhs.childrenCount && lhs.childrenOpen == rhs.childrenOpen
+      && lhs.rolledUpUnread == rhs.rolledUpUnread
   }
 
   private var ending: RowEnding? { part == .rest ? RowEnding(summary) : nil }
 
   var body: some View {
-    HomeSessionRow(host: host, summary: summary) {
+    HomeSessionRow(
+      host: host,
+      summary: summary,
+      hasKids: childrenCount > 0,
+      holdsButtons: childrenCount > 0 && toggleChildren != nil
+    ) {
       Row(
         title: Text(verbatim: summary.shownTitle), clock: clock,
-        unread: part != .needsYou && summary.attention == .unread && ending == nil,
+        unread: part != .needsYou && (summary.attention == .unread || rolledUpUnread) && ending == nil,
         pinned: part == .rest && summary.pinnedAt != nil
       ) {
         mark
@@ -41,6 +52,10 @@ struct ProjectSessionRow: View, Equatable {
             if part == .needsYou { AskDot(ground: Palette.app).offset(x: 3, y: -3) }
           }
           .accessibilityHidden(true)
+      } trail: {
+        if childrenCount > 0, let toggleChildren {
+          SessionTreeToggle(count: childrenCount, open: childrenOpen, toggle: toggleChildren)
+        }
       } extra: {
         VStack(alignment: .leading, spacing: 2) {
           switch part {
@@ -51,6 +66,7 @@ struct ProjectSessionRow: View, Equatable {
           if part != .rest, let bot = summary.bot { fromBot(bot) }
         }
       }
+      .sessionTreeStub(childrenOpen && childrenCount > 0, metrics: .projectPage())
     }
     .opacity(host.isOffline ? 0.45 : 1)
     .dustAnchor(key: DustKey.session(hostId: host.id, sessionId: summary.id), background: Palette.app)
@@ -199,9 +215,12 @@ struct ProjectTaskRow: View {
   let host: HostModel
   let task: TaskSummary
   let part: ProjectPart
+  var childrenCount = 0
+  var childrenOpen = false
+  var toggleChildren: (() -> Void)? = nil
 
   var body: some View {
-    HomeTaskRow(host: host, task: task) {
+    HomeTaskRow(host: host, task: task, holdsButtons: childrenCount > 0 && toggleChildren != nil) {
       Row(
         title: Text(verbatim: task.title),
         clock: RowClock(every: 30) { now in
@@ -216,9 +235,14 @@ struct ProjectTaskRow: View {
             if part == .needsYou { AskDot(ground: Palette.app).offset(x: 3, y: -3) }
           }
           .accessibilityHidden(true)
+      } trail: {
+        if childrenCount > 0, let toggleChildren {
+          SessionTreeToggle(count: childrenCount, open: childrenOpen, isTask: true, toggle: toggleChildren)
+        }
       } extra: {
         words.font(Typography.facts).foregroundStyle(part == .needsYou ? Palette.att : Palette.ink2).lineLimit(1)
       }
+      .sessionTreeStub(childrenOpen && childrenCount > 0, metrics: .projectPage())
     }
     .opacity(host.isOffline ? 0.45 : 1)
     .dustAnchor(key: DustKey.task(hostId: host.id, taskId: task.id), background: Palette.app)

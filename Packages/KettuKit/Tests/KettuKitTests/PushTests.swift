@@ -691,7 +691,14 @@ private func seal(_ body: Data, signer: Curve25519.Signing.PrivateKey, to file: 
 }
 
 @Suite struct PushWhose {
-  private func shown(_ kind: String, session: String, title: String?) throws -> PushPresentation {
+  private func shown(
+    _ kind: String,
+    session: String,
+    title: String?,
+    botName: String = "Argus",
+    mainSessionId: String? = "chat",
+    extra: JSONObject = [:]
+  ) throws -> PushPresentation {
     var json: JSONObject = [
       "v": 1, "host": .string(Relay.hostId(publicKey: Data("host".utf8))), "hostName": "Studio", "at": 1, "tag": "t",
       "kind": .string(kind), "sessionId": .string(session),
@@ -700,11 +707,12 @@ private func seal(_ body: Data, signer: Curve25519.Signing.PrivateKey, to file: 
       json["title"] = .string(title)
       json["body"] = "All green"
     }
+    json.merge(extra) { _, new in new }
     let content = try #require(PushContent(localJSON: .object(json)))
     var shown = try #require(PushPresentation(content))
     let face = BotFace(
-      name: "Argus", shape: .figure, color: CardColor(hex: 0x4F5BE6), files: [:], shapes: [:], stamp: "",
-      sessions: ["chat", "job"])
+      name: botName, shape: .figure, color: CardColor(hex: 0x4F5BE6), files: [:], shapes: [:], stamp: "",
+      sessions: ["chat", "job"], mainSessionId: mainSessionId)
     shown.tellWhose(BotFaces(faces: ["mac/argus": face], projects: ["fix": "habit-tracker"]), content: content)
     return shown
   }
@@ -721,12 +729,125 @@ private func seal(_ body: Data, signer: Curve25519.Signing.PrivateKey, to file: 
     #expect(job.threadIdentifier == chat.threadIdentifier)
   }
 
+  @Test func botNotificationsStripRepeatedNameMainChatAndDoneSuffix() throws {
+    // Host-formatted Bot main chat in Chinese and English with AttentionParts.
+    let zhMain = try shown(
+      "turn-ended",
+      session: "chat",
+      title: "Github Issue · 主对话 · 已完成",
+      botName: "Github Issue",
+      extra: ["parts": ["kind": "turn-ended", "session": "Github Issue · 主对话", "done": true, "reply": "已确认"]])
+    #expect(zhMain.title == "Github Issue")
+    #expect(zhMain.subtitle.isEmpty)
+    #expect(zhMain.body == "已确认")
+
+    // Legacy BotFace cache without mainSessionId still omits repeated Bot name and main-chat label.
+    let zhMainLegacy = try shown(
+      "turn-ended",
+      session: "chat",
+      title: "Github Issue · 主对话 · 已完成",
+      botName: "Github Issue",
+      mainSessionId: nil)
+    #expect(zhMainLegacy.title == "Github Issue")
+    #expect(zhMainLegacy.subtitle.isEmpty)
+
+    let enMainLegacy = try shown(
+      "turn-ended",
+      session: "chat",
+      title: "Github Issue · Main chat · done",
+      botName: "Github Issue",
+      mainSessionId: nil)
+    #expect(enMainLegacy.title == "Github Issue")
+    #expect(enMainLegacy.subtitle.isEmpty)
+
+    // Renamed Bot whose old session title carries the previous name still clears main-chat subtitle.
+    let renamedMain = try shown(
+      "turn-ended",
+      session: "chat",
+      title: "Old Name · 主对话 · 已完成",
+      botName: "Github Issue",
+      mainSessionId: "chat")
+    #expect(renamedMain.title == "Github Issue")
+    #expect(renamedMain.subtitle.isEmpty)
+
+    // Bot work session or secondary chat keeps only the clean task/chat name.
+    let work = try shown(
+      "turn-ended",
+      session: "job",
+      title: "Github Issue · Fix login · 已完成",
+      botName: "Github Issue",
+      extra: ["parts": ["kind": "turn-ended", "session": "Github Issue · Fix login", "done": true, "reply": "Done"]])
+    #expect(work.title == "Github Issue")
+    #expect(work.subtitle == "Fix login")
+  }
+
+  @Test func botAndProjectNotificationsKeepActionStatusInSubtitle() throws {
+    let mainApproval = try shown(
+      "permission",
+      session: "chat",
+      title: "Github Issue · 主对话",
+      botName: "Github Issue",
+      extra: ["requestId": "req-1"])
+    #expect(mainApproval.title == "Github Issue")
+    #expect(mainApproval.subtitle == "Needs approval")
+
+    let mainQuestion = try shown(
+      "permission",
+      session: "chat",
+      title: "Github Issue · 主对话",
+      botName: "Github Issue",
+      extra: ["requestId": "req-2", "actionKind": "question"])
+    #expect(mainQuestion.title == "Github Issue")
+    #expect(mainQuestion.subtitle == "Question")
+
+    let workApproval = try shown(
+      "permission",
+      session: "job",
+      title: "Github Issue · Fix login",
+      botName: "Github Issue",
+      extra: ["requestId": "req-3"])
+    #expect(workApproval.title == "Github Issue")
+    #expect(workApproval.subtitle == "Needs approval · Fix login")
+
+    let workError = try shown(
+      "error",
+      session: "job",
+      title: "Github Issue · Fix login",
+      botName: "Github Issue",
+      extra: ["exitCode": 2])
+    #expect(workError.title == "Github Issue")
+    #expect(workError.subtitle == "Error (exit 2) · Fix login")
+
+    let projectApproval = try shown(
+      "permission",
+      session: "fix",
+      title: "Fix the reset",
+      extra: ["requestId": "req-4"])
+    #expect(projectApproval.title == "Fix the reset")
+    #expect(projectApproval.subtitle == "Needs approval · habit-tracker")
+  }
+
   @Test func aProjectsSessionsStack() throws {
-    let fix = try shown("turn-ended", session: "fix", title: "Fix the reset")
+    let fix = try shown("turn-ended", session: "fix", title: "Fix the reset · done")
     #expect(fix.title == "Fix the reset")
     #expect(fix.subtitle == "habit-tracker")
     #expect(fix.threadIdentifier.hasSuffix("project:habit-tracker"))
     #expect(fix.category == PushNotice.sessionCategory)
+  }
+
+  @Test func regularTurnEndedDropsTrailingDoneFromTitle() throws {
+    let plain = try shown("turn-ended", session: "unmapped", title: "Fix the reset · 已完成")
+    #expect(plain.title == "Fix the reset")
+    #expect(plain.subtitle == "Turn finished · Studio")
+  }
+
+  @Test func legacyBotFaceDecodesWithoutMainSessionId() throws {
+    let legacyJSON = """
+      {"name":"Argus","shape":"figure","color":{"red":0.3,"green":0.4,"blue":0.9},"files":{},"shapes":{},"stamp":"s","sessions":["chat"]}
+      """
+    let face = try JSONDecoder().decode(BotFace.self, from: Data(legacyJSON.utf8))
+    #expect(face.name == "Argus")
+    #expect(face.mainSessionId == nil)
   }
 
   @Test func hiddenDetailsStayHidden() throws {

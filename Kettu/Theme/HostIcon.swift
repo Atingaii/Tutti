@@ -109,12 +109,43 @@ struct HostPlatformIcon: View {
   }
 }
 
+extension UIImage {
+  /// Renders an OS platform mark (macOS / Linux / Windows, or computer fallback) as a `UIImage`
+  /// for inline chips and UIKit `NSTextAttachment` runs.
+  static func hostPlatformMark(_ platform: String, size: CGFloat = 14, tint: UIColor? = nil) -> UIImage {
+    guard let system = HostSystem(platform) else {
+      let base = UIImage(resource: .computer)
+      if let tint { return base.withTintColor(tint, renderingMode: .alwaysOriginal) }
+      return base.withRenderingMode(.alwaysTemplate)
+    }
+    let pad = system.padding
+    let box = CGRect(x: -pad, y: -pad, width: 24 + 2 * pad, height: 24 + 2 * pad)
+    let image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { context in
+      let path = VectorShape(path: system.path, viewBox: box).path(in: CGRect(x: 0, y: 0, width: size, height: size))
+      if let tint { context.cgContext.setFillColor(tint.cgColor) }
+      context.cgContext.addPath(path.cgPath)
+      context.cgContext.fillPath(using: .evenOdd)
+    }
+    return image.withRenderingMode(tint == nil ? .alwaysTemplate : .alwaysOriginal)
+  }
+}
+
 extension Image {
   /// A host's icon as a template image, for menus and labels the system draws; with `tint`, in
   /// that one color, for a system menu that would otherwise tint it with the accent.
   init(host info: HostInfo, size: CGFloat = 20, tint: UIColor? = nil) {
-    guard let system = HostSystem(info.system) else {
-      if let tint { self.init(icon: info.kind.icon, tint: tint) } else { self.init(icon: info.kind.icon) }
+    self.init(hostSystem: HostSystem(info.system), fallback: info.kind.icon, size: size, tint: tint)
+  }
+
+  /// A platform OS mark rendered from a raw Node platform string (e.g. `"darwin"`, `"win32"`,
+  /// `"linux"`), for inline computer chips in sent messages.
+  init(hostPlatform platform: String, size: CGFloat = 14, tint: UIColor? = nil) {
+    self.init(uiImage: UIImage.hostPlatformMark(platform, size: size, tint: tint))
+  }
+
+  private init(hostSystem system: HostSystem?, fallback: ImageResource, size: CGFloat, tint: UIColor?) {
+    guard let system else {
+      if let tint { self.init(icon: fallback, tint: tint) } else { self.init(icon: fallback) }
       return
     }
     let pad = system.padding

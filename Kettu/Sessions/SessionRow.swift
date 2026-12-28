@@ -11,16 +11,26 @@ struct SessionRow: View {
   var subagents: [SessionSummary] = []
   /// Number of folded child sub-sessions under this row when collapsed in a sidebar.
   var foldedChildren: Int? = nil
+  /// Total unarchived child sub-sessions under this row, shown on its expand/collapse toggle.
+  var childrenCount = 0
   /// Whether child sub-sessions are unfolded; nil when the session has no child sub-sessions.
   var childrenOpen: Bool? = nil
-  /// Toggles folding of child sub-sessions in the sidebar.
+  /// Toggles folding of child sub-sessions in the list.
   var toggleChildren: (() -> Void)? = nil
+  /// Rolled-up state from folded child sub-sessions.
+  var rolledUpWaits = false
+  var rolledUpRuns = false
+  var rolledUpUnread = false
   /// In the sidebar, where the system insets the row itself.
   var compact = false
 
-  private var waiting: Bool { summary.attention == .permission || subagents.contains(where: \.waits) }
+  private var waiting: Bool {
+    summary.waits || subagents.contains(where: \.waits) || rolledUpWaits
+  }
   private var failed: Bool { summary.attention == .error }
-  private var running: Bool { (summary.status.isRunning || subagents.contains(where: \.working)) && !waiting }
+  private var running: Bool {
+    (summary.working || subagents.contains(where: \.working) || rolledUpRuns) && !waiting
+  }
 
   private var isWorktree: Bool { summary.worktree?.isLive == true }
   private var isMuted: Bool {
@@ -58,7 +68,7 @@ struct SessionRow: View {
     Row(
       title: Text(summary.shownTitle),
       time: Text(verbatim: RelativeTime.clock(summary.updatedAt)),
-      unread: summary.attention == .unread,
+      unread: summary.attention == .unread || rolledUpUnread,
       pinned: summary.pinnedAt != nil,
       detail: detail?.font(.subheadline),
       badge: titleBadge,
@@ -75,16 +85,8 @@ struct SessionRow: View {
         }
       }
     } trail: {
-      if let childrenOpen, let toggleChildren {
-        Button(action: toggleChildren) {
-          Image(icon: childrenOpen ? .chevronDown : .chevronRight)
-            .font(Typography.icon(12, .semibold))
-            .foregroundStyle(Palette.faint)
-            .frame(width: 24, height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(childrenOpen ? Text("Collapse") : Text("Expand"))
+      if childrenCount > 0, let childrenOpen, let toggleChildren {
+        SessionTreeToggle(count: childrenCount, open: childrenOpen, toggle: toggleChildren)
       }
     } extra: {
       SessionFacts(host: host, summary: summary, folded: foldedChildren, compact: compact)
@@ -124,10 +126,35 @@ extension View {
 struct SessionLinkRow: View {
   let host: HostModel
   let summary: SessionSummary
+  var subagents: [SessionSummary]? = nil
+  var childrenCount = 0
+  var childrenOpen = false
+  var rolledUpWaits = false
+  var rolledUpRuns = false
+  var rolledUpUnread = false
+  var showTreeStub = false
+  var toggleChildren: (() -> Void)? = nil
 
   var body: some View {
-    HomeSessionRow(host: host, summary: summary) {
-      SessionRow(host: host, summary: summary, subagents: host.allSubagents(of: summary.id))
+    let resolvedSubagents = subagents ?? host.allSubagents(of: summary.id)
+    HomeSessionRow(
+      host: host,
+      summary: summary,
+      hasKids: childrenCount > 0,
+      holdsButtons: !resolvedSubagents.isEmpty || (childrenCount > 0 && toggleChildren != nil)
+    ) {
+      SessionRow(
+        host: host,
+        summary: summary,
+        subagents: resolvedSubagents,
+        childrenCount: childrenCount,
+        childrenOpen: childrenCount > 0 ? childrenOpen : nil,
+        toggleChildren: toggleChildren,
+        rolledUpWaits: rolledUpWaits,
+        rolledUpRuns: rolledUpRuns,
+        rolledUpUnread: rolledUpUnread
+      )
+      .sessionTreeStub(showTreeStub, metrics: .sessionList)
     }
     .dustAnchor(key: DustKey.session(hostId: host.id, sessionId: summary.id), background: Palette.app)
   }

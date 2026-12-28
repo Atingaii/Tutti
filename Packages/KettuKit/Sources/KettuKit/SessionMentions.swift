@@ -67,8 +67,12 @@ public struct SessionMentions: Hashable, Sendable {
     text = Self.trimmedEnd(lines[..<header].joined(separator: "\n"))
   }
 
-  /// The message as it reads without its block, for an outline, a queue row or a copy.
-  public static func visibleText(_ message: String) -> String { SessionMentions(message)?.text ?? message }
+  /// The message as it reads without its trailing reference blocks, for an outline, a queue row or
+  /// a copy.
+  public static func visibleText(_ message: String) -> String {
+    let afterSessions = SessionMentions(message)?.text ?? message
+    return HostMentionPrompt.readableText(afterSessions)
+  }
 
   private static func trimmedEnd(_ text: String) -> String {
     var text = text[...]

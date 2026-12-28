@@ -1022,8 +1022,9 @@ struct NewSessionView: View {
   }
 
   private func pickMention(_ row: MentionRow, at query: MentionQuery, in folder: String) {
-    let (text, at) = query.replaced(in: prompt, with: row.name)
-    attachments?.attachMention(projectPath: folder, path: row.path, folder: row.folder, token: "@" + row.name)
+    let name = attachments?.mentionName(for: row) ?? row.name
+    let (text, at) = query.replaced(in: prompt, with: name)
+    attachments?.attachMention(projectPath: folder, path: row.path, folder: row.folder, token: "@" + name)
     prompt = text
     moveCaret = at
   }

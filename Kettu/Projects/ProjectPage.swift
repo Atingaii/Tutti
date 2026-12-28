@@ -100,13 +100,14 @@ struct ProjectPage: View {
         if trimmed.isEmpty { tiles }
         if !nodes.isEmpty { search(nodes.count) }
         section(
-          Text("Needs you").foregroundStyle(Palette.att), .needsYou, asking, bots.filter(\.waits))
-        section(Text("Running"), .running, running, bots.filter { !$0.waits })
+          Text("Needs you").foregroundStyle(Palette.att), .needsYou, asking, bots.filter(\.waits),
+          searching: !trimmed.isEmpty)
+        section(Text("Running"), .running, running, bots.filter { !$0.waits }, searching: !trimmed.isEmpty)
         ForEach(rest) { group in
           if let title = title(group.kind, titled: rest.count < 2 && asking.isEmpty && running.isEmpty) {
             SectionTitle(text: title, count: nil) { EmptyView() }
           }
-          ForEach(group.rows) { listed($0) }
+          ForEach(group.rows) { listed($0, searching: !trimmed.isEmpty) }
         }
         if archived > 0 && trimmed.isEmpty { archivedRow(archived) }
         if shown.isEmpty && bots.isEmpty { empty(trimmed) }
@@ -268,11 +269,11 @@ struct ProjectPage: View {
 
   /// What waits or runs: the sessions and tasks, then what Bots do here on their own.
   @ViewBuilder private func section(
-    _ title: Text, _ part: ProjectPart, _ nodes: [HomeNode], _ bots: [SessionSummary]
+    _ title: Text, _ part: ProjectPart, _ nodes: [HomeNode], _ bots: [SessionSummary], searching: Bool = false
   ) -> some View {
     if !nodes.isEmpty || !bots.isEmpty {
       SectionTitle(text: title, count: nodes.count + bots.count) { EmptyView() }
-      ForEach(nodes) { row($0, part) }
+      ForEach(nodes) { row($0, part, searching: searching) }
       ForEach(bots) { summary in
         ProjectSessionRow(host: host, summary: summary, part: part, line: runs.line(host, summary), request: nil)
           .equatable()
@@ -281,29 +282,98 @@ struct ProjectPage: View {
   }
 
   /// A session or a task, or a Bot's work sessions, which open under its row.
-  @ViewBuilder private func listed(_ item: HomeRow) -> some View {
+  @ViewBuilder private func listed(_ item: HomeRow, searching: Bool = false) -> some View {
     if item.botId == nil {
-      ForEach(item.nodes) { row($0, .rest) }
+      ForEach(item.nodes) { row($0, .rest, searching: searching) }
     } else {
       let open = app.folds.isOpen(key: item.id, defaultOpen: false)
       ProjectBotWorkRow(host: host, row: item, open: open) {
         withAnimation(.snappy(duration: 0.22)) { app.folds.set(key: item.id, open: !open) }
       }
       if open {
-        ForEach(item.nodes) { row($0, .rest, underBot: true).padding(.leading, 42) }
+        ForEach(item.nodes) { row($0, .rest, underBot: true, searching: searching) }
       }
     }
   }
 
-  @ViewBuilder private func row(_ node: HomeNode, _ part: ProjectPart, underBot: Bool = false) -> some View {
+  @ViewBuilder private func row(
+    _ node: HomeNode, _ part: ProjectPart, underBot: Bool = false, searching: Bool = false
+  ) -> some View {
+    let children = node.children
+    let hasChildren = !children.isEmpty
+    let childMatch = searching && childrenMatchQuery(node)
+    let expanded = hasChildren && (childMatch || app.folds.isOpen(node))
+    let effectivePart: ProjectPart =
+      if expanded {
+        node.ownWaits || node.askingSubagent != nil
+          ? .needsYou
+          : (node.ownRuns || node.allSubagents.contains(where: \.working) ? .running : .rest)
+      } else {
+        part
+      }
+    let toggle: (() -> Void)? =
+      hasChildren
+      ? {
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .snappy(duration: 0.22)) {
+          app.folds.set(node, open: !expanded)
+        }
+      }
+      : nil
+
     switch node.kind {
     case .session(let summary):
       ProjectSessionRow(
-        host: host, summary: summary, part: part, line: runs.line(host, summary),
-        request: part == .needsYou ? asker(node).flatMap(request) : nil, underBot: underBot
+        host: host,
+        summary: summary,
+        part: effectivePart,
+        line: runs.line(host, summary),
+        request: effectivePart == .needsYou ? (expanded ? ownAsker(node) : asker(node)).flatMap(request) : nil,
+        underBot: underBot,
+        childrenCount: children.count,
+        childrenOpen: expanded,
+        rolledUpUnread: !expanded && node.core.hasUnread,
+        toggleChildren: toggle
       )
       .equatable()
-    case .task(let task): ProjectTaskRow(host: host, task: task, part: part)
+      .padding(.leading, underBot ? 42 : 0)
+    case .task(let task):
+      ProjectTaskRow(
+        host: host,
+        task: task,
+        part: effectivePart,
+        childrenCount: children.count,
+        childrenOpen: expanded,
+        toggleChildren: toggle
+      )
+    }
+
+    if expanded {
+      let metrics = SessionTreeMetrics.projectPage(underBot: underBot)
+      ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+        HomeChildRow(
+          node: node,
+          child: child,
+          place: SessionTreePlace(children, index),
+          metrics: metrics,
+          run: child.session.flatMap { runs.line(host, $0) }
+        )
+      }
+    }
+  }
+
+  private func childrenMatchQuery(_ node: HomeNode) -> Bool {
+    let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    return node.children.contains { child in
+      let title: String =
+        switch child.kind {
+        case .session(let summary): summary.shownTitle
+        case .step(let step, let session):
+          session?.task?.resolvedStepTitle(stepName: step.name, sessionTitle: session?.title) ?? step.name
+        }
+      if title.localizedStandardContains(trimmed) { return true }
+      if let branch = child.session?.branch, branch.localizedStandardContains(trimmed) { return true }
+      return false
     }
   }
 
@@ -502,9 +572,13 @@ struct ProjectPage: View {
 
   /// The session whose request a parent's row names: its own, its sub-agent's, else a child's.
   private func asker(_ node: HomeNode) -> SessionSummary? {
+    ownAsker(node) ?? node.askingChild?.asking
+  }
+
+  /// The session whose request the parent itself owns (excluding expanded child sessions).
+  private func ownAsker(_ node: HomeNode) -> SessionSummary? {
     guard let session = node.session else { return nil }
-    if session.waits { return session }
-    return node.askingSubagent ?? node.askingChild?.asking
+    return session.waits ? session : node.askingSubagent
   }
 
   /// What the session asks, as this page read it, else as the request bar last did.
@@ -521,7 +595,20 @@ struct ProjectPage: View {
 
   /// The sessions with a turn running, whose rows say what it is at.
   private func followed(_ nodes: [HomeNode]) -> [HomeSession] {
-    nodes.compactMap { node in node.session.flatMap { $0.status.isRunning ? (host, $0) : nil } }
+    var out: [HomeSession] = []
+    for node in nodes {
+      if let summary = node.session, summary.status.isRunning {
+        out.append((host, summary))
+      }
+      if !node.children.isEmpty && app.folds.isOpen(node) {
+        for child in node.children {
+          if let summary = child.session, summary.status.isRunning {
+            out.append((host, summary))
+          }
+        }
+      }
+    }
+    return out
   }
 
   // MARK: The project

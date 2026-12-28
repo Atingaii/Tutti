@@ -478,7 +478,7 @@ struct UserMessage: View {
       Spacer(minLength: 0)
       VStack(alignment: .leading, spacing: 6) {
         if let quote {
-          Text(sent?.mentions.restored(quote) ?? quote)
+          Text(sent?.restored(quote) ?? quote)
             .threadFont(14, relativeTo: .subheadline)
             .foregroundStyle(Palette.ink2)
             .lineLimit(3)

@@ -17,6 +17,7 @@ enum BotFaceWriter {
     /// The account whose service's mark is its picture.
     var external: ExternalBotAccount?
     var sessions: [String]
+    var mainSessionId: String?
     /// Reads one of the avatar's files from its computer; nil while it cannot be reached.
     var load: (String) async -> UIImage?
   }
@@ -34,17 +35,22 @@ enum BotFaceWriter {
       if var kept = previous?.faces[subject.key], kept.stamp == stamp {
         kept.name = subject.name
         kept.sessions = subject.sessions
+        kept.mainSessionId = subject.mainSessionId
         faces.faces[subject.key] = kept
         continue
       }
       if var drawn = await draw(subject, stamp: stamp, in: container) {
         drawn.sessions = subject.sessions
+        drawn.mainSessionId = subject.mainSessionId
         faces.faces[subject.key] = drawn
       } else if var kept = previous?.faces[subject.key] {
         // The computer is away: the old face stays until the new one can be read.
         kept.sessions = subject.sessions
+        kept.mainSessionId = subject.mainSessionId
         faces.faces[subject.key] = kept
-      } else if let letters = await draw(lettersInstead(of: subject), stamp: "", in: container) {
+      } else if var letters = await draw(lettersInstead(of: subject), stamp: "", in: container) {
+        letters.sessions = subject.sessions
+        letters.mainSessionId = subject.mainSessionId
         faces.faces[subject.key] = letters
       }
     }

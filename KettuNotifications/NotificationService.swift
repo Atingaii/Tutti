@@ -1,3 +1,4 @@
+import Intents
 import KettuKit
 import UserNotifications
 import os
@@ -33,11 +34,6 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
     content.categoryIdentifier = shown.category
     content.relevanceScore = shown.relevanceScore
 
-    if let container, let key = shown.notice.botKey, let face = faces?.faces[key],
-      let picture = BotPicture.attachment(face, mood: shown.notice.kind.mood, in: container)
-    {
-      content.attachments = [picture]
-    }
     let isQuiet =
       shown.notice.botKey.flatMap { key in
         container.flatMap { AppGroupFile.quietBots(in: $0).read() }?.isQuiet(key, now: now)
@@ -88,7 +84,89 @@ nonisolated final class NotificationService: UNNotificationServiceExtension {
       content.sound = nil
     }
     content.userInfo = shown.notice.userInfo
-    contentHandler(content)
+
+    var delivered: UNNotificationContent = content
+    if let container, let key = shown.notice.botKey, let face = faces?.faces[key],
+      let avatarData = BotPicture.pngData(face, mood: shown.notice.kind.mood, in: container)
+    {
+      if let updated = Self.communicationContent(
+        from: content,
+        botKey: key,
+        face: face,
+        avatarData: avatarData,
+        conversationId: shown.threadIdentifier)
+      {
+        delivered = updated
+      } else if let picture = BotPicture.attachment(pngData: avatarData) {
+        content.attachments = [picture]
+      }
+    }
+    contentHandler(delivered)
+  }
+
+  /// Decorates a Bot notification as a Communication Notification so iOS renders the Bot's face in
+  /// the leading sender avatar slot with Tutti's app badge.
+  private static func communicationContent(
+    from content: UNMutableNotificationContent,
+    botKey: String,
+    face: BotFace,
+    avatarData: Data,
+    conversationId: String
+  ) -> UNNotificationContent? {
+    let avatar = INImage(imageData: avatarData)
+    let sender = INPerson(
+      personHandle: INPersonHandle(value: botKey, type: .unknown),
+      nameComponents: nil,
+      displayName: face.name,
+      image: avatar,
+      contactIdentifier: nil,
+      customIdentifier: botKey,
+      isMe: false,
+      suggestionType: .none)
+    let subtitle = content.subtitle
+    let intent: INSendMessageIntent
+    if subtitle.isEmpty {
+      intent = INSendMessageIntent(
+        recipients: nil,
+        outgoingMessageType: .outgoingMessageText,
+        content: nil,
+        speakableGroupName: nil,
+        conversationIdentifier: conversationId,
+        serviceName: nil,
+        sender: sender,
+        attachments: nil)
+      intent.setImage(avatar, forParameterNamed: \.sender)
+    } else {
+      // iOS drops `content.subtitle` on 1:1 Communication Notifications; using `speakableGroupName`
+      // renders `sender.displayName` (the Bot name) on line 1 and `subtitle` on line 2.
+      let recipient = INPerson(
+        personHandle: INPersonHandle(value: "me", type: .unknown),
+        nameComponents: nil,
+        displayName: "",
+        image: nil,
+        contactIdentifier: nil,
+        customIdentifier: "me",
+        isMe: true,
+        suggestionType: .none)
+      intent = INSendMessageIntent(
+        recipients: [sender, recipient],
+        outgoingMessageType: .outgoingMessageText,
+        content: nil,
+        speakableGroupName: INSpeakableString(spokenPhrase: subtitle),
+        conversationIdentifier: conversationId,
+        serviceName: nil,
+        sender: sender,
+        attachments: nil)
+      intent.setImage(avatar, forParameterNamed: \.speakableGroupName)
+      intent.setImage(avatar, forParameterNamed: \.sender)
+    }
+    do {
+      return try content.updating(from: intent)
+    } catch {
+      Logger.notifications.error(
+        "Could not build communication notification: \(error.localizedDescription)")
+      return nil
+    }
   }
 
   override func serviceExtensionTimeWillExpire() {

@@ -45,15 +45,15 @@ private func notification(_ kind: String, _ parts: JSONValue?, _ more: [String: 
 
   @Test(
     arguments: [
-      (["reply": "修好了。", "done": true, "changedFiles": 2], "Fix login · done", "修好了。 2 files changed."),
+      (["reply": "修好了。", "done": true, "changedFiles": 2], "Fix login", "修好了。 2 files changed."),
       (["reply": "ok", "backgroundTasks": 2], "Fix login", "Replied, 2 background tasks still running · ok"),
-      (["reason": "end_turn", "done": true], "Fix login · done", "Finished"),
+      (["reason": "end_turn", "done": true], "Fix login", "Finished"),
       (["reason": "cancelled"], "Fix login", "Cancelled"),
       (["reason": "max_tokens"], "Fix login", "Stopped at the token limit"),
       (["reason": "max_turn_requests"], "Fix login", "Stopped at the request limit"),
       (["reason": "refusal"], "Fix login", "The agent refused"),
       // The reply was too long to send twice, so only the text has it.
-      (["done": true, "changedFiles": 2], "Fix login · done", "原文"),
+      (["done": true, "changedFiles": 2], "Fix login", "原文"),
     ] as [(JSONObject, String, String)])
   func saysHowATurnEndedInThisLanguage(facts: JSONObject, title: String, body: String) throws {
     let parts = facts.merging(["kind": "turn-ended", "session": "Fix login"]) { _, new in new }
@@ -84,7 +84,7 @@ private func notification(_ kind: String, _ parts: JSONValue?, _ more: [String: 
       ["kind": "turn-ended", "session": "s", "reply": "r", "changedFiles": -1],
     ] {
       let shown = try notification("turn-ended", parts)
-      #expect(shown.title == "修登录 · 已完成")
+      #expect(shown.title == "修登录")
       #expect(shown.body == "原文")
     }
   }

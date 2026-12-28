@@ -28,17 +28,20 @@ enum HomeRowEnd: Equatable {
   case limitWait(String, spoken: String)
   case limitStopped
   case failed(Bool)
+  case done
   case unread
   case time(String)
   case pull(PullRequestRef, unread: Bool)
 
   @MainActor
-  static func of(_ node: HomeNode, run: RunLine?) -> HomeRowEnd {
-    if node.needsYou { return .waits }
+  static func of(_ node: HomeNode, run: RunLine?, rolledUp: Bool = true) -> HomeRowEnd {
+    let waits = rolledUp ? node.needsYou : (node.ownWaits || node.askingSubagent != nil)
+    if waits { return .waits }
     if let task = node.task, task.status == .running {
       return task.error ? .failed(false) : .time(task.at.map { "\($0)/\(task.steps.count)" } ?? "")
     }
-    if HomeGroup(node) == .running {
+    let runs = rolledUp ? (HomeGroup(node) == .running) : (node.ownRuns || node.allSubagents.contains(where: \.working))
+    if runs {
       return .runs(live: node.host.state.isConnected, step: run?.plan.map { "\($0.number)/\($0.total)" })
     }
     if let session = node.session, let limitState = limitEnd(for: session, host: node.host) {
@@ -49,9 +52,40 @@ enum HomeRowEnd: Equatable {
     case .failed?: return .failed(false)
     default: break
     }
-    if let pull = node.session?.pr { return .pull(pull, unread: node.unseen) }
-    if node.unseen { return .unread }
+    let unseen = rolledUp ? node.core.hasUnread : node.unseen
+    if let pull = node.session?.pr { return .pull(pull, unread: unseen) }
+    if unseen { return .unread }
     return node.updatedAt > 0 ? .time(RelativeTime.brief(node.host.clock.local(node.updatedAt))) : .none
+  }
+
+  @MainActor
+  static func of(_ child: HomeChild, host: HostModel, run: RunLine?) -> HomeRowEnd {
+    if child.waits { return .waits }
+    if case .step(let step, _) = child.kind, step.state == .needsYou { return .waits }
+    if child.running {
+      return .runs(live: host.state.isConnected, step: run?.plan.map { "\($0.number)/\($0.total)" })
+    }
+    if let session = child.session, let limitState = limitEnd(for: session, host: host) {
+      return limitState
+    }
+    switch child.session.flatMap(RowEnding.init) {
+    case .limit?: return .failed(true)
+    case .failed?: return .failed(false)
+    default: break
+    }
+    if case .step(let step, let session) = child.kind {
+      switch step.state {
+      case .error: return .failed(false)
+      case .done:
+        if session?.attention == .unread { return .unread }
+        return .done
+      default: break
+      }
+    }
+    let unseen = child.session?.attention == .unread
+    if let pull = child.session?.pr { return .pull(pull, unread: unseen) }
+    if unseen { return .unread }
+    return child.updatedAt > 0 ? .time(RelativeTime.brief(host.clock.local(child.updatedAt))) : .none
   }
 
   /// Quota-exhausted wait/stop badge for hosts reporting `lastTurn.continuesAt` (number or null).
@@ -120,6 +154,12 @@ struct HomeRowEndView: View {
           .foregroundStyle(Palette.warning)
       case .failed(let limited):
         Text(limited ? "Limit" : "Failed").fontWeight(.medium).foregroundStyle(Palette.danger)
+      case .done:
+        Image(icon: .check)
+          .font(Typography.icon(13, .semibold))
+          .foregroundStyle(Palette.success)
+          .frame(width: 18)
+          .accessibilityLabel("Done")
       case .unread: unread
       case .time(let text): Text(verbatim: text).foregroundStyle(Palette.ink3)
       case .pull(let pull, let unseen):

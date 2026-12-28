@@ -62,8 +62,8 @@ struct MarkdownText: View {
     let context = ReferenceContext(
       table: references, repository: projectPath.flatMap { references?.repositories[$0] }, session: pr,
       enabled: references != nil)
-    // Outside a thread nothing takes the sessions' places, so their titles do.
-    let markdown = threadRefs == nil ? sent?.mentions.restored(markdown) ?? markdown : markdown
+    // Outside a thread nothing takes the sessions' or computers' places, so their titles do.
+    let markdown = threadRefs == nil ? sent?.restored(markdown) ?? markdown : markdown
     let written = Self.linked(blocks ?? MarkdownBlock.text(markdown, keep: !streaming, streaming: streaming), context)
     // Before the references, whose titles are not the reply's words and name no media.
     let media =
@@ -708,7 +708,7 @@ struct MarkdownText: View {
     var block = block
     switch block.kind {
     case .code:
-      if let sent { block.text = AttributedString(sent.mentions.restored(String(block.text.characters))) }
+      if let sent { block.text = AttributedString(sent.restored(String(block.text.characters))) }
     case .rule: break
     case .table(var table):
       table.header = table.header.map { refs.linking($0, sent: sent) }

@@ -89,10 +89,10 @@ indirect enum ConversationItem: Identifiable, Equatable {
   case turnFooter(id: String, reply: AgentEntry, durationMs: Double)
   case unsupported(id: String, kind: String)
 
-  /// A message of the user's own (excluding Kettu system resume/retry dividers).
+  /// Only an independent prompt starts a turn. A steer or recovery marker continues the same work.
   var isUser: Bool {
-    if case .user(let e) = self { return e.kettuEvent?.isKettuDivider != true }
-    return false
+    guard case .user(let e) = self else { return false }
+    return e.approval != true && e.steered != true && e.kettuEvent?.isKettuDivider != true
   }
 
   var id: String {
@@ -291,7 +291,7 @@ indirect enum ConversationItem: Identifiable, Equatable {
   /// card and one closing line per message, at its last turn end: a turn that starts with no new
   /// message, as after a background task, takes over those an earlier one left.
   private static func endTurn(_ end: TurnEndEntry, _ items: inout [ConversationItem]) {
-    let start = (items.lastIndex { if case .user = $0 { true } else { false } }).map { $0 + 1 } ?? 0
+    let start = items.lastIndex(where: \.isUser).map { $0 + 1 } ?? 0
     // The closing line says how long the agent worked for the message, every turn of it.
     var earlierMs = 0.0
     if items[start...].contains(where: \.closesTurn) {

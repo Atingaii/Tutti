@@ -30,13 +30,22 @@ public struct HomeChild: Identifiable, Equatable, Sendable {
   public let level: Int
   /// Its session's sub-agents, oldest first.
   public var subagents: [SessionSummary] = []
+  /// Those and the sub-agents they started in turn, which the row's count and its list show.
+  public var allSubagents: [SessionSummary] = []
   /// The conversation whose suggestion card started the task, which hangs first under it.
   public var startedHere = false
 
-  public init(kind: Kind, level: Int, subagents: [SessionSummary] = [], startedHere: Bool = false) {
+  public init(
+    kind: Kind,
+    level: Int,
+    subagents: [SessionSummary] = [],
+    allSubagents: [SessionSummary]? = nil,
+    startedHere: Bool = false
+  ) {
     self.kind = kind
     self.level = level
     self.subagents = subagents
+    self.allSubagents = allSubagents ?? subagents
     self.startedHere = startedHere
   }
 
@@ -65,7 +74,7 @@ public struct HomeChild: Identifiable, Equatable, Sendable {
   /// The session whose request its row shows: its own, else one of its sub-agents'.
   public var asking: SessionSummary? {
     if let session, session.waits { return session }
-    return subagents.first(where: \.waits)
+    return allSubagents.first(where: \.waits)
   }
 
   /// Its session or one of its sub-agents asks a permission, a question or a plan.
@@ -78,7 +87,14 @@ public struct HomeChild: Identifiable, Equatable, Sendable {
       case .session(let summary): summary.working
       case .step(let step, _): step.state == .running
       }
-    return own || subagents.contains(where: \.working)
+    return own || allSubagents.contains(where: \.working)
+  }
+
+  public var updatedAt: Double {
+    switch kind {
+    case .session(let summary): summary.updatedAt
+    case .step(let step, let session): session?.updatedAt ?? step.endedAt ?? step.startedAt ?? 0
+    }
   }
 
   public var agentId: String? {
@@ -329,7 +345,7 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
     if let session { ids.append(session.id) }
     for child in children {
       if let id = child.session?.id ?? child.sessionId { ids.append(id) }
-      ids += child.subagents.map(\.id)
+      ids += child.allSubagents.map(\.id)
     }
     return ids
   }
@@ -338,6 +354,9 @@ public struct HomeTreeNode: Identifiable, Equatable, Sendable {
   public var unreadSessions: [SessionSummary] {
     ([session].compactMap { $0 } + children.compactMap(\.session)).filter { $0.attention == .unread }
   }
+
+  /// Done and not seen yet here or in any child session under it.
+  public var hasUnread: Bool { !unreadSessions.isEmpty || task?.unread == true }
 
   /// Display title used for sorting and search.
   public func title(untitledSessionTitle: String = "New session") -> String {
@@ -580,6 +599,7 @@ public enum HomeTreeBuilder {
           kind: .session(origin),
           level: 1,
           subagents: subagents(id, summaries: summaries, index: index),
+          allSubagents: allSubagents(id, summaries: summaries, index: index),
           startedHere: true
         )
       )
@@ -588,7 +608,13 @@ public enum HomeTreeBuilder {
     children += task.startedSteps.flatMap { step -> [HomeChild] in
       let session = step.sessionId.flatMap { summaries[$0] }
       let stepSubagents = step.sessionId.map { subagents($0, summaries: summaries, index: index) } ?? []
-      let row = HomeChild(kind: .step(step, session: session), level: 1, subagents: stepSubagents)
+      let stepAllSubagents = step.sessionId.map { allSubagents($0, summaries: summaries, index: index) } ?? []
+      let row = HomeChild(
+        kind: .step(step, session: session),
+        level: 1,
+        subagents: stepSubagents,
+        allSubagents: stepAllSubagents
+      )
       guard let sessionId = step.sessionId, seen.insert(sessionId).inserted else { return [row] }
       return [row] + homeRows(under: sessionId, level: 2, summaries: summaries, seen: &seen, index: index)
     }
@@ -616,7 +642,8 @@ public enum HomeTreeBuilder {
         HomeChild(
           kind: .session(kid),
           level: level,
-          subagents: subagents(kidId, summaries: summaries, index: index)
+          subagents: subagents(kidId, summaries: summaries, index: index),
+          allSubagents: allSubagents(kidId, summaries: summaries, index: index)
         )
       )
       out += homeRows(under: kidId, level: 2, summaries: summaries, seen: &seen, index: index)
@@ -634,6 +661,14 @@ public enum HomeTreeBuilder {
     index: HomeTreeIndex
   ) -> [SessionSummary] {
     (index.agents[id] ?? []).compactMap { summaries[$0] }
+  }
+
+  private static func allSubagents(
+    _ id: String,
+    summaries: [String: SessionSummary],
+    index: HomeTreeIndex
+  ) -> [SessionSummary] {
+    SessionSubagents.walk(under: id) { subagents($0, summaries: summaries, index: index) }
   }
 
   /// Matches `scratch-YYYY-MM-DD-xxxxxx` (case-insensitive hex suffix).

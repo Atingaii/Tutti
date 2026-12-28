@@ -57,12 +57,14 @@ struct BotWorkRecordView: View {
   /// Newest first, with the tries of one task under its last one.
   private var rows: [BotRequest] {
     let since = Date.now.timeIntervalSince1970 * 1000 - 7 * 24 * 3_600_000
-    var all = host.requests(forBot: bot.id)
-    if week {
-      all = all.filter { ($0.status.isTerminal || $0.status == .approvalTimeout) && $0.endTimestampMs >= since }
-    }
+    // A retry can still be running. Pick the current attempt before filtering by completion.
+    let latest = BotRequest.groupedAttempts(host.requests(forBot: bot.id)).rows
     let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    return BotRequest.groupedAttempts(all.sorted { $0.endTimestampMs > $1.endTimestampMs }).rows.filter { request in
+    return latest.sorted { $0.endTimestampMs > $1.endTimestampMs }.filter { request in
+      if week && (!(request.status.isTerminal || request.status == .approvalTimeout) || request.endTimestampMs < since)
+      {
+        return false
+      }
       if let source, !source.holds(request) { return false }
       if notDoneOnly, !isNotDone(request) { return false }
       return words.isEmpty

@@ -402,6 +402,15 @@ final class DraftAttachments {
     return host.state.isConnected && room > 0
   }
 
+  /// Keep the short name until a second path would share the same removal token.
+  func mentionName(for row: MentionRow) -> String {
+    let used = Set(mentionTokens)
+    guard used.contains("@" + row.name) else { return row.name }
+    var name = row.path + (row.folder ? "/" : "")
+    while used.contains("@" + name) { name = "./" + name }
+    return name
+  }
+
   /// Adds a file or folder of the project that an `@` mention chose, by its path in the project;
   /// the host reads it. Its tile stays out of the tray, since the mention in the text stands for it.
   func attachMention(projectPath: String, path: String, folder: Bool, token: String) {

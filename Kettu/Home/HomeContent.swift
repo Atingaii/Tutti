@@ -19,7 +19,7 @@ enum HomeOnly: Hashable, CaseIterable {
     case .all: true
     case .waiting: node.needsYou
     case .running: HomeGroup(node) == .running
-    case .unread: node.unseen
+    case .unread: node.core.hasUnread
     }
   }
 

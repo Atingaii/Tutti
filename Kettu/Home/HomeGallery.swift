@@ -17,7 +17,7 @@
   /// Release build.
   enum HomeGallery {
     private static let modes: Set<String> = [
-      "home", "home-one", "home-ready", "home-bots", "home-gaps", "home-offline", "home-pins",
+      "home", "home-one", "home-ready", "home-bots", "home-gaps", "home-offline", "home-pins", "home-tree",
       "overview", "inbox", "inbox-empty", "inbox-read", "inbox-sent", "inbox-todo", "inbox-fail", "inbox-bot",
       "inbox-sheet", "inbox-pick", "inbox-handoff", "inbox-library", "inbox-routines",
     ]
@@ -32,6 +32,8 @@
     private static var botsOnly: Bool { page == "home-bots" }
     /// Global, per-computer, and in-project pins across three computers (one offline).
     private static var pinsOnly: Bool { page == "home-pins" }
+    /// Sessions with folded, auto-expanded running/waiting, and 2-level nested child sub-sessions.
+    private static var treeOnly: Bool { page == "home-tree" }
     /// Lists that cannot be read, on computers that are connected.
     private static var gaps: Bool { page == "home-gaps" }
     /// Optional primary host display name override for screenshot verification (e.g. `m5-max.local`).
@@ -61,6 +63,22 @@
       }
       if detailOverride == "host", let hostId = app.hostFilter ?? app.hosts.first?.id {
         app.open(.host(hostId))
+      } else if detailOverride == "project", let hostId = app.hostFilter ?? app.hosts.first?.id {
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if app.host(hostId)?.loaded == true { break }
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+          app.open(.project(hostId: hostId, path: tracker))
+        }
+      } else if detailOverride == "sessions", let hostId = app.hostFilter ?? app.hosts.first?.id {
+        Task { @MainActor in
+          for _ in 0..<120 {
+            if app.host(hostId)?.loaded == true { break }
+            try? await Task.sleep(for: .milliseconds(100))
+          }
+          app.open(.hostSessions(hostId, filter: .all))
+        }
       }
       if let targetId = openPinSession {
         Task { @MainActor in
@@ -191,7 +209,9 @@
         ? overviewSessions
         : botsOnly
           ? botSessions
-          : macSessions + [botWork] + working(grid: "Paginate GET /notes", sync: "Benchmark the batch writer")
+          : treeOnly
+            ? treeSessions
+            : macSessions + [botWork] + working(grid: "Paginate GET /notes", sync: "Benchmark the batch writer")
       let emptyInbox = page == "inbox-empty"
       let macList =
         (readyOnly || emptyInbox)
@@ -203,7 +223,7 @@
       mac["sessions.list"] = .array(macList.map { $0.summary(now) })
       box["sessions.list"] = .array(boxList.map { $0.summary(now) })
       mac["tasks.list"] = (oneOnly || readyOnly || emptyInbox) ? [] : .array([.object(taskSummary(now))])
-      let runWaits = !overviewOnly && !oneOnly && !readyOnly && !emptyInbox
+      let runWaits = !overviewOnly && !oneOnly && !readyOnly && !emptyInbox && !treeOnly
       if page == "inbox-library" {
         let demoRoutines = RoutinesGallery.demo()
         mac["routines.list"] = ["routines": librarySampleRoutines(now), "problem": nil]
@@ -225,7 +245,13 @@
         box["projects.noProject"] = ["pinnedAt": nil, "sessionSort": "activity", "sessionOrder": []]
         mac["projects.move"] = .null
         box["projects.move"] = .null
-        mac["bots.list"] = bots(now)
+        if treeOnly, case .object(let botPayload) = bots(now), case .array(let allBots)? = botPayload["bots"],
+          let firstBot = allBots.first
+        {
+          mac["bots.list"] = ["bots": .array([firstBot]), "requests": [], "channels": []]
+        } else {
+          mac["bots.list"] = bots(now)
+        }
       }
       box["tasks.list"] = []
       mac["tasks.get#\(taskId)"] = taskView(now)
@@ -837,6 +863,51 @@
           minutes: 5),
         Session(
           id: "g-changelog", title: "Draft the changelog entry", project: tracker, parent: "g-ready", minutes: 4),
+      ]
+    }
+
+    private static var treeSessions: [Session] {
+      [
+        // Pinned session with a running child sub-session (auto-expanded under top-level Pinned).
+        Session(
+          id: "t-pin-parent", title: "Release checklist v0.2", agent: "claude-code", project: tracker,
+          branch: "release/0.2", pinned: true, pinScope: "global", minutes: 8, seen: true),
+        Session(
+          id: "t-pin-child", title: "Verify TestFlight archive notes", agent: "codex", project: tracker,
+          parent: "t-pin-parent", minutes: 2, running: true),
+        // Project session with 2-level nested child sessions (auto-expanded because one runs & one waits).
+        Session(
+          id: "t-active-parent", title: "Refactor sync & offline cache", agent: "claude-code", project: tracker,
+          branch: "feat/sync-v2", minutes: 14, seen: true),
+        Session(
+          id: "t-active-c1", title: "Audit relay reconnect backoff", agent: "codex", project: tracker,
+          parent: "t-active-parent", minutes: 3, running: true),
+        Session(
+          id: "t-active-gc1", title: "Check jitter bounds on standby", agent: "gemini", project: tracker,
+          parent: "t-active-c1", minutes: 1, seen: true),
+        Session(
+          id: "t-active-c2", title: "Run migration smoke tests", agent: "claude-code", project: tracker,
+          parent: "t-active-parent", minutes: 2,
+          entry: [
+            "kind": "tool", "id": "t-tree-cmd", "title": "Run swift test --filter SyncCache", "toolKind": "execute",
+            "status": "pending", "content": [], "locations": [],
+            "permission": ["requestId": "r-tree-cmd", "options": permissionOptions, "risk": "safe"],
+            "permissionResult": nil, "rawInput": "swift test --filter SyncCache",
+          ]),
+        // Project session with 2 finished child sessions (folded by default, showing inline count toggle).
+        Session(
+          id: "t-folded-parent", title: "JSON flag for habits report", agent: "claude-code", project: tracker,
+          branch: "feat/report-json", pr: 214, minutes: 35, seen: true),
+        Session(
+          id: "t-folded-c1", title: "Review CLI flag edge cases", agent: "codex", project: tracker,
+          parent: "t-folded-parent", minutes: 28, seen: true),
+        Session(
+          id: "t-folded-c2", title: "Draft changelog entry", agent: "claude-code", project: tracker,
+          parent: "t-folded-parent", minutes: 22, seen: true),
+        // Plain session without children (should show no toggle).
+        Session(
+          id: "t-plain", title: "Fix dark mode hairline contrast", agent: "gemini", project: tracker,
+          minutes: 51, seen: true),
       ]
     }
 

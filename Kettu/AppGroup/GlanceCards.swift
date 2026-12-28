@@ -201,13 +201,20 @@ extension AppModel {
       .sorted { ($0.1.lastActivityAt ?? $0.1.createdAt) > ($1.1.lastActivityAt ?? $1.1.createdAt) }
       .prefix(BotFaces.most)
       .map { host, bot -> BotFaceWriter.Subject in
-        let sessions = hosts.flatMap { host in
-          host.summaries.values.filter { $0.bot?.botId == bot.id && $0.archivedAt == nil }
+        let rawMain =
+          bot.chats?.first(where: { $0.kind == .main && !$0.archived })?.sessionId
+          ?? bot.defaultChat?.sessionId
+          ?? bot.mainSessionId
+        let mainSessionId = rawMain.flatMap { $0.isEmpty ? nil : $0 }
+        let sessions = hosts.flatMap { otherHost in
+          otherHost.summaries.values.filter { $0.bot?.botId == bot.id && $0.archivedAt == nil }
         }
+        var sessionIds = Set(sessions.sorted { $0.updatedAt > $1.updatedAt }.prefix(40).map(\.id))
+        if let mainSessionId { sessionIds.insert(mainSessionId) }
         return BotFaceWriter.Subject(
           key: BotCard.key(hostId: host.id, botId: bot.id), name: bot.name, avatar: bot.avatar,
           updatedAt: bot.updatedAt, external: bot.externalMark == nil ? nil : bot.external,
-          sessions: sessions.sorted { $0.updatedAt > $1.updatedAt }.prefix(40).map(\.id).sorted(),
+          sessions: sessionIds.sorted(), mainSessionId: mainSessionId,
           load: { [weak host] file in await host?.botAvatarImage(bot.id, file: file) })
       }
   }

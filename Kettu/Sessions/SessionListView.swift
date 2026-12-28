@@ -11,20 +11,17 @@ struct SessionListView: View {
   private struct Entry: Identifiable {
     let host: HostModel
     let summary: SessionSummary
-    let subagents: [SessionSummary]
-    let children: [SessionSubagents.ExpandableChild]
-    let hasWaitingDescendant: Bool
-    let hasRunningDescendant: Bool
-    let defaultOpen: Bool
+    let node: HomeNode
 
-    var id: String { "\(host.id)/\(summary.id)" }
+    var id: String { node.id }
+    var children: [HomeChild] { node.children }
 
     var needsYou: Bool {
-      summary.attention == .permission || summary.attention == .error || hasWaitingDescendant
+      node.needsYou || summary.attention == .error
     }
 
     var isRunning: Bool {
-      summary.status.isRunning || hasRunningDescendant
+      node.running
     }
   }
 
@@ -34,22 +31,28 @@ struct SessionListView: View {
 
   private var rows: [Entry] {
     hosts.flatMap { host in
-      let tree = SessionSubagents.TreeIndex(summaries: host.summaries)
+      let byId = Dictionary(
+        host.homeTree.compactMap { node in node.session.map { ($0.id, node) } },
+        uniquingKeysWith: { first, _ in first }
+      )
       return host.visibleSessions.map { summary in
-        let children = tree.expandableChildren(of: summary.id)
-        return Entry(
-          host: host,
-          summary: summary,
-          subagents: tree.directSubagents(of: summary.id),
-          children: children,
-          hasWaitingDescendant: tree.hasWaitingDescendant(of: summary.id),
-          hasRunningDescendant: tree.hasRunningDescendant(of: summary.id),
-          defaultOpen: tree.shouldDefaultOpen(parentId: summary.id)
-        )
+        let node =
+          byId[summary.id]
+          ?? HomeNode(
+            host: host,
+            core: HomeTreeBuilder.sessionNode(summary, summaries: host.summaries, index: host.homeIndex)
+          )
+        return Entry(host: host, summary: summary, node: node)
       }
     }
     .filter { projectFilter == nil || $0.summary.projectPath == projectFilter }
-    .filter { filter.includes($0.summary) }
+    .filter { entry in
+      switch filter {
+      case .all: true
+      case .running: entry.isRunning
+      case .waiting: entry.node.needsYou
+      }
+    }
     .sorted { $0.summary.updatedAt > $1.summary.updatedAt }
   }
 
@@ -68,8 +71,28 @@ struct SessionListView: View {
         ForEach(groups, id: \.id) { group in
           SectionTitle(text: Text(group.title.shown), count: group.rows.count) { EmptyView() }
           ForEach(group.rows) { row in
-            SessionLinkRow(host: row.host, summary: row.summary)
+            let children = row.children
+            let hasChildren = !children.isEmpty
+            let expanded = hasChildren && app.folds.isOpen(row.node)
             let swarmMembers = row.host.swarmSidebarMembers(for: row.summary)
+            SessionLinkRow(
+              host: row.host,
+              summary: row.summary,
+              subagents: row.node.allSubagents,
+              childrenCount: children.count,
+              childrenOpen: expanded,
+              rolledUpWaits: hasChildren && !expanded && children.contains(where: \.waits),
+              rolledUpRuns: hasChildren && !expanded && children.contains(where: \.running),
+              rolledUpUnread: hasChildren && !expanded && row.node.core.hasUnread,
+              showTreeStub: expanded && swarmMembers.isEmpty,
+              toggleChildren: hasChildren
+                ? {
+                  withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .snappy(duration: 0.22)) {
+                    app.folds.set(row.node, open: !expanded)
+                  }
+                }
+                : nil
+            )
             if !swarmMembers.isEmpty {
               ForEach(swarmMembers) { member in
                 SwarmSessionMemberRow(
@@ -80,6 +103,17 @@ struct SessionListView: View {
                 ) {
                   app.openSwarmSidebarMember(host: row.host, coordinator: row.summary, member: member)
                 }
+              }
+            }
+            if expanded {
+              ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+                HomeChildRow(
+                  node: row.node,
+                  child: child,
+                  place: SessionTreePlace(children, index),
+                  metrics: .sessionList,
+                  run: nil
+                )
               }
             }
           }
@@ -189,8 +223,8 @@ struct SessionListView: View {
     let rest2 = rest1.filter { $0.summary.pinnedAt == nil }
     let running = rest2.filter(\.isRunning)
     let rest3 = rest2.filter { !$0.isRunning }
-    let unread = rest3.filter { $0.summary.attention == .unread }
-    let rest4 = rest3.filter { $0.summary.attention != .unread }
+    let unread = rest3.filter { $0.node.core.hasUnread }
+    let rest4 = rest3.filter { !$0.node.core.hasUnread }
     let calendar = Calendar.current
     let today = rest4.filter { calendar.isDateInToday(Self.date($0.summary)) }
     let yesterday = rest4.filter { calendar.isDateInYesterday(Self.date($0.summary)) }

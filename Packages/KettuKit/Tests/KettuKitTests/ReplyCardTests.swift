@@ -43,6 +43,15 @@ struct ReplyCardTests {
     }
   }
 
+  @Test("Preserves consecutive numeric filenames in streamed and complete galleries")
+  func numericGalleryPaths() {
+    let source = "| File | Caption |\n|---|---|\n| 1.png | First |\n| 2.png | Second |\n"
+    for done in [false, true] {
+      let card = ReplyCard(name: "gallery", source: done ? source : source + "| 3.p", done: done)
+      #expect(card.galleryItems.map(\.path) == ["1.png", "2.png"])
+    }
+  }
+
   @Test("Extracts gallery items from ui gallery cards and unwraps backticks, links, and angle brackets")
   func galleryItemsExtraction() {
     let source = """

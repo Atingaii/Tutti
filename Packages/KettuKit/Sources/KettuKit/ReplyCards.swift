@@ -263,7 +263,7 @@ public struct ReplyCard: Equatable, Sendable {
 
   /// Brings the usual ways to say one thing to one.
   private mutating func settle() {
-    if rows.count > 1,
+    if type != "gallery", rows.count > 1,
       rows.enumerated().allSatisfy({ index, row in
         Rule.number.first(row[0])?[1] == String(index + 1)
       })

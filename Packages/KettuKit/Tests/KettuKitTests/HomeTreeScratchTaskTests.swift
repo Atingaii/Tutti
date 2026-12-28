@@ -591,4 +591,70 @@ private func makeProject(
     #expect(!HomeTreeBuilder.isScratchDirectoryPath("/Users/me/Library/Application Support/Kettu/scratch"))
     #expect(!HomeTreeBuilder.isScratchDirectoryPath(""))
   }
+
+  @Test func childSessionsBuildTwoLevelTreePropagateNestedSubagentsAndUnreadState() throws {
+    let projectPath = "/Users/me/habit-tracker"
+    let parent = try makeSession(
+      id: "parent", projectPath: projectPath, scratch: false, title: "Refactor sync engine",
+      status: .ready, attention: .none, createdAt: 1_000, updatedAt: 5_000)
+    let child1 = try makeSession(
+      id: "child-1", projectPath: projectPath, scratch: false, title: "Audit retry queue",
+      status: .ready, attention: .none, createdAt: 2_000, updatedAt: 4_000, parentId: "parent")
+    let grandchild = try makeSession(
+      id: "grandchild-1", projectPath: projectPath, scratch: false, title: "Check backoff cap",
+      status: .ready, attention: .unread, createdAt: 2_500, updatedAt: 4_200, parentId: "child-1")
+    let greatGrandchild = try makeSession(
+      id: "great-grandchild-1", projectPath: projectPath, scratch: false, title: "Deep leaf",
+      status: .ready, attention: .none, createdAt: 2_600, updatedAt: 4_300, parentId: "grandchild-1")
+    let child2 = try makeSession(
+      id: "child-2", projectPath: projectPath, scratch: false, title: "Update protocol tests",
+      status: .ready, attention: .none, createdAt: 3_000, updatedAt: 4_500, parentId: "parent")
+    let directSubagent = try makeSession(
+      id: "sa-1", projectPath: projectPath, scratch: false, title: "Explore",
+      status: .closed, attention: .none, createdAt: 3_100, updatedAt: 3_200,
+      parentId: "child-2", origin: .subagent)
+    let nestedSubagent = try makeSession(
+      id: "sa-2", projectPath: projectPath, scratch: false, title: "Run tests",
+      status: .running, attention: .none, createdAt: 3_150, updatedAt: 3_300,
+      parentId: "sa-1", origin: .subagent)
+    let promotedUnderSubagent = try makeSession(
+      id: "child-via-sa", projectPath: projectPath, scratch: false, title: "Spawned via subagent",
+      status: .ready, attention: .none, createdAt: 3_200, updatedAt: 3_400,
+      parentId: "sa-1", origin: .user)
+
+    var summaries: [String: SessionSummary] = Dictionary(
+      uniqueKeysWithValues: [
+        parent, child1, grandchild, greatGrandchild, child2, directSubagent, nestedSubagent, promotedUnderSubagent,
+      ].map { ($0.id, $0) }
+    )
+
+    let built = HomeTreeBuilder.build(
+      summaries: summaries, tasks: [:], projects: [makeProject(path: projectPath, name: "habit-tracker")])
+    #expect(built.nodes.count == 1)
+    let root = try #require(built.nodes.first)
+    #expect(root.id == "parent")
+    #expect(root.children.map(\.id) == ["child-1", "grandchild-1", "great-grandchild-1", "child-2", "child-via-sa"])
+    #expect(root.children.map(\.level) == [1, 2, 2, 1, 2])
+    #expect(root.hasUnread == true)
+
+    let secondChild = try #require(root.children.first { $0.id == "child-2" })
+    #expect(secondChild.subagents.map(\.id) == ["sa-1"])
+    #expect(secondChild.allSubagents.map(\.id) == ["sa-1", "sa-2"])
+    #expect(secondChild.running == true)
+    #expect(root.running == true)
+    #expect(root.opensByItself == true)
+    #expect(built.index.parents["sa-2"] == "parent")
+
+    // Once the nested sub-agent finishes, incremental rebuild stops reporting child-2 and parent as running.
+    summaries["sa-2"] = try makeSession(
+      id: "sa-2", projectPath: projectPath, scratch: false, title: "Run tests",
+      status: .closed, attention: .none, createdAt: 3_150, updatedAt: 3_600,
+      parentId: "sa-1", origin: .subagent)
+    let rebuilt = try #require(
+      HomeTreeBuilder.rebuild(root, summaries: summaries, tasks: [:], index: built.index))
+    #expect(rebuilt.children.first { $0.id == "child-2" }?.running == false)
+    #expect(rebuilt.running == false)
+    #expect(rebuilt.opensByItself == false)
+    #expect(rebuilt.hasUnread == true)
+  }
 }

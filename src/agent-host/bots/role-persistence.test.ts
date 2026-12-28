@@ -423,6 +423,39 @@ describe('Bot ROLE.md 解耦落盘与外部编辑冲突保护 (#4639)', () => {
     expect(await readFile(rolePath, 'utf8')).toBe(externalEdit)
   })
 
+  it('distinguishes a legacy persona from a decision to follow the agent on sync', async () => {
+    const persona: HostSyncBotPersonaItem = {
+      kind: 'bot_persona',
+      id: 'bot-0123456789ab',
+      name: 'Reviewer',
+      handle: 'reviewer',
+      description: '',
+      avatar: { kind: 'preset', preset: 'fox', palette: 'fox' },
+      agentId: 'claude-code',
+      model: null,
+      effort: null,
+      roleMarkdown: '',
+      limits: { ...DEFAULT_BOT_LIMITS },
+    }
+    expect(await manager.syncUpsertPersona(persona)).toEqual({ status: 'created' })
+    expect(await manager.get(persona.id)).toMatchObject({
+      chatLevel: 'full',
+      personalLevelOnly: true,
+      grants: [],
+    })
+    await manager.update(persona.id, { chatLevel: 'read' })
+    await manager.syncUpsertPersona(persona)
+    expect((await manager.get(persona.id)).chatLevel).toBe('read')
+    await manager.syncUpsertPersona({ ...persona, chatLevel: null })
+    expect((await manager.get(persona.id)).chatLevel).toBeUndefined()
+    await manager.syncUpsertPersona(persona)
+    expect((await manager.get(persona.id)).chatLevel).toBeUndefined()
+    await manager.syncUpsertPersona({ ...persona, chatLevel: 'full', personalLevelOnly: true })
+    expect((await manager.get(persona.id)).personalLevelOnly).toBe(true)
+    await manager.syncUpsertPersona({ ...persona, chatLevel: null })
+    expect((await manager.get(persona.id)).personalLevelOnly).toBeUndefined()
+  })
+
   it('syncUpsertPersona 在角色未变时不重写 ROLE.md，在检测到本机外部编辑时保留磁盘文件并返回告警', async () => {
     const bot = await manager.create({
       name: 'Sync Bot',

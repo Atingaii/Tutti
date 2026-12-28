@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  botChatLevel,
   botChats,
   botDefaultChat,
   botRequestChatSession,
@@ -2741,13 +2742,83 @@ describe('BotManager chats', () => {
     const legacy = JSON.parse(await readFile(file, 'utf8'))
     delete legacy.coordination
     delete legacy.chatLevel
+    delete legacy.personalLevelOnly
     await writeFile(file, JSON.stringify(legacy))
     const restored = h.makeManager()
-    expect((await restored.get(bot.id)).coordination?.enabled).toBe(true)
+    const upgraded = await restored.get(bot.id)
+    expect(upgraded).toMatchObject({
+      chatLevel: 'full',
+      personalLevelOnly: true,
+      coordination: { enabled: true },
+    })
+    expect(restored.chatLevel(bot.id, chat.sessionId)).toBe('full')
+    expect(botChatLevel(upgraded, { kind: 'user', level: 'read' })).toBe('read')
+    expect(
+      botChatLevel(upgraded, {
+        kind: 'channel',
+        channel: {
+          channelKey: 'plugin:p1:tg',
+          chatId: 'private',
+          direct: true,
+        },
+      }),
+    ).toBe('commands')
+    expect(
+      botChatLevel(upgraded, {
+        kind: 'channel',
+        channel: {
+          channelKey: 'plugin:p1:tg',
+          chatId: 'group',
+        },
+      }),
+    ).toBe('read')
+    expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({
+      chatLevel: 'full',
+      personalLevelOnly: true,
+      updatedAt: legacy.updatedAt,
+    })
+    const { chatId } = await restored.newChat(bot.id)
+    const opened = await restored.sendChat({ botId: bot.id, chatId, text: 'After upgrade' })
+    expect(h.created.at(-1)?.level).toBe('full')
+    expect(h.createdInheritAgentModes.get(opened.sessionId)).toBe(false)
     expect(await restored.get(limited.id)).toMatchObject({
       chatLevel: 'read',
       coordination: { enabled: false },
     })
+    await restored.update(bot.id, { chatLevel: null, coordination: null })
+    await restored.dispose()
+    const reopened = await h.makeManager().get(bot.id)
+    expect(reopened.chatLevel).toBeUndefined()
+    expect(reopened.personalLevelOnly).toBeUndefined()
+    expect(reopened.coordination?.enabled).toBe(false)
+  })
+
+  it('only migrates old unconfigured owner profiles, never specialists or invalid levels', async () => {
+    const manager = h.makeManager()
+    const bot = await manager.create({ name: 'Chief', handle: 'chief', agentId: 'codex' })
+    await manager.dispose()
+    const file = path.join(tmpDir, 'bots', bot.id, 'bot.json')
+    const legacy = JSON.parse(await readFile(file, 'utf8'))
+    delete legacy.chatLevel
+    delete legacy.personalLevelOnly
+    delete legacy.createdBy
+    const storage = new BotStorage(tmpDir, () => {})
+    const read = async (props: object) => {
+      await writeFile(file, JSON.stringify({ ...legacy, ...props }))
+      return (await storage.loadAllBots())[0]!.bot
+    }
+    expect((await read({})).chatLevel).toBe('full')
+    for (const props of [
+      { specialistOf: 'bot-other' },
+      { createdBy: { kind: 'session', at: 1 } },
+      { createdBy: { kind: 'bot', at: 1 } },
+      { createdBy: { kind: 'unexpected' } },
+      { chatLevel: 'unknown' },
+      { chatLevel: null },
+    ]) {
+      expect((await read(props)).chatLevel).toBeUndefined()
+    }
+    expect((await read({ chatLevel: 'write' })).chatLevel).toBe('write')
   })
 
   it('passes inheritAgentMode only for unpinned personal chats and supports clearing bot.chatLevel via null', async () => {

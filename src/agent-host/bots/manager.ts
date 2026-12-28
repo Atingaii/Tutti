@@ -119,6 +119,7 @@ import {
   BOT_CHAT_TITLE_CHARS,
   BOT_MAX_CHATS,
   DEFAULT_BOT_GLOBAL_SETTINGS,
+  DEFAULT_PERSONAL_BOT_ACCESS,
   botChannelChat,
   botChatCeiling,
   botChatLevel,
@@ -2092,19 +2093,14 @@ export class BotManager {
       storedBots.filter((item) => item.legacyTopics).map((item) => item.bot.id),
     )
     if (this.disposed) return
-    // 将旧版强制设限的存量 Bot 一次性回写为 limitsVersion: 2（默认无限制），仅写 bot.json 不触碰 ROLE.md。
     for (const item of storedBots) {
-      if (!item.legacyLimits) continue
-      const current = this.bots.get(item.bot.id)
-      if (!current) continue
-      await this.writeBot(item.bot.id, () => this.storage.saveBotConfig(current)).catch(
-        (error: unknown) => {
-          this.deps.log(
-            'warn',
-            `Could not persist migrated limits for Bot ${item.bot.id}: ${String(error)}`,
-          )
-        },
-      )
+      if (!item.needsConfigUpgrade) continue
+      await this.persistBot(item.bot.id).catch((error: unknown) => {
+        this.deps.log(
+          'warn',
+          `Could not persist migrated defaults for Bot ${item.bot.id}: ${String(error)}`,
+        )
+      })
       if (this.disposed) return
     }
     if (this.disposed) return
@@ -6230,7 +6226,7 @@ export class BotManager {
       ...(draft.chatLevel && isBotGrantLevel(draft.chatLevel)
         ? { chatLevel: draft.chatLevel }
         : !specialist && createdBy.kind === 'user'
-          ? { chatLevel: 'full' as const, personalLevelOnly: true as const }
+          ? DEFAULT_PERSONAL_BOT_ACCESS
           : {}),
       ...(draft.showWorkInProjects === true ? { showWorkInProjects: true } : {}),
       ...(roleMarkdown ? { roleChangedAt: now } : {}),
@@ -6683,13 +6679,13 @@ export class BotManager {
         limits,
         updatedAt: now,
       }
-      if (item.chatLevel === 'full' && item.personalLevelOnly === true)
-        next.personalLevelOnly = true
-      else delete next.personalLevelOnly
-      if (item.chatLevel !== undefined && isBotGrantLevel(item.chatLevel)) {
-        next.chatLevel = item.chatLevel
-      } else if (item.chatLevel === undefined) {
-        delete next.chatLevel
+      // Older peers omit the level. Only an explicit choice can replace the local one.
+      if (item.chatLevel === null || isBotGrantLevel(item.chatLevel)) {
+        if (item.chatLevel === null) delete next.chatLevel
+        else next.chatLevel = item.chatLevel
+        if (item.chatLevel === 'full' && item.personalLevelOnly === true)
+          next.personalLevelOnly = true
+        else delete next.personalLevelOnly
       }
       if (item.notify !== undefined) {
         const notify = normalizeBotNotify(item.notify)
@@ -6810,7 +6806,11 @@ export class BotManager {
       mainSessionId: null,
       chats: [],
       coordination: { enabled: true },
-      ...(item.chatLevel && isBotGrantLevel(item.chatLevel) ? { chatLevel: item.chatLevel } : {}),
+      ...(item.chatLevel === undefined
+        ? DEFAULT_PERSONAL_BOT_ACCESS
+        : isBotGrantLevel(item.chatLevel)
+          ? { chatLevel: item.chatLevel }
+          : {}),
       ...(item.chatLevel === 'full' && item.personalLevelOnly === true
         ? { personalLevelOnly: true }
         : {}),

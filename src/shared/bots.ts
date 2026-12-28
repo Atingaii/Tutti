@@ -990,6 +990,9 @@ export interface BotChatStart {
 
 export const DEFAULT_BOT_CHAT_LEVEL: BotGrantLevel = 'commands'
 
+/** Owner-created Bots start at full access in Tutti, without raising a channel's level. */
+export const DEFAULT_PERSONAL_BOT_ACCESS = { chatLevel: 'full', personalLevelOnly: true } as const
+
 export function isBotChatKind(value: unknown): value is BotChatKind {
   return value === 'main' || value === 'user' || value === 'channel' || value === 'room'
 }

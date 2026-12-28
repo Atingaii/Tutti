@@ -118,7 +118,8 @@ export interface HostSyncBotPersonaItem {
   effort: string | null
   roleMarkdown: string
   limits: Bot['limits']
-  chatLevel?: Bot['chatLevel']
+  /** Missing on legacy peers, null when the owner wants to follow the agent. */
+  chatLevel?: Bot['chatLevel'] | null
   personalLevelOnly?: true
   notify?: Bot['notify']
   collab?: Bot['collab']

@@ -79,7 +79,9 @@ In the gallery, choose **New template** to write your own instructions or fill t
 
 In the sidebar, expand **Bots** under a computer to see its Bots. Tutti remembers this choice separately for each computer. The folded row shows running work, unread messages and requests for attention.
 
-New Bots start with full access in Tutti chats. In **Model and default permissions**, choose a lower level or follow the agent default. When adding a resource, check the level before saving. New projects, folders and computers default to full access, and new SSH grants allow commands. Existing grants and channel limits stay in effect.
+New chats with personal Bots in Tutti default to full access. On upgrade, existing personal Bots without a fixed level also get this default. Older versions stored **Follow agent default** and an unset level the same way. To keep following the agent, select it once more under **Model**. Restarts and sync will preserve that choice. Modes chosen for individual chats stay in effect.
+
+Check the level when adding resources. New projects, folders and computers default to full access, and new SSH grants allow commands. Upgrades keep existing grants and channel limits without adding resources.
 
 Open **Rooms → New room** to choose a host Bot and invite other Bots. Ask the host to split the work, for example “Ask the reviewer on the other computer to compare these logs and report back here.” You can also use `@` to address a member directly. Inviting a Bot alone never starts work. Room handoffs work independently of task review and specialist delegation. Both computers must allow handoffs and the recipient must accept them.
 
@@ -115,11 +117,13 @@ Pause, resume and take over apply to the selected task. Confirming takeover lets
 
 ### Confirm future work
 
-For a continuing responsibility, ask in the personal main chat. Try “Assign a specialist to review upgrade compatibility from now on. First compare these two logs.” With task coordination on, automatic delegation uses the Bot’s Codex model or the home computer’s Codex default. A usable Codex model is required. Custom limits and previous revocations are preserved. Choose **Ask each time** to review each assignment.
+For a continuing responsibility, ask in the personal main chat. Try “Assign a specialist to review upgrade compatibility from now on. First compare these two logs.” The Bot can create or reuse a specialist. Check **Model → Specialist delegation → Assigned roles** to see who took the role. Next time, try “Have the same compatibility specialist compare these two new logs.” For daily checks, also schedule a routine.
+
+With task coordination on, automatic delegation uses the Bot’s Codex model or the home computer’s Codex default. A usable Codex model is required. Custom limits and previous revocations are preserved. Choose **Ask each time** to review each assignment.
 
 - In **Memory**, edit, save or dismiss private suggestions. Only saved suggestions become long-term memories.
 - Ask the Bot to check once by a deadline or specify a schedule and reporting conditions. Check your quoted request and the scope on the confirmation card. Checks without changes can stay in the run history. Reschedule or disable them in **Routines**.
-- To limit automatic delegation, open **Model and default permissions → Specialist delegation**. Choose responsibility categories, source projects, a fixed Codex model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
+- To limit automatic delegation, open **Model → Specialist delegation**. Choose responsibility categories, source projects, a fixed Codex model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
 - Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Native read-only Codex can still read files outside the workspace. Check this before approving a specialist or a scheduled model check. Revoking a grant stops future assignments. Stop active work in task details.
 
 ## Marketplace and workflows

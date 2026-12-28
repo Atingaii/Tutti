@@ -664,6 +664,7 @@ describe('sync provider whitelist & sanitization', () => {
     if (exportedBot?.kind === 'bot_persona') {
       expect(exportedBot.avatar.kind).toBe('preset')
       expect(exportedBot.agentId).toBe('codex')
+      expect(exportedBot.chatLevel).toBeNull()
       expect(exportedBot.roleMarkdown).toBe('# Reviewer Persona')
     }
 

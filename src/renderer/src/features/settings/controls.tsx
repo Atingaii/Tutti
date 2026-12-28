@@ -59,11 +59,14 @@ export function SettingSwitch({
   checked,
   onChange,
   disabled,
+  pending,
 }: {
   label: string
   checked: boolean
   onChange: (checked: boolean) => void
   disabled?: boolean
+  /** Keep keyboard focus while a save is in flight. Native disabled would drop it. */
+  pending?: boolean
 }) {
   return (
     <>
@@ -74,8 +77,9 @@ export function SettingSwitch({
         aria-checked={checked}
         aria-label={label}
         disabled={disabled}
-        className="ui-ss-switch"
-        onClick={() => onChange(!checked)}
+        aria-disabled={pending || undefined}
+        className="ui-ss-switch aria-disabled:cursor-default aria-disabled:opacity-45"
+        onClick={pending ? undefined : () => onChange(!checked)}
       />
     </>
   )

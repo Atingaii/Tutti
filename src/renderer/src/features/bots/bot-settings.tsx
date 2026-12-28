@@ -1195,7 +1195,8 @@ function CoordinationSection({
           <SettingSwitch
             label={t('coordination.title')}
             checked={settings.enabled && !!bot.coordinationSupported}
-            disabled={unavailable || saving}
+            disabled={unavailable}
+            pending={saving}
             onChange={(enabled) => void change({ ...settings, enabled })}
           />
         </PlainRow>

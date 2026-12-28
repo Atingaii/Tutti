@@ -386,8 +386,11 @@ class KettuKeepAliveServiceTest {
             remote.start()
             withTimeout(10_000L) {
                 remote.connectionState.first { it is ConnectionState.Online }
+                // HostModel handles the channel message independently of the transport StateFlow.
+                hostModel.state.first { it.linkVisual == HostLinkVisual.Online }
             }
             assertEquals(HostLinkVisual.Online, hostModel.state.value.linkVisual)
+            assertEquals(1, connectionCount.get())
 
             // Active running session enables background keepalive on HostModel -> RemoteChannel.
             hostModel.setBackgroundKeepAlive(true)
@@ -398,6 +401,7 @@ class KettuKeepAliveServiceTest {
             withTimeout(10_000L) {
                 while (connectionCount.get() < 2) delay(15L)
                 secondConnectionPinged.await()
+                hostModel.state.first { it.linkVisual == HostLinkVisual.Online }
             }
             assertEquals(ConnectionState.Online, remote.connectionState.value)
             assertEquals(HostLinkVisual.Online, hostModel.state.value.linkVisual)

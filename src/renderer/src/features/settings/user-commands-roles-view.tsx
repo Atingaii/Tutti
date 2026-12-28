@@ -1,4 +1,4 @@
-// UI controls for Settings > Agents > Commands & Roles (D4).
+// Commands live under Agents. The template library lives under Bots and Rooms.
 
 import { loadKettuRoles } from '@renderer/stores/tutti-roles'
 import { type ReactNode, lazy, Suspense, useEffect, useState } from 'react'
@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { isWeb } from '@renderer/lib/platform'
 import { useHostScope } from '@renderer/stores/host-scope'
+import { useWebHostStore } from '@renderer/stores/web-host'
 import { BlockLine } from './rows'
 import { SetButton } from './controls'
 import { Skeleton } from '@renderer/components/ui/skeleton'
@@ -78,6 +79,7 @@ const RoleLibrary = lazy(() => import('./role-library'))
 export function RolesFolderControl({ text }: { text: ReactNode }) {
   const { t } = useTranslation(['settings', 'common'])
   const scope = useHostScope()
+  const primary = useWebHostStore((s) => s.host?.id ?? null)
   const data = scope.useMarketplaceStore((s) => s.commandsAndRoles)
   const error = scope.useMarketplaceStore((s) => s.commandsAndRolesError)
   const [expanded, setExpanded] = useState(false)
@@ -112,7 +114,12 @@ export function RolesFolderControl({ text }: { text: ReactNode }) {
         }
       >
         {retry}
-        <RoleLibrary text={text} key={scope.hostId ?? ''} data={data} />
+        <RoleLibrary
+          text={text}
+          key={JSON.stringify([primary, scope.hostId])}
+          primary={primary}
+          data={data}
+        />
       </Suspense>
     )
 

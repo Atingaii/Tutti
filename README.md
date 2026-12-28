@@ -79,6 +79,8 @@ In a Bot’s settings, open **Identity and instructions → Rooms** to see the r
 
 To reuse a Bot’s instructions, choose **Save as template** in its settings. Templates stay on the selected computer and are also available to sessions and workflows. You can copy a plugin’s read-only template to edit it.
 
+To return to a chat while editing a template, choose **Cancel → Keep draft**. Reopen **Bots & Rooms** on the same computer to continue. Drafts expire when you reload or close the window.
+
 ## Ask a Bot to check a delivery
 
 In a personal Bot’s **Tasks** tab, select **Task coordination** to go to the switch. It starts off for each Bot. If the option is unavailable, update the Bot’s home computer. After turning it on, type a limit from 0 to 10 for evidence requests or rework. You can also use the plus and minus buttons or the arrow keys. In the personal chat, try asking for two checks and a follow-up that needs both.

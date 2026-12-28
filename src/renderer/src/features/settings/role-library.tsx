@@ -17,7 +17,9 @@ import { errorMessage } from '@renderer/lib/host'
 import { isWeb } from '@renderer/lib/platform'
 import { loadKettuRoles } from '@renderer/stores/tutti-roles'
 import { useHostScope, type HostScope } from '@renderer/stores/host-scope'
-import { openBotEditor } from '@renderer/stores/view'
+import type { RoleTemplateDraft } from '@renderer/stores/marketplace'
+import { useWebHostStore } from '@renderer/stores/web-host'
+import { closeSettings, openBotEditor } from '@renderer/stores/view'
 import { ArrowDown01Icon, MoreHorizontalIcon } from '@hugeicons/core-free-icons'
 import { Icon } from '@renderer/components/affect/app-shell'
 import {
@@ -40,8 +42,16 @@ const blank: RoleDraft = {
   needs: { skills: [], mcp: [] },
   body: '',
 }
-type Editor = { kind: 'new' | 'edit' | 'copy' | 'bot'; initial: RoleDraft }
+type Editor = Pick<RoleTemplateDraft, 'kind' | 'initial'> & { kept?: RoleTemplateDraft }
 type Selection = Editor | { kind: 'delete'; role: MarketRoleItem }
+
+let nextDraftId = 0
+function forgetDraft(scope: HostScope, kept?: RoleTemplateDraft) {
+  if (!kept) return
+  scope.useMarketplaceStore.setState((s) => ({
+    roleDrafts: s.roleDrafts.filter((r) => r !== kept),
+  }))
+}
 
 function freeSlug(source: string, roles: MarketRoleItem[]) {
   const taken = new Set(
@@ -113,9 +123,11 @@ export function SaveBotTemplate({
 export default function RoleLibrary({
   data,
   text,
+  primary,
 }: {
   data: CommandsAndRolesResult
   text: ReactNode
+  primary: string | null
 }) {
   const { t } = useTranslation(['settings', 'common'])
   const scope = useHostScope()
@@ -124,6 +136,11 @@ export default function RoleLibrary({
   const [error, setError] = useState('')
   const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState('')
+  const drafts = scope.useMarketplaceStore((s) => s.roleDrafts).filter((d) => d.primary === primary)
+  const resume = (kept: RoleTemplateDraft) => {
+    setError('')
+    select({ kind: kept.kind, initial: kept.initial, kept })
+  }
   const start = (template?: Template) => {
     setError('')
     select({
@@ -141,6 +158,10 @@ export default function RoleLibrary({
   }
   async function open(role: MarketRoleItem, copy: boolean) {
     if (busy) return
+    const kept =
+      !copy &&
+      drafts.find((d) => d.kind === 'edit' && d.initial.slug === role.name.split(':').pop())
+    if (kept) return resume(kept)
     setError('')
     setBusy(true)
     try {
@@ -182,13 +203,14 @@ export default function RoleLibrary({
         })
       } else if (draft) {
         await scope.request('roles.save', draft)
+        if (item.kind !== 'delete') forgetDraft(scope, item.kept)
       } else return
       await refreshRoles(scope)
       toast(
         t(
           item.kind === 'delete'
             ? 'roles.toast.deleted'
-            : item.kind === 'edit'
+            : item.kind === 'edit' && draft?.version
               ? 'roles.toast.updated'
               : 'roles.toast.created',
         ),
@@ -198,6 +220,7 @@ export default function RoleLibrary({
       setExpanded(true)
     } catch (e) {
       setError(errorMessage(e))
+      if (item.kind === 'edit') void scope.useMarketplaceStore.getState().loadCommandsAndRoles()
     } finally {
       setBusy(false)
     }
@@ -243,6 +266,28 @@ export default function RoleLibrary({
           </DropdownMenuContent>
         </DropdownMenu>
       </BlockLine>
+      {drafts.length > 0 && (
+        <div className="grid min-w-0 gap-1 border-t border-border pt-2">
+          <p className="text-hint text-secondary">{t('roles.library.draftNote')}</p>
+          {drafts.map((d) => {
+            const title = d.value.title.trim() || d.value.slug || t('roles.editor.newTitle')
+            return (
+              <div key={d.id} className="flex min-w-0 items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-small" title={title}>
+                  {title}
+                </span>
+                <SetButton
+                  disabled={busy}
+                  aria-label={t('roles.library.resume', { title })}
+                  onClick={() => resume(d)}
+                >
+                  {t('roles.library.continue')}
+                </SetButton>
+              </div>
+            )
+          })}
+        </div>
+      )}
       {(data.roles.length > 5 || filter) && (
         <Input
           type="search"
@@ -422,19 +467,49 @@ function RoleEditor({
   save: (draft: RoleDraft) => void
 }) {
   const { t } = useTranslation(['settings', 'common'])
-  const { useSettingsStore, useAgentsStore } = useHostScope()
+  const scope = useHostScope()
+  const { useSettingsStore, useAgentsStore } = scope
   const agents = useAgentsStore((s) => s.byId)
   const order = useAgentsStore((s) => s.order)
   const installed = useSettingsStore((s) => s.settings.marketplace)
-  const [draft, set] = useState(editor.initial)
-  const [automaticId, setAutomaticId] = useState(editor.kind === 'new' && !editor.initial.title)
+  const [draft, set] = useState(editor.kept?.value ?? editor.initial)
+  const [automaticId, setAutomaticId] = useState(
+    editor.kept?.automaticId ?? (editor.kind === 'new' && !editor.initial.title),
+  )
   const [discard, confirm] = useState(false)
   const [query, filter] = useState('')
   const editing = editor.kind === 'edit'
+  const replaced =
+    editing &&
+    !roles.some(
+      (r) =>
+        r.origin === 'user' &&
+        r.name.split(':').pop() === editor.initial.slug &&
+        r.version === editor.initial.version,
+    )
+  const copyId = replaced
+    ? freeSlug(editor.initial.slug.slice(0, 48).replace(/[._-]+$/, '') + '-copy', roles)
+    : null
   const changed = JSON.stringify(editor.initial) !== JSON.stringify(draft)
+  const keep = () => {
+    const kept: RoleTemplateDraft = {
+      id: editor.kept?.id ?? ++nextDraftId,
+      primary: useWebHostStore.getState().host?.id ?? null,
+      kind: editor.kind,
+      initial: editor.initial,
+      value: draft,
+      automaticId,
+    }
+    scope.useMarketplaceStore.setState((s) => ({
+      roleDrafts: [kept, ...s.roleDrafts.filter((d) => d !== editor.kept)],
+    }))
+    close()
+    closeSettings()
+    toast(t('roles.library.kept'), undefined, { tone: 'info' })
+  }
   const leave = () => {
     if (!busy) {
-      if (changed) confirm(true)
+      if (changed || editor.kept) confirm(true)
       else close()
     }
   }
@@ -535,7 +610,7 @@ function RoleEditor({
                   {t('roles.editor.slugLabel')}
                   <Input
                     maxLength={64}
-                    value={draft.slug}
+                    value={copyId ?? draft.slug}
                     disabled={editing}
                     title={editing ? t('roles.library.locked') : undefined}
                     aria-invalid={invalid || taken}
@@ -652,6 +727,11 @@ function RoleEditor({
             </details>
           </fieldset>
         </div>
+        {copyId && (
+          <p role="status" className="text-small text-secondary wrap-anywhere">
+            {t('roles.library.replaced', { slug: copyId })}
+          </p>
+        )}
         {(invalid || taken) && (
           <p role="alert" className="text-small text-danger">
             {t(
@@ -671,28 +751,42 @@ function RoleEditor({
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
           {discard ? (
             <>
-              <p role="alert" className="mr-auto text-small">
+              <p role="alert" className="basis-full text-small">
                 {t('roles.library.discard')}
               </p>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  forgetDraft(scope, editor.kept)
+                  close()
+                }}
+              >
+                {t('roles.library.abandon')}
+              </Button>
               <Button variant="outline" onClick={() => confirm(false)}>
                 {t('roles.library.continue')}
               </Button>
-              <Button variant="destructive" onClick={close}>
-                {t('roles.library.abandon')}
-              </Button>
+              <Button onClick={keep}>{t('roles.library.keep')}</Button>
             </>
           ) : (
             <>
               <Button disabled={busy} variant="outline" onClick={leave}>
                 {t('common:actions.cancel')}
               </Button>
-              <Button disabled={disabled} onClick={() => save(draft)}>
+              <Button
+                disabled={disabled}
+                onClick={() =>
+                  save(copyId ? { ...draft, slug: copyId, version: undefined } : draft)
+                }
+              >
                 {t(
                   busy
                     ? 'roles.editor.saving'
-                    : editor.kind === 'copy'
-                      ? 'roles.library.saveCopy'
-                      : 'roles.editor.save',
+                    : copyId
+                      ? 'roles.library.saveNew'
+                      : editor.kind === 'copy'
+                        ? 'roles.library.saveCopy'
+                        : 'roles.editor.save',
                 )}
               </Button>
             </>

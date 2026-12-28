@@ -4,7 +4,7 @@ import type { SkillTerminalRow } from '@shared/skill-terminal'
 import type { McpToolChanges } from '@shared/mcp-insight'
 import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import type { TuttiApi } from '@shared/ipc'
-import type { HostEvent } from '@shared/agent-host'
+import type { HostEvent, RoleDraft } from '@shared/agent-host'
 import type { AgentId } from '@shared/thread'
 import type { InstalledTuttiPlugin, PluginPlan } from '@shared/plugins'
 import {
@@ -127,6 +127,16 @@ export interface ConnectFlow {
 
 export type ConnectionEvent = Extract<HostEvent, { type: 'market.connectionChanged' }>
 
+/** Only in this window. A browser can change its primary computer without reloading. */
+export interface RoleTemplateDraft {
+  id: number
+  primary: string | null
+  kind: 'new' | 'edit' | 'copy' | 'bot'
+  initial: RoleDraft
+  value: RoleDraft
+  automaticId: boolean
+}
+
 export interface MarketplaceStore {
   discovery: McpDiscovery | null
   discoveryError: boolean
@@ -181,6 +191,7 @@ export interface MarketplaceStore {
   commandsAndRoles: CommandsAndRolesResult | null
   commandsAndRolesError: string | null
   commandsAndRolesLoading: boolean
+  roleDrafts: RoleTemplateDraft[]
   /** Full metadata and content for built-in `kettu-*` skills. */
   builtinSkills: BuiltinSkillInfo[] | null
   /** The Tutti Marketplace's directory, by `communityScopeKey`; a scope is absent until read. */
@@ -505,6 +516,7 @@ export function createMarketplaceStore(
     commandsAndRoles: null,
     commandsAndRolesError: null,
     commandsAndRolesLoading: false,
+    roleDrafts: [],
     builtinSkills: null,
     communityPages: {},
     communityListings: {},

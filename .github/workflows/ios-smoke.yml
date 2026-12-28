@@ -62,19 +62,60 @@ jobs:
         run: |
           set -euo pipefail
           mkdir screenshots
+          # A running process can still be showing the blank launch screen.
+          # Sample the app body without the status bar or home indicator.
+          cat > "$RUNNER_TEMP/frame.swift" <<'SWIFT'
+          import AppKit
+
+          let args = CommandLine.arguments
+          let data = try Data(contentsOf: URL(fileURLWithPath: args[1]))
+          guard let frame = NSBitmapImageRep(data: data) else { exit(2) }
+          var light = 0, dark = 0, samples = 0
+          for y in 10..<90 {
+            for x in 5..<95 {
+              let pixel = frame.colorAt(x: x * frame.pixelsWide / 100, y: y * frame.pixelsHigh / 100)
+              guard let color = pixel?.usingColorSpace(.sRGB) else { exit(2) }
+              let tone = (color.redComponent + color.greenComponent + color.blueComponent) / 3
+              if tone > 0.75 { light += 1 }
+              if tone < 0.32 { dark += 1 }
+              samples += 1
+            }
+          }
+          print("Body samples: \(light) light, \(dark) dark")
+          let (background, foreground) = args[2] == "light" ? (light, dark) : (dark, light)
+          guard background > samples / 2, foreground >= 10 else { exit(1) }
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/frame.swift" -o "$RUNNER_TEMP/frame"
           for device in "$PHONE" "$TABLET"; do
             xcrun simctl bootstatus "$device" -b
+            trap 'xcrun simctl shutdown "$device" || true' EXIT
             xcrun simctl install "$device" "$RUNNER_TEMP/ios/Build/Products/Release-iphonesimulator/Kettu.app"
             if [[ "$device" = "$PHONE" ]]; then name=iphone; lang=zh-Hans; else name=ipad; lang=en; fi
             pid=$(xcrun simctl launch "$device" cn.sparkon.tutti.ios -AppleLanguages "($lang)" | awk '/cn.sparkon.tutti.ios:/ {print $NF}')
             [[ "$pid" =~ ^[0-9]+$ ]]
             for style in light dark; do
               xcrun simctl ui "$device" appearance "$style"
-              sleep 6
-              kill -0 "$pid"
-              xcrun simctl io "$device" screenshot "screenshots/$name-$style.png"
+              frame="screenshots/$name-$style.png"
+              deadline=$((SECONDS + 60))
+              while true; do
+                sleep 3
+                kill -0 "$pid"
+                xcrun simctl io "$device" screenshot "$RUNNER_TEMP/current.png"
+                mv "$RUNNER_TEMP/current.png" "$frame"
+                if "$RUNNER_TEMP/frame" "$frame" "$style"; then
+                  kill -0 "$pid"
+                  break
+                else
+                  status=$?
+                  if [[ $status != 1 || $SECONDS -ge $deadline ]]; then
+                    echo "::error::$name did not render its $style appearance"
+                    exit "$status"
+                  fi
+                fi
+              done
             done
             xcrun simctl shutdown "$device"
+            trap - EXIT
           done
       - uses: actions/upload-artifact@v7
         if: always()

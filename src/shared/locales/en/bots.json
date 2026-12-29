@@ -1715,6 +1715,7 @@
   },
   "panel": {
     "tasks": "Tasks",
+    "items": "Items",
     "memory": "Memory",
     "files": "Files",
     "space": "Workspace",

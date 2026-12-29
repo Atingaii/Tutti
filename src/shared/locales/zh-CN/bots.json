@@ -1707,6 +1707,7 @@
   },
   "panel": {
     "tasks": "任务",
+    "items": "事项",
     "memory": "记忆",
     "files": "文件",
     "space": "工作区",

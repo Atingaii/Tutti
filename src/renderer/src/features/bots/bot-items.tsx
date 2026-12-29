@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Add01Icon,
+  Archive01Icon,
+  Search01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
   PencilEdit01Icon,
@@ -148,10 +151,7 @@ export default function BotItems({
   const unavailable = result?.unavailable || (item && !visible(item))
   const list = result?.items.filter(visible) ?? []
   return (
-    <div
-      className="mt-1 grid min-w-0 gap-3 rounded-xl border border-subtle bg-card p-3 text-control wrap-anywhere"
-      aria-busy={busy}
-    >
+    <div className="grid min-w-0 gap-3 pt-1 text-control wrap-anywhere" aria-busy={busy}>
       {!enabled && <p className="text-secondary">{t('items.disabled')}</p>}
       {busy && (result ? <Spinner /> : <Skeleton className="h-16" />)}
       {(error || unavailable) && (
@@ -171,50 +171,52 @@ export default function BotItems({
         <div className="grid min-w-0 gap-3" inert={busy}>
           {item ? (
             <>
-              <div className="flex min-w-0 flex-wrap items-center gap-1 border-b border-subtle pb-2">
-                {!initialId && (
+              <div className="grid min-w-0 gap-2 border-b border-subtle pb-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-1">
+                  {!initialId && (
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={t('items.back')}
+                      title={t('items.back')}
+                      onClick={() => void run(page)}
+                    >
+                      <Glyph icon={ArrowLeft01Icon} size={14} />
+                    </Button>
+                  )}
+                  <span className="mr-auto text-small text-secondary">
+                    {t('review.revision', { revision: item.revision })}
+                  </span>
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={t('items.back')}
-                    title={t('items.back')}
-                    onClick={() => void run(page)}
+                    aria-label={t('items.reload')}
+                    title={t('items.reload')}
+                    onClick={() => void run(openItem(item.id, item.archived ? 'detail' : autoRead))}
                   >
-                    <Glyph icon={ArrowLeft01Icon} size={14} />
+                    <Glyph icon={RefreshIcon} size={14} />
                   </Button>
-                )}
+                  {enabled && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() =>
+                        void run({
+                          kind: item.archived ? 'restore' : 'archive',
+                          itemId: item.id,
+                          revision: item.revision,
+                        })
+                      }
+                    >
+                      {item.archived ? t('items.restore') : t('items.archive')}
+                    </Button>
+                  )}
+                </div>
                 <ItemHeading
                   key={`${item.id}:${item.revision}`}
                   item={item}
                   rename={enabled && !item.archived ? run : undefined}
                 />
-                <span className="text-small text-secondary">
-                  {t('review.revision', { revision: item.revision })}
-                </span>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={t('items.reload')}
-                  title={t('items.reload')}
-                  onClick={() => void run(openItem(item.id, item.archived ? 'detail' : autoRead))}
-                >
-                  <Glyph icon={RefreshIcon} size={14} />
-                </Button>
-                {enabled && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() =>
-                      void run({
-                        kind: item.archived ? 'restore' : 'archive',
-                        itemId: item.id,
-                        revision: item.revision,
-                      })
-                    }
-                  >
-                    {item.archived ? t('items.restore') : t('items.archive')}
-                  </Button>
-                )}
               </div>
               {result.brief && !result.briefChanges && (
                 <p className="border-s-2 border-primary ps-3 font-medium">{t('items.changed')}</p>
@@ -240,49 +242,71 @@ export default function BotItems({
             </>
           ) : (
             <>
+              <div className="flex min-w-0 items-center gap-1">
+                <h3 className="mr-auto min-w-0 font-semibold">
+                  {page.archived ? t('items.archived') : t('items.title')}
+                </h3>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-pressed={!!page.archived}
+                  aria-label={t('items.archived')}
+                  title={t('items.archived')}
+                  onClick={() => {
+                    setCreating(false)
+                    search(!page.archived)
+                  }}
+                >
+                  <Glyph icon={Archive01Icon} size={16} />
+                </Button>
+                {enabled && chats.length > 0 && !page.archived && (
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    aria-expanded={creating}
+                    onClick={() => setCreating(!creating)}
+                  >
+                    <Glyph icon={Add01Icon} size={14} />
+                    {t('items.new')}
+                  </Button>
+                )}
+              </div>
               <form
-                className="flex flex-wrap items-center gap-2"
+                className="grid min-w-0 gap-2"
                 onSubmit={(event) => {
                   event.preventDefault()
                   search()
                 }}
               >
-                <Input
-                  className="w-auto min-w-32 flex-auto"
-                  type="search"
-                  aria-label={t('items.search')}
-                  placeholder={t('items.search')}
-                  value={query}
-                  maxLength={500}
-                  onChange={(event) => {
-                    setQuery(event.target.value)
-                    if (!event.target.value.trim()) {
-                      setSince('')
-                      setSessionId('')
-                    }
-                  }}
-                />
-                <Button type="submit" size="sm" variant="outline">
-                  {t('items.find')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  aria-pressed={!!page.archived}
-                  onClick={() => search(!page.archived)}
-                >
-                  {t('items.archived')}
-                </Button>
-                {enabled && chats.length > 0 && !page.archived && (
+                <div className="relative flex min-w-0 items-center">
+                  <Input
+                    className="min-w-0 flex-1 pr-9"
+                    type="search"
+                    aria-label={t('items.search')}
+                    placeholder={t('items.search')}
+                    value={query}
+                    maxLength={500}
+                    onChange={(event) => {
+                      setQuery(event.target.value)
+                      if (!event.target.value.trim()) {
+                        setSince('')
+                        setSessionId('')
+                        if (page.kind === 'search')
+                          void run({ kind: 'list', archived: page.archived })
+                      }
+                    }}
+                  />
                   <Button
-                    size="sm"
-                    variant="secondary"
-                    aria-expanded={creating}
-                    onClick={() => setCreating(!creating)}
+                    type="submit"
+                    size="icon-xs"
+                    variant="ghost"
+                    className="absolute right-1 text-secondary"
+                    aria-label={t('items.find')}
+                    title={t('items.find')}
                   >
-                    {t('items.new')}
+                    <Glyph icon={Search01Icon} size={16} />
                   </Button>
-                )}
+                </div>
                 {query.trim() && (
                   <details className="w-full text-small text-secondary">
                     <summary className="cursor-pointer focus-ring">{t('items.filters')}</summary>
@@ -350,18 +374,25 @@ export default function BotItems({
                     <li key={entry.id} className="min-w-0">
                       <button
                         type="button"
-                        className="flex w-full flex-wrap items-center gap-2 rounded-md p-2 text-left focus-ring hover:bg-accent"
+                        className="group flex w-full min-w-0 items-center gap-3 rounded-lg px-2 py-2.5 text-left focus-ring hover:bg-hover"
                         onClick={() =>
                           void run(openItem(entry.id, entry.archived ? 'detail' : selection))
                         }
                       >
-                        <span className="min-w-0 flex-auto truncate font-medium">
-                          {entry.title}
+                        <span className="grid min-w-0 flex-1 gap-1">
+                          <span className="line-clamp-2 font-medium">{entry.title}</span>
+                          <span className="text-small text-secondary">
+                            {entry.requestIds.length > 0 && (
+                              <>{t('items.tasks', { total: entry.requestIds.length })} · </>
+                            )}
+                            {monthDayTime(entry.updatedAt)}
+                          </span>
                         </span>
-                        <span className="text-small text-secondary">
-                          {t('items.tasks', { total: entry.requestIds.length })} ·{' '}
-                          {monthDayTime(entry.updatedAt)}
-                        </span>
+                        <Glyph
+                          icon={ArrowRight01Icon}
+                          size={14}
+                          className="shrink-0 text-tertiary group-hover:text-primary"
+                        />
                       </button>
                     </li>
                   ))}
@@ -429,8 +460,8 @@ function ItemHeading({ item, rename }: { item: BotItem; rename?: Run }) {
     )
   }
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1">
-      <h3 className="line-clamp-2 min-w-0 font-semibold" title={item.title}>
+    <div className="flex min-w-0 items-start gap-2">
+      <h3 className="min-w-0 font-semibold text-body" title={item.title}>
         {item.title}
       </h3>
       {rename && (

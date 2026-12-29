@@ -60,7 +60,7 @@ import {
   type BotWorkspaceEntry,
 } from '@shared/bots'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
-import { SegmentedControl } from '@renderer/components/affect/segmented-control'
+import { SegmentedControl, type SegmentOption } from '@renderer/components/affect/segmented-control'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -84,7 +84,6 @@ import { cn } from '@renderer/lib/utils'
 import { agentName } from '@renderer/stores/agents'
 import {
   closeBotMemoryDoc,
-  openBotCoordinationSettings,
   setBotPanelView,
   setBotRecord,
   takeBotFileFocus,
@@ -104,7 +103,7 @@ import { useTasksStore } from '@renderer/stores/tasks'
 import { openBotManage, openSession, openTask } from '@renderer/stores/view'
 import { CancelTaskDialog } from '@renderer/features/tasks/task-menu'
 import { BotAvatar } from './bot-avatar'
-import { BotItemDisclosure } from './bot-item-disclosure'
+import { BotItemPanel } from './bot-item-disclosure'
 import { useBotLastSync } from './bot-last-sync'
 import { useBotChannels, usePersonalBotChat } from './bot-page-model'
 import { RoomWork } from './room-controls'
@@ -207,7 +206,7 @@ function firstRoleSentence(role: string | null | undefined): string {
 
 /**
  * The Bot's own profile column on the right side of the Bot page:
- * identity header (collapsing to a single line on scroll), Tasks / Memory / Files switcher,
+ * identity header (collapsing to a single line on scroll), Tasks / Items / Memory / Files switcher,
  * grouped items, in-column task detail and file preview, and contextual footer.
  */
 export function BotProfileColumn({
@@ -228,8 +227,10 @@ export function BotProfileColumn({
   onClose: () => void
 }) {
   const { t } = useTranslation('bots')
-  const view = useBotPanelStore((s) => (room ? 'tasks' : (s.view[bot.id] ?? 'tasks')))
   const personal = usePersonalBotChat(bot.id)
+  const showItems = !room && personal && !!bot.coordination
+  const selected = useBotPanelStore((s) => s.view[bot.id] ?? 'tasks')
+  const view = room || (selected === 'items' && !showItems) ? 'tasks' : selected
   const focus = useBotPanelStore((s) => (s.focus?.botId === bot.id ? s.focus : null))
   const [tasksPage, setTasksPage] = useState<TasksPage>(() => focusPage(focus) ?? { kind: 'list' })
   const [seenFocus, setSeenFocus] = useState(focus)
@@ -477,6 +478,25 @@ export function BotProfileColumn({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [sheetOpen])
 
+  // The four-tab layout keeps the two work views distinguishable even on a narrow panel.
+  const tab = (
+    value: BotPanelView,
+    label: string,
+    icon: ReactNode,
+    count = 0,
+  ): SegmentOption<BotPanelView> => ({
+    value,
+    label: showItems || !iconsOnly ? label : undefined,
+    ariaLabel: label,
+    icon: showItems ? undefined : icon,
+    count: count > 0 ? count : undefined,
+  })
+  const tabs = [tab('tasks', t('panel.tasks'), <Glyph icon={Task01Icon} size={16} />, waitingTasks)]
+  if (showItems) tabs.push({ value: 'items', label: t('panel.items'), ariaLabel: t('items.title') })
+  tabs.push(
+    tab('memory', t('panel.memory'), <Glyph icon={Idea01Icon} size={16} />, waitingMemory),
+    tab('space', t('panel.files'), <Glyph icon={Folder01Icon} size={16} />),
+  )
   const tasksFoot = offlineHost ? null : (
     <div className="kbp-foot-v">
       <span className="truncate">
@@ -637,7 +657,13 @@ export function BotProfileColumn({
                 {roleLine && <div className="kbp-id__role">{roleLine}</div>}
               </div>
 
-              <div className={cn('kbp-seg', isScrolled && 'kbp-seg--sticky')}>
+              <div
+                className={cn(
+                  'kbp-seg',
+                  showItems && 'kbp-seg--with-items',
+                  isScrolled && 'kbp-seg--sticky',
+                )}
+              >
                 <SegmentedControl
                   variant="tray"
                   size="lg"
@@ -646,68 +672,28 @@ export function BotProfileColumn({
                   aria-label={bot.name}
                   value={view}
                   onChange={handleViewChange}
-                  options={[
-                    {
-                      value: 'tasks',
-                      icon: <Glyph icon={Task01Icon} size={16} />,
-                      label: iconsOnly ? undefined : t('panel.tasks'),
-                      ariaLabel: iconsOnly ? t('panel.tasks') : undefined,
-                      count: waitingTasks > 0 ? waitingTasks : undefined,
-                    },
-                    {
-                      value: 'memory',
-                      icon: <Glyph icon={Idea01Icon} size={16} />,
-                      label: iconsOnly ? undefined : t('panel.memory'),
-                      ariaLabel: iconsOnly ? t('panel.memory') : undefined,
-                      count: waitingMemory > 0 ? waitingMemory : undefined,
-                    },
-                    {
-                      value: 'space',
-                      icon: <Glyph icon={Folder01Icon} size={16} />,
-                      label: iconsOnly ? undefined : t('panel.files'),
-                      ariaLabel: iconsOnly ? t('panel.files') : undefined,
-                    },
-                  ]}
+                  options={tabs}
                 />
               </div>
 
               <div className="kbp-body-inner">
-                {view === 'tasks' && personal && bot.coordinationSupported && !offlineHost && (
-                  <button
-                    type="button"
-                    data-bot-coordination-entry=""
-                    className="focus-ring flex min-h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-small text-secondary hover:bg-hover hover:text-primary"
-                    onClick={() => openBotCoordinationSettings(bot.id)}
-                  >
-                    <span>{t('coordination.title')}</span>
-                    <span className="flex shrink-0 items-center gap-1 text-tertiary">
-                      <span>
-                        {t(bot.coordination?.enabled ? 'coordination.on' : 'coordination.off')}
-                      </span>
-                      <Glyph icon={ArrowRight01Icon} size={12} />
-                    </span>
-                  </button>
-                )}
                 {view === 'tasks' ? (
-                  <>
-                    {personal && bot.coordination?.enabled && (
-                      <BotItemDisclosure bot={bot} offline={!!offlineHost} />
-                    )}
-                    <TaskGroups
-                      bot={bot}
-                      digest={personal && bot.coordination?.enabled === true}
-                      lists={lists}
-                      needsYou={needsYou}
-                      notDoneCount={visibleNotDone.length}
-                      extras={extras}
-                      now={now}
-                      offline={offlineHost}
-                      todayOpen={todayOpen}
-                      onToggleToday={() => setTodayOpen((prev) => !prev)}
-                      onOpen={(id) => setTasksPage({ kind: 'task', id })}
-                      actions={actions}
-                    />
-                  </>
+                  <TaskGroups
+                    bot={bot}
+                    digest={personal && bot.coordination?.enabled === true}
+                    lists={lists}
+                    needsYou={needsYou}
+                    notDoneCount={visibleNotDone.length}
+                    extras={extras}
+                    now={now}
+                    offline={offlineHost}
+                    todayOpen={todayOpen}
+                    onToggleToday={() => setTodayOpen((prev) => !prev)}
+                    onOpen={(id) => setTasksPage({ kind: 'task', id })}
+                    actions={actions}
+                  />
+                ) : view === 'items' ? (
+                  <BotItemPanel bot={bot} offline={!!offlineHost} />
                 ) : view === 'memory' ? (
                   <BotMemorySection bot={bot} proposals={proposals ?? []} />
                 ) : (
@@ -751,7 +737,7 @@ export function BotProfileColumn({
             />
           )}
 
-          {view === 'tasks' ? (
+          {view === 'tasks' || view === 'items' ? (
             tasksFoot
           ) : view === 'memory' ? (
             <BotMemoryFooter botName={bot.name} count={bot.memoryCount} />

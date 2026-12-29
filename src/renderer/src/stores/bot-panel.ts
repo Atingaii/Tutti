@@ -25,14 +25,14 @@ import {
 // Per-Bot right column state (open/closed, section, width), plus transient task focus, work record,
 // and the 720px memory document editor.
 
-export type BotPanelView = 'tasks' | 'memory' | 'space'
+export type BotPanelView = 'tasks' | 'items' | 'memory' | 'space'
 
 /** Target for the full-sheet memory document editor (create or edit a Bot memory). */
 export type BotMemoryDocTarget =
   | { botId: string; mode: 'create'; from: 'chat' | 'settings' }
   | { botId: string; mode: 'edit'; entryId: string; from: 'chat' | 'settings' }
 
-const VIEWS: readonly BotPanelView[] = ['tasks', 'memory', 'space']
+const VIEWS: readonly BotPanelView[] = ['tasks', 'items', 'memory', 'space']
 
 /** Default Bot column width in px when no per-Bot width is stored. */
 export const DEFAULT_BOT_PANEL_WIDTH = 400

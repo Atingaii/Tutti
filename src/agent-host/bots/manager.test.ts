@@ -5545,103 +5545,124 @@ describe('Bot acceptance and execution order', () => {
 })
 
 describe('bound Routine ledger', () => {
-  it('commits the scheduler result once when an idle session arrives first', async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-run-'))
-    const h = createHarness(dir)
-    try {
-      const events: string[] = []
-      const manager = h.makeManager({
-        emit: (event) => {
-          if (event.type === 'bot.request') events.push(event.request.status)
-        },
-      })
-      const bot = await manager.create({
-        name: 'Ops',
-        handle: 'ops',
-        agentId: 'codex',
-        roleMarkdown: '# Ops',
-        grants: [],
-      })
-      const routine: Routine = {
-        id: 'r-0123456789ab',
-        name: 'Check',
-        prompt: 'Collect the results',
-        botId: bot.id,
-        agentId: 'codex',
-        projectPath: null,
-        options: [],
-        trigger: {
-          kind: 'schedule',
-          schedule: { kind: 'weekly', days: [5], time: '09:00', timeZone: 'UTC' },
-        },
-        scope: { level: 'read', web: false },
-        allowSubsessions: true,
-        reportMode: 'never',
-        timeLimitMinutes: 15,
-        keptRunSessions: 100,
-        enabled: true,
-        createdAt: 1,
-        updatedAt: 1,
-        checkedThrough: 1,
+  it.each(['never', 'always'] as const)(
+    'commits the scheduler result once with report mode %s when an idle session arrives first',
+    async (reportMode) => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-bot-run-'))
+      const h = createHarness(dir)
+      try {
+        const events: string[] = []
+        const manager = h.makeManager({
+          emit: (event) => {
+            if (event.type === 'bot.request') events.push(event.request.status)
+          },
+        })
+        const bot = await manager.create({
+          name: 'Ops',
+          handle: 'ops',
+          agentId: 'codex',
+          roleMarkdown: '# Ops',
+          grants: [],
+        })
+        const main = await manager.ensureMainSession(bot.id)
+        const routine: Routine = {
+          id: 'r-0123456789ab',
+          name: 'Check',
+          prompt: 'Collect the results',
+          botId: bot.id,
+          agentId: 'codex',
+          projectPath: null,
+          options: [],
+          trigger: {
+            kind: 'schedule',
+            schedule: { kind: 'weekly', days: [5], time: '09:00', timeZone: 'UTC' },
+          },
+          scope: { level: 'read', web: false },
+          allowSubsessions: true,
+          reportMode,
+          timeLimitMinutes: 15,
+          keptRunSessions: 100,
+          enabled: true,
+          createdAt: 1,
+          updatedAt: 1,
+          checkedThrough: 1,
+        }
+        const sessionId = 'scheduled-session'
+        const run: RoutineRun = {
+          id: 'run-aaaaaaaaaaaa',
+          routineId: routine.id,
+          trigger: 'schedule',
+          scheduledFor: 2,
+          count: 1,
+          status: 'running',
+          reason: null,
+          sessionId,
+          startedAt: 2,
+          endedAt: null,
+          workingMs: 1,
+          stopReason: null,
+          error: null,
+          output: null,
+          usage: null,
+          changedFiles: [],
+          seen: false,
+        }
+        await manager.recordRoutineRun({
+          botId: bot.id,
+          routine,
+          run,
+          sessionId,
+          projectPath: dir,
+          agentId: routine.agentId,
+          scope: routine.scope,
+        })
+        const running = {
+          sessionId,
+          origin: 'routine',
+          status: 'running',
+          archivedAt: null,
+          permissionCount: 0,
+        } as const
+        await manager.onLocalSessionUpdate(running)
+        expect(await manager.workOf(bot.id)).toMatchObject([
+          { sessionId, archivedAt: null, status: 'running' },
+        ])
+        const idle = {
+          ...running,
+          status: 'ready',
+          permissionCount: 0,
+          lastTurnEndedAt: 3,
+          lastTurnReason: 'end_turn',
+        } as const
+        await manager.onLocalSessionUpdate(idle)
+        expect(events).toEqual(['running'])
+        const end: RoutineRun = {
+          ...run,
+          status: 'succeeded',
+          stopReason: 'end_turn',
+          output: 'Combined',
+          endedAt: 4,
+        }
+        await manager.notifyRoutineRunEnded(bot.id, routine, end)
+        await manager.onLocalSessionUpdate(idle)
+        await manager.notifyRoutineRunEnded(bot.id, routine, end)
+        expect(events).toEqual(['running', 'delivered'])
+        expect(await manager.workOf(bot.id)).toMatchObject([
+          { status: 'delivered', archivedAt: null, summary: 'Combined', endedAt: 4 },
+        ])
+        expect(h.bridge.readLatestReply).not.toHaveBeenCalled()
+        const reports = () =>
+          h.sentMessages.filter((m) => m.sessionId === main && m.text.includes('Combined'))
+        if (reportMode === 'always') await vi.waitFor(() => expect(reports()).toHaveLength(1))
+        else expect(reports()).toHaveLength(0)
+        await manager.onLocalSessionUpdate(idle)
+        expect((await manager.workOf(bot.id))[0].archivedAt).toBeNull()
+      } finally {
+        await h.disposeAll()
+        await rm(dir, { recursive: true, force: true })
       }
-      const sessionId = 'scheduled-session'
-      const run: RoutineRun = {
-        id: 'run-aaaaaaaaaaaa',
-        routineId: routine.id,
-        trigger: 'schedule',
-        scheduledFor: 2,
-        count: 1,
-        status: 'running',
-        reason: null,
-        sessionId,
-        startedAt: 2,
-        endedAt: null,
-        workingMs: 1,
-        stopReason: null,
-        error: null,
-        output: null,
-        usage: null,
-        changedFiles: [],
-        seen: false,
-      }
-      await manager.recordRoutineRun({
-        botId: bot.id,
-        routine,
-        run,
-        sessionId,
-        projectPath: dir,
-        agentId: routine.agentId,
-        scope: routine.scope,
-      })
-      const idle = {
-        sessionId,
-        status: 'ready',
-        permissionCount: 0,
-        lastTurnEndedAt: 3,
-        lastTurnReason: 'end_turn',
-      } as const
-      await manager.onLocalSessionUpdate(idle)
-      expect(events).toEqual(['running'])
-      const end: RoutineRun = {
-        ...run,
-        status: 'succeeded',
-        stopReason: 'end_turn',
-        output: 'Combined',
-        endedAt: 4,
-      }
-      await manager.notifyRoutineRunEnded(bot.id, routine, end)
-      await manager.onLocalSessionUpdate(idle)
-      await manager.notifyRoutineRunEnded(bot.id, routine, end)
-      expect(events).toEqual(['running', 'delivered'])
-      expect(await manager.workOf(bot.id)).toMatchObject([
-        { status: 'delivered', summary: 'Combined', endedAt: 4 },
-      ])
-      expect(h.bridge.readLatestReply).not.toHaveBeenCalled()
-    } finally {
-      await h.disposeAll()
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
+    },
+  )
 })
 
 describe('personal Routine binding', () => {

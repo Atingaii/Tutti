@@ -361,6 +361,7 @@ export function needKey(need: TaskNeed): string {
   switch (need.kind) {
     case 'person':
     case 'review':
+    case 'continue':
     case 'asking':
     case 'stuck':
       return `${need.kind}:${need.roundId}`

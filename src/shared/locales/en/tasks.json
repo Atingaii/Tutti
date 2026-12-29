@@ -162,6 +162,8 @@
     "notePlaceholder": "A note with your answer (optional)"
   },
   "asking": {
+    "continueTitle": "Continue {{step}}",
+    "continueBody": "Reply in the step conversation to continue or confirm the result.",
     "title": "{{agent}} in {{step}} is asking you",
     "body": "Its session waits for a permission or an answer.",
     "open": "Open session",

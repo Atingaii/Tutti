@@ -652,7 +652,7 @@ export type TaskNeed =
   | { kind: 'person'; stepId: string; roundId: string }
   | { kind: 'review'; stepId: string; roundId: string }
   | {
-      kind: 'asking'
+      kind: 'asking' | 'continue'
       stepId: string
       roundId: string
       sessionId: string

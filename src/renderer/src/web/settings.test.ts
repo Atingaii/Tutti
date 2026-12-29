@@ -66,6 +66,34 @@ function createFakeSettingsLink(initialPart: HostSettingsPart) {
 }
 
 describe('shared browser storage', () => {
+  it('keeps the terminal font on this browser across host changes and can reset it', async () => {
+    const host = hostSettingsPart(DEFAULT_SETTINGS)
+    const { link, request, emitAdmin } = createFakeSettingsLink(host)
+    const storage = memoryStorage()
+    const settings = new WebSettings(storage)
+    settings.attach(link)
+    settings.takeHost(host)
+    await settings.update({ terminal: { fontFamily: 'JetBrains Mono' } })
+    emitAdmin({ type: 'settings.changed', settings: host })
+    expect(settings.current().terminal.fontFamily).toBe('JetBrains Mono')
+    const next = new WebSettings(storage)
+    expect(next.current().terminal.fontFamily).toBe('JetBrains Mono')
+    await next.update({ terminal: { fontFamily: null } })
+    expect(new WebSettings(storage).current().terminal.fontFamily).toBeUndefined()
+    expect(request).not.toHaveBeenCalled()
+  })
+
+  it('ignores invalid terminal font names from older browser data', () => {
+    const storage = memoryStorage()
+    storage.setItem(
+      'kettu.settings',
+      JSON.stringify({ terminal: { fontFamily: 'Bad\nfont', fontSize: 15 } }),
+    )
+    const settings = new WebSettings(storage).current()
+    expect(settings.terminal.fontFamily).toBeUndefined()
+    expect(settings.terminal.fontSize).toBe(15)
+  })
+
   it('keeps power saving in this browser across host changes and reloads', async () => {
     const host = hostSettingsPart(DEFAULT_SETTINGS)
     const { link, request, emitAdmin } = createFakeSettingsLink(host)

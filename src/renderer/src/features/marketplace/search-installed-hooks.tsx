@@ -5,7 +5,7 @@ import { Alert02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { displayTitle } from '@shared/marketplace'
 import { nativePluginLocaleText } from '@shared/native-plugins'
-import { pluginState } from '@shared/plugins'
+import { pluginState, pluginUpdatePending } from '@shared/plugins'
 import { BUILTIN_THEME_ID } from '@shared/themes'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { toast } from '@renderer/components/ui/toast'
@@ -99,7 +99,7 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
           ? t('redesign.installed.needsSetup')
           : state === 'error'
             ? t('redesign.installed.stopped')
-            : plugin.held
+            : pluginUpdatePending(plugin)
               ? t('redesign.installed.updateNeedsReview')
               : null
       items.push({

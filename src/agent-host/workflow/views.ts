@@ -112,9 +112,13 @@ export function needsOf(task: TaskRecord): TaskNeed[] {
       })
     } else if (WORKING.has(round.state) && round.limited) {
       needs.push({ kind: 'blocked', stepId: round.stepId, reason: { ...round.limited } })
-    } else if (WORKING.has(round.state) && round.asking && round.sessionId) {
+    } else if (
+      WORKING.has(round.state) &&
+      round.sessionId &&
+      (round.asking || round.awaitingUser)
+    ) {
       needs.push({
-        kind: 'asking',
+        kind: round.asking ? 'asking' : 'continue',
         stepId: round.stepId,
         roundId: round.id,
         sessionId: round.sessionId,

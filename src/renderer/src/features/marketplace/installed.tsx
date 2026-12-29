@@ -15,7 +15,12 @@ import {
   PROTOCOL_BRIDGE_PLUGIN_ID,
   type NativePluginRecord,
 } from '@shared/native-plugins'
-import { missingSettings, pluginState, type InstalledTuttiPlugin } from '@shared/plugins'
+import {
+  missingSettings,
+  pluginState,
+  pluginUpdatePending,
+  type InstalledTuttiPlugin,
+} from '@shared/plugins'
 import type { AgentId } from '@shared/thread'
 import type { WireWorkflowEntry } from '@shared/workflow'
 import { Icon } from '@renderer/components/affect/app-shell'
@@ -423,7 +428,7 @@ export function InstalledView({
           onOpen: openPlugin,
         })
       }
-      if (plugin.held) {
+      if (pluginUpdatePending(plugin)) {
         rows.push({
           key: `plugin-held:${plugin.id}`,
           tile: (
@@ -954,7 +959,7 @@ function InstalledPluginRow({ plugin }: { plugin: InstalledTuttiPlugin }) {
       ? t('redesign.installed.needsSetup')
       : state === 'error'
         ? t('redesign.installed.stopped')
-        : plugin.held
+        : pluginUpdatePending(plugin)
           ? t('redesign.installed.updateNeedsReview')
           : null
 

@@ -162,6 +162,8 @@
     "notePlaceholder": "附一段说明（可选）"
   },
   "asking": {
+    "continueTitle": "「{{step}}」等你继续",
+    "continueBody": "打开步骤会话，补充要求或确认结果。",
     "title": "{{step}} 的 {{agent}} 在问你",
     "body": "它的会话在等一个授权或回答。",
     "open": "打开会话",

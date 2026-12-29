@@ -16,7 +16,7 @@ import { busyKey } from '@renderer/stores/marketplace'
 import { useThemesStore } from '@renderer/stores/themes'
 import { count } from '@renderer/lib/format'
 import { listingIdOf } from '@shared/market-community'
-import { missingSettings, pluginState } from '@shared/plugins'
+import { missingSettings, pluginState, pluginUpdatePending } from '@shared/plugins'
 import { errorMessage } from '@renderer/lib/host'
 import {
   catalogEntry,
@@ -133,7 +133,7 @@ export function useAttentionSummary(): AttentionSummary {
       (skills?.own ?? []).filter((item) => !keptSkillNames.has(item.name)).map((item) => item.path),
     )
     const skillsExternal = externalPaths.size
-    const pluginsUpdates = (plugins ?? []).filter((p) => p.held !== null).length
+    const pluginsUpdates = (plugins ?? []).filter(pluginUpdatePending).length
     const pluginsNeedsSetup = (plugins ?? []).filter(
       (p) => p.enabled && missingSettings(p).length > 0,
     ).length

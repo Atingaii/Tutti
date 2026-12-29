@@ -1349,7 +1349,8 @@ export class RoutinesManager {
     this.setWorking()
     this.arm(live)
     if (this.runs.get(live.run.id) !== live) return
-    if (routine.followUp && !(await this.deps.file.flushWritten())) {
+    // A restart must see the advanced schedule cursor before a prompt can have side effects.
+    if ((scheduled || routine.followUp) && !(await this.deps.file.flushWritten())) {
       this.finish(live, 'failed', {
         error: { message: 'Could not save the scheduled occurrence.' },
       })

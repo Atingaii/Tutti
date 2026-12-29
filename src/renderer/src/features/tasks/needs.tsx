@@ -87,6 +87,7 @@ function NeedCard({ view, need }: { view: TaskView; need: TaskNeed }) {
       return <ReviewCard view={view} roundId={need.roundId} />
     case 'person':
       return <PersonCard view={view} roundId={need.roundId} />
+    case 'continue':
     case 'asking':
       return <AskingCard view={view} need={need} />
     case 'blocked':
@@ -264,7 +265,7 @@ function AskingCard({
   need,
 }: {
   view: TaskView
-  need: Extract<TaskNeed, { kind: 'asking' }>
+  need: Extract<TaskNeed, { kind: 'asking' | 'continue' }>
 }) {
   const { t } = useTranslation('tasks')
   const round = view.rounds.find((r) => r.id === need.roundId)
@@ -274,25 +275,31 @@ function AskingCard({
   const hostId = stepHostId ?? hostOfPath(view.projectPath)
   const agent = round?.by ? agentName(round.by.agentId, hostId) : ''
   const canOpen = Boolean(session || stepHostId)
+  const continuing = need.kind === 'continue'
   const { busy, error, run } = useTaskRequest(view.id)
   return (
     <Card
       icon={HelpCircleIcon}
-      title={t('asking.title', { agent, step: stepTitle(view.workflow, need.stepId) })}
-      body={t('asking.body')}
+      title={t(continuing ? 'asking.continueTitle' : 'asking.title', {
+        agent,
+        step: stepTitle(view.workflow, need.stepId),
+      })}
+      body={t(continuing ? 'asking.continueBody' : 'asking.body')}
       error={error}
     >
       <div className="flex flex-wrap justify-end gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            void run(() => host('tasks.clearAsking', { taskId: view.id, roundId: need.roundId }))
-          }
-        >
-          {t('asking.clearAndResume')}
-        </Button>
+        {!continuing && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              void run(() => host('tasks.clearAsking', { taskId: view.id, roundId: need.roundId }))
+            }
+          >
+            {t('asking.clearAndResume')}
+          </Button>
+        )}
         <Button
           size="sm"
           disabled={!canOpen}

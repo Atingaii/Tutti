@@ -345,6 +345,57 @@ function setup(overrides?: {
 }
 
 describe('RoutinesManager', () => {
+  it.each([
+    { kind: 'once', at: '2026-11-25T12:05', timeZone: 'UTC' },
+    { kind: 'every', minutes: 5, from: NOW },
+  ] as const)(
+    'stores the $kind occurrence before starting its session, even on catch-up',
+    async (schedule) => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'tutti-routine-start-'))
+      const file = routinesFile(dir, () => {})
+      file.save({ version: 1, routines: [{ ...ROUTINE, trigger: { kind: 'schedule', schedule } }] })
+      await file.flush()
+      const due = NOW + 5 * 60_000
+      const first = setup({ file, now: schedule.kind === 'once' ? NOW : due })
+      const restarted = setup({ file: routinesFile(dir, () => {}), now: due })
+      try {
+        await first.manager.load()
+        first.manager.start()
+        if (schedule.kind === 'once') first.advance(due)
+        await vi.waitFor(() => expect(first.createdRuns).toHaveLength(1))
+        // Open a second manager on the last durable state without shutting the first one down.
+        await restarted.manager.load()
+        restarted.manager.start()
+        await settle()
+        expect(restarted.runEvents).toEqual([])
+        expect(restarted.createdRuns).toEqual([])
+        expect((await restarted.manager.list()).routines[0]?.checkedThrough).toBe(due)
+      } finally {
+        await first.manager.shutdown()
+        await restarted.manager.shutdown()
+        await rm(dir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it('does not dispatch a scheduled prompt if recording its occurrence fails', async () => {
+    const file = {
+      status: 'ok',
+      load: async () => ({ version: 1, routines: [ROUTINE] }),
+      save: () => {},
+      flush: async () => {},
+      flushWritten: async () => false,
+    } as unknown as JsonFile<RoutinesFile>
+    const h = setup({ file })
+    await h.manager.load()
+    h.manager.start()
+    h.advance(nextRuns(ROUTINE.trigger.schedule, NOW, { count: 1 })[0]!.at)
+    await settle()
+    expect(h.createdRuns).toHaveLength(0)
+    expect(h.runEvents.at(-1)).toMatchObject({ status: 'failed' })
+    await h.manager.shutdown()
+  })
+
   it('keeps a routine deleted during a run out of the list', async () => {
     const h = setup()
     await h.running()

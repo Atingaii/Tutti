@@ -85,6 +85,52 @@ export function roomReceipts(bot: BotView, chat: BotChat, entries: readonly BotH
       if (entry.address || entry.fromBot) receipts.push(receipt(entry, chat.sessionId))
     }
   }
+  if (chat.sessionId && chat.room && bot.roomAssistants?.length) {
+    const byRequest = new Map(receipts.filter((r) => r.requestId).map((r) => [r.requestId, r]))
+    const byHandoff = new Map(receipts.filter((r) => r.handoffId).map((r) => [r.handoffId, r]))
+    for (const assistant of bot.roomAssistants) {
+      if (
+        assistant.chatId !== chat.id ||
+        !chat.room.members.some((m) => m.hostId === null && m.botId === assistant.id)
+      )
+        continue
+      for (const work of assistant.work) {
+        const link =
+          byRequest.get(work.id) ?? (work.handoffId ? byHandoff.get(work.handoffId) : undefined)
+        if (link && (link.hostId !== null || link.botId !== assistant.id)) continue
+        const row: RoomReceipt = link ?? {
+          id: work.id,
+          botId: assistant.id,
+          hostId: null,
+          sessionId: chat.sessionId,
+          name: assistant.name,
+          title: work.title,
+          status: work.status,
+          updatedAt: work.updatedAt,
+        }
+        if (!link) receipts.push(row)
+        row.requestId = work.id
+        if (!BOT_TERMINAL_STATUSES.has(row.status) || BOT_TERMINAL_STATUSES.has(work.status))
+          row.status = work.status
+        row.summary ||= work.summary
+        row.updatedAt = Math.max(row.updatedAt, work.updatedAt)
+        if (work.archivedAt != null) {
+          row.archived = true
+          row.dispatch = undefined
+        } else if (work.sessionId) {
+          row.dispatch = {
+            requestId: work.id,
+            sessionId: work.sessionId,
+            title: work.title,
+            status: work.status,
+            targetHostId: null,
+            projectName: assistant.name,
+            projectPath: work.projectPath,
+          }
+        }
+      }
+    }
+  }
   return receipts
 }
 

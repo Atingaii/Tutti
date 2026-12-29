@@ -181,6 +181,7 @@ function makeHarness(tmpDir: string) {
     ),
   }
 
+  const emit = vi.fn<BotManagerDeps['emit']>()
   const managers: BotManager[] = []
   function makeManager(
     settingsOverride?: Partial<HostSettings>,
@@ -196,7 +197,7 @@ function makeHarness(tmpDir: string) {
       agents: () => [],
       sessions: bridge,
       remote,
-      emit: () => {},
+      emit,
       log: () => {},
       reportDebounceMs: 5,
     })
@@ -205,6 +206,7 @@ function makeHarness(tmpDir: string) {
   }
 
   return {
+    emit,
     bridge,
     sessions,
     sent,
@@ -795,6 +797,9 @@ describe('BotManager chats', () => {
     await manager.inviteRoomMember(a.sessionId, guest)
     const [first, same] = await Promise.all([create(a.sessionId), create(a.sessionId)])
     expect(first.botId).toBe(same.botId)
+    expect(await manager.roomCandidates(a.sessionId)).not.toContainEqual(
+      expect.objectContaining({ botId: first.botId }),
+    )
     const local = { botId: first.botId, hostId: null }
     expect(manager.roomMembers(a.sessionId)).toMatchObject([guest, { ...local, name: 'Reviewer' }])
     expect(manager.roomMembers(b.sessionId)).toEqual([])
@@ -810,6 +815,9 @@ describe('BotManager chats', () => {
     await expect(
       manager.handoff({ sessionId: b.sessionId, botId: first.botId, text: 'Wrong room' }),
     ).rejects.toThrow()
+    await expect(
+      manager.inviteRoomMember(b.sessionId, { ...local, hostId: 'other' }),
+    ).rejects.toThrow(/existing|invalid|room-only/i)
     const second = await create(b.sessionId)
     expect(second.botId).not.toBe(first.botId)
     await manager.handoff({ sessionId: a.sessionId, botId: first.botId, text: 'Check this.' })
@@ -817,6 +825,18 @@ describe('BotManager chats', () => {
       expect.objectContaining({ agentId: 'claude-code', level: 'commands' }),
     )
     expect((await manager.list()).requests.some((r) => r.botId === first.botId)).toBe(false)
+    const events = h.emit.mock.calls.map(([event]) => event)
+    expect(events.some((e) => e.type === 'bot.request' && e.request.botId === first.botId)).toBe(
+      false,
+    )
+    const changes = events.filter((e) => e.type === 'bot.changed').map((e) => e.bot)
+    expect(changes.some((b) => b.id === first.botId)).toBe(false)
+    expect(
+      changes
+        .filter((b) => b.id === botId)
+        .at(-1)
+        ?.roomAssistants?.find((r) => r.id === first.botId)?.work,
+    ).toMatchObject([{ status: 'running', title: expect.any(String) }])
     live = false
     await expect(create(a.sessionId)).rejects.toThrow()
     await manager.dispose()

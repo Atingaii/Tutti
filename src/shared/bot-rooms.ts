@@ -86,7 +86,7 @@ export function isBotOrigin(v: unknown): v is BotOrigin {
 function member(v: unknown): v is BotMember {
   return (
     record(v) &&
-    (v.hostId === null || id(v.hostId)) &&
+    (v.hostId === null || (id(v.hostId) && !isRoomBotId(v.botId))) &&
     typeof v.botId === 'string' &&
     /^bot-[a-z0-9]{6,24}$/.test(v.botId)
   )

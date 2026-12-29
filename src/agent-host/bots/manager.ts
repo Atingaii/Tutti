@@ -5626,6 +5626,8 @@ export class BotManager {
           status,
           archivedAt,
           updatedAt,
+          handoffId: req.source.handoffId,
+          summary: (req.error || req.summary)?.slice(0, 500),
           resume: canResumeMember(req),
           link: canLinkMember(req),
         })
@@ -5758,7 +5760,8 @@ export class BotManager {
     ])
     for (const id of ids) {
       const bot = this.bots.get(id)
-      if (bot) await this.emitBotChanged(bot).catch(() => {})
+      if (bot && !(bot.roomOf && ids.has(bot.roomOf.botId)))
+        await this.emitBotChanged(bot).catch(() => {})
     }
   }
 
@@ -5773,7 +5776,20 @@ export class BotManager {
       this.deps.sessions.refreshRelease?.(sessionId)
     }
     const view = await this.toView(bot, options)
-    if (!bot.roomOf) this.deps.emit({ type: 'bot.changed', bot: view })
+    if (bot.roomOf) {
+      // Standalone request events would expose a private assistant. Refresh only its room projection.
+      const chair = this.bots.get(bot.roomOf.botId)
+      if (
+        chair &&
+        !chair.roomOf &&
+        botChats(chair).some(
+          (chat) =>
+            chat.id === bot.roomOf?.chatId &&
+            chat.room?.members.some((m) => m.hostId === null && m.botId === bot.id),
+        )
+      )
+        await this.emitBotChanged(chair)
+    } else this.deps.emit({ type: 'bot.changed', bot: view })
     return view
   }
 

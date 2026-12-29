@@ -1581,11 +1581,13 @@ export interface BotReturnChanges {
   roomIds: string[]
 }
 
-/** Full Bot view sent to clients, combining bot.json, ROLE.md and live aggregate counts. */
+/** Enough to display room work without adding the assistant to the Bot directory. */
 export type RoomJob = Pick<
   BotRequest,
   'id' | 'sessionId' | 'title' | 'projectPath' | 'status' | 'archivedAt' | 'updatedAt'
 > & {
+  handoffId?: string
+  summary?: string | null
   resume: boolean
   link: boolean
 }
@@ -1595,6 +1597,7 @@ export type RoomAssistant = Pick<Bot, 'id' | 'handle' | 'name' | 'avatar' | 'des
   work: RoomJob[]
 }
 
+/** Full Bot view sent to clients, combining bot.json, ROLE.md and live aggregate counts. */
 export interface BotView extends Bot {
   /** Profiles for this chair's rooms only. These do not enter the global directory. */
   roomAssistants?: RoomAssistant[]

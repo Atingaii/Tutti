@@ -14,7 +14,7 @@ import {
   type FlowEdge,
   type FlowEdgeRef,
   type FlowMetrics,
-} from './flow-layout'
+} from '@shared/flow-layout'
 import { useEdgeLabelSizes } from './use-edge-label-sizes'
 
 export function SidewaysFlow({

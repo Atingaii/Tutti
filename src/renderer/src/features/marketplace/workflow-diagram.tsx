@@ -49,7 +49,7 @@ import {
   sideways,
   type FlowEdge,
   type FlowMetrics,
-} from '@renderer/features/tasks/flow-layout'
+} from '@shared/flow-layout'
 import { useEdgeLabelSizes } from '@renderer/features/tasks/use-edge-label-sizes'
 import { textWidth } from '@renderer/features/tasks/wrapped-lines'
 

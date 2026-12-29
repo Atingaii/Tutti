@@ -18,7 +18,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@renderer/compone
 import { Glyph } from '@renderer/features/shell/glyph'
 import { listOf, localStepName } from '@renderer/features/session/new-session/workflow-picks'
 import { cn } from '@renderer/lib/utils'
-import { layoutFlow, sideways, type FlowEdgeRef, type FlowMetrics } from './flow-layout'
+import { layoutFlow, sideways, type FlowEdgeRef, type FlowMetrics } from '@shared/flow-layout'
 import { outcomeTitle, whoPicksText } from './model'
 import { SidewaysFlow } from './sideways-flow'
 import { Phrase } from './phrase'

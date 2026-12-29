@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/shared/workflow.ts
 // Workflows and the tasks that run through them: a workflow is a flowchart of steps, a task runs one
 // requirement through it, each agent step in a session of its own. Shared by the agent host and
 // its clients.
@@ -700,9 +701,31 @@ export interface StepRoundSessionRef {
   projectPath?: string | null
 }
 
+/** One explicit workflow edge carried by `TaskSummary` so lists draw real flowcharts without `tasks.get`. */
+export interface TaskSummaryEdge {
+  /** Source step id matching `TaskSummary.steps[].id`. */
+  from: string
+  /** Raw outcome name declared in the workflow file (`WorkflowOutcome.name`). */
+  outcome: string
+  /** Localized outcome label in the host's locale when it differs from `outcome`. */
+  label?: string
+  /** Target step ids; multiple entries mean a parallel fork, empty array means an end edge. */
+  to: string[]
+  /** Task end reached by this edge (`done` or `dropped`); omitted or null for step targets. */
+  end?: TaskEnd | null
+  /** True when this edge points back to its own step or an earlier step (`isBackArrow`). */
+  back?: boolean
+  /** How many times this edge has been taken; 0 or omitted when not yet taken. */
+  taken?: number
+  /** Maximum send-back trips allowed on a back edge (`outcome.limit ?? workflow.sendBackLimit`). */
+  limit?: number | null
+}
+
 export interface TaskStepSummary {
   id: string
   name: string
+  displayName?: string
+  mode?: 'auto' | 'input' | 'collab' | 'review'
   state: StepState
   rounds: number
   /** The agent of its latest round; null before one, or on a person's step. */
@@ -717,6 +740,7 @@ export interface TaskStepSummary {
   /** 最新轮次在远端主机上的工作项目路径；本机步骤省略或为 null。 */
   projectPath?: string | null
   startedAt: number | null
+  roundStartedAt?: number | null
   endedAt: number | null
 }
 
@@ -731,6 +755,9 @@ export interface TaskSummary {
   status: TaskStatus
   end: TaskEnd | null
   steps: TaskStepSummary[]
+  /** Older hosts omit the graph. Do not infer dependencies from step order. */
+  edges?: TaskSummaryEdge[]
+  sendBackLimit?: number
   /** The step furthest along the workflow that started, 1-based, for step/total; null before any. */
   at: number | null
   needsYou: boolean

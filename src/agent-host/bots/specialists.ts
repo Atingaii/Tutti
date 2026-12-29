@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isAgentId, type AgentId } from '@shared/agents'
-import type { BotTargetRef } from '@shared/bots'
+import { isBotGrantLevel, type BotGrantLevel, type BotTargetRef } from '@shared/bots'
 import { isTimeLimit } from '@shared/routines'
 import {
   delegationKey,
@@ -35,6 +35,8 @@ export interface SpecialistJob {
   /** Absent on receipts from the Codex-only ledger. */
   agentId?: AgentId
   model: string | null
+  /** This execution follows the owner. Older and individually approved jobs remain read-only. */
+  follow?: { level: BotGrantLevel; effort: string | null }
   tools: BotDelegationPolicy['tools']
   minutes: BotDelegationPolicy['timeLimitMinutes']
   phase: 'reserved' | 'claiming' | 'started' | 'refused'
@@ -135,6 +137,10 @@ function validJob(v: unknown): v is SpecialistJob {
     id(v.messageId) &&
     id(v.owner) &&
     id(v.basis) &&
+    (v.follow === undefined ||
+      (record(v.follow) &&
+        isBotGrantLevel(v.follow.level) &&
+        (v.follow.effort === null || typeof v.follow.effort === 'string'))) &&
     (v.agentId === undefined || isAgentId(v.agentId)) &&
     ((v.agentId !== undefined && v.model === null) || (typeof v.model === 'string' && !!v.model)) &&
     id(v.itemId) &&

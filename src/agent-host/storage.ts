@@ -1452,6 +1452,13 @@ function botRefOf(value: unknown): { bot?: BotSessionRef } {
       ...(isString(value.botName) ? { botName: value.botName } : {}),
       ...(isString(value.botHandle) ? { botHandle: value.botHandle } : {}),
       ...(value.role === 'work' && value.coordinated === true ? { coordinated: true } : {}),
+      ...(value.role === 'work' &&
+      value.coordinated === true &&
+      value.sourceKind === 'handoff' &&
+      value.boundModel === true &&
+      value.specialist === undefined
+        ? { boundModel: true as const }
+        : {}),
       ...(value.role === 'work' && value.sourceKind === 'handoff' && value.specialist !== undefined
         ? {
             specialist:

@@ -3864,7 +3864,7 @@ describe('Bot acceptance and execution order', () => {
     })
     expect(specialist.coordination?.enabled).not.toBe(true)
     const request = (await manager.list()).requests.find((r) => r.botId === first.botId)!
-    expect(request).toMatchObject({ workspace: true, level: 'read' })
+    expect(request).toMatchObject({ workspace: true, level: 'commands' })
     await finish(request.sessionId!)
     const current = (await manager.get(botId)).delegation!
     await manager.delegation({ action: 'clear', botId, revision: current.revision })
@@ -3893,7 +3893,7 @@ describe('Bot acceptance and execution order', () => {
     'opencode',
     'gemini',
   ] as const)(
-    'binds automatic specialists to the owner account and its read-only work session on %s',
+    'binds automatic work to the owner account and permission ceiling on %s',
     async (agentId) => {
       const { assignment, restart } = await specialistFixture()
       await manager.update(botId, { agentId, model: 'model-a' })
@@ -3910,12 +3910,13 @@ describe('Bot acceptance and execution order', () => {
       expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
         expect.objectContaining({
           ...pair,
-          level: 'read',
+          level: 'commands',
           registerProject: false,
           bot: expect.objectContaining({
             role: 'work',
             sourceKind: 'handoff',
-            specialist: 'create_artifact',
+            coordinated: true,
+            boundModel: true,
           }),
         }),
       )
@@ -3956,7 +3957,7 @@ describe('Bot acceptance and execution order', () => {
     if (job.kind !== 'assigned') throw Error('Expected an automatic assignment')
     expect(await manager.get(job.botId)).toMatchObject({ agentId: 'gemini', model: null })
     expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
-      expect.objectContaining({ agentId: 'gemini', model: null, level: 'read' }),
+      expect.objectContaining({ agentId: 'gemini', model: null, level: 'commands' }),
     )
   })
 
@@ -4058,6 +4059,37 @@ describe('Bot acceptance and execution order', () => {
     bound = false
     await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow()
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows the current Bot for new automatic work on a reused role without granting the shell access', async () => {
+    const { assignment, next, restart } = await specialistFixture()
+    const job = await manager.assignSpecialist(botId, sessionId, assignment)
+    if (job.kind !== 'assigned') throw Error('Expected automatic work')
+    const work = (await manager.list()).requests.find((r) => r.botId === job.botId)!
+    expect(work.level).toBe('commands')
+    await finish(work.sessionId!)
+    await restart()
+    next('another-owner-turn')
+    await manager.update(botId, {
+      agentId: 'codex',
+      model: 'model-a',
+      effort: 'high',
+      chatLevel: 'write',
+    })
+    const again = await manager.assignSpecialist(botId, sessionId, assignment)
+    expect(again).toMatchObject({ kind: 'assigned', botId: job.botId })
+    const started = vi.mocked(h.bridge.createWorkSession).mock.calls.at(-1)![0]
+    expect(started).toMatchObject({
+      agentId: 'codex',
+      model: 'model-a',
+      effort: 'high',
+      level: 'write',
+      registerProject: false,
+      bot: { boundModel: true, coordinated: true, role: 'work' },
+    })
+    expect(started.bot.specialist).toBeUndefined()
+    expect(await manager.get(job.botId)).toMatchObject({ grants: [], chatLevel: 'read' })
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(2)
   })
 
   it('keeps a custom specialist model on its chosen agent across restarts', async () => {
@@ -4321,6 +4353,10 @@ describe('Bot acceptance and execution order', () => {
     const assigned = await propose(card.key)
     if (assigned.kind !== 'assigned') throw Error('Expected a one-time job')
     const request = (await manager.list()).requests.find((r) => r.botId === assigned.botId)!
+    expect(request.level).toBe('read')
+    expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+      expect.objectContaining({ bot: expect.objectContaining({ specialist: 'none' }) }),
+    )
     await finish(request.sessionId!)
     expect((await manager.get(botId)).delegation?.policy).toBeNull()
     next('another')

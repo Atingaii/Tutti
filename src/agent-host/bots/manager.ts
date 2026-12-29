@@ -1913,6 +1913,7 @@ export class BotManager {
         if (
           !bot ||
           bot.specialistOf ||
+          bot.roomOf ||
           this.disposed ||
           bot.mainSessionId !== sessionId ||
           !this.coordination(sessionId) ||
@@ -1927,6 +1928,8 @@ export class BotManager {
           this.workspaceBaseLevel(bot, sessionId) === 'read'
         return { input, scope, readOnly }
       },
+      level: (bot, sessionId) =>
+        this.deps.settings().strictPermissions ? 'read' : this.workspaceBaseLevel(bot, sessionId),
       defaultModel: (bot) => {
         const { agentId } = bot
         const model = specialistModel(this.deps, agentId, bot.model, bot)
@@ -13118,9 +13121,9 @@ export class BotManager {
         ].join('\n'),
         ...(params.specialist
           ? {
-              level: 'read' as const,
-              model: bot.model,
-              agentId: bot.agentId,
+              level: assignment?.follow?.level ?? ('read' as const),
+              model: assignment ? assignment.model : bot.model,
+              agentId: assignment?.agentId ?? bot.agentId,
               dedupKey: params.specialist.id,
             }
           : {}),
@@ -14361,6 +14364,7 @@ export class BotManager {
       )
     }
     const chair = this.roomSponsor(bot, params.source)
+    const follow = this.specialists.ledger.forHandoff(params.source?.handoffId)?.follow
     if (bot.roomOf && !chair)
       throw new HostError('forbidden', 'This assistant is no longer in this room.')
     const agentId = chair?.agentId ?? params.agentId ?? bot.agentId
@@ -14381,7 +14385,7 @@ export class BotManager {
           : ceiling
         : chair
           ? this.workspaceBaseLevel(chair, params.source?.sessionId)
-          : this.workspaceBaseLevel(bot, targetChatSessionId)
+          : (follow?.level ?? this.workspaceBaseLevel(bot, targetChatSessionId))
     const level = minGrantLevel(baseLevel, ceiling, params.level)
     // 仅个人主对话派发允许附带显式更窄的原生 mode，保持与项目派单一致的安全收窄语义。
     const requestedMode =
@@ -14392,7 +14396,11 @@ export class BotManager {
       typeof params.serviceTier === 'string' && params.serviceTier.trim() !== ''
         ? params.serviceTier.trim()
         : null
-    const effort = chair ? chair.effort : this.effortFor(bot, agentId, params.effort)
+    const effort = chair
+      ? chair.effort
+      : follow
+        ? follow.effort
+        : this.effortFor(bot, agentId, params.effort)
     if (before || !this.hasConcurrencySlot(bot)) this.assertQueueRoom(bot)
     const activeSlot = fromMainChat ? this.activeMainTurn(bot.id) : null
     const handedOff =
@@ -15054,7 +15062,11 @@ export class BotManager {
       ...(isCoordinated(request) || specialist || bot.roomOf || this.reportsToChair(request.id)
         ? { coordinated: true }
         : {}),
-      ...(specialist ? { specialist: specialist.tools } : {}),
+      ...(specialist?.follow || bot.roomOf
+        ? { boundModel: true }
+        : specialist
+          ? { specialist: specialist.tools }
+          : {}),
       sourceKind: fromOutside && request.source.kind === 'main' ? 'channel' : request.source.kind,
       visibility: request.workspace
         ? 'bot_private'

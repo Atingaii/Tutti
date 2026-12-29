@@ -10156,7 +10156,10 @@ export class SessionManager {
     const resolvedProvider = this.resolveInitialProvider(
       params.agentId,
       // Specialist grants already pin an explicit provider or a native account.
-      specialist && !(params.model && decodeProviderModelChoice(params.model)) ? null : undefined,
+      (specialist || params.bot.boundModel) &&
+        !(params.model && decodeProviderModelChoice(params.model))
+        ? null
+        : undefined,
       params.model ? { ...rawExtraOptions, model: params.model } : rawExtraOptions,
       Boolean(params.model),
     )
@@ -15894,7 +15897,8 @@ ${bounded}
         officialProviderIsolation = true
       }
     }
-    if (specialist && record.provider && !this.deps.agentProviders) {
+    const boundModel = specialist || record.bot?.boundModel
+    if (boundModel && record.provider && !this.deps.agentProviders) {
       throw new HostError('unavailable', 'The approved model API is no longer available.')
     }
     if (record.provider && this.deps.agentProviders) {
@@ -15904,7 +15908,7 @@ ${bounded}
         agentId: record.agentId,
         providerId: record.provider.providerId,
         model: record.provider.model,
-        ...(specialist ? { requireBoundModel: true } : {}),
+        ...(boundModel ? { requireBoundModel: true } : {}),
         projectTrusted: project.trusted,
       })
       record.provider = {

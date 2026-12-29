@@ -2406,6 +2406,8 @@ export interface BotSessionRef {
   /** A coordinator-owned leaf cannot start another layer of work. */
   coordinated?: true
   specialist?: 'none' | 'create_artifact'
+  /** Preserve the assigning Bot's exact native account or provider choice. */
+  boundModel?: true
   /** Source kind of this Bot session (external sessions trigger memory write confirmation). */
   sourceKind?: BotRequestSourceKind
   /** Visibility state for `bot_work` sessions (`bot_private` vs `project`). */
@@ -3516,6 +3518,7 @@ export function isBotSessionRef(value: unknown): value is BotSessionRef {
     'visibility',
     'coordinated',
     'specialist',
+    'boundModel',
   ])
   for (const key of Object.keys(o)) {
     if (!knownKeys.has(key)) return false
@@ -3536,6 +3539,12 @@ export function isBotSessionRef(value: unknown): value is BotSessionRef {
       (typeof o.botName === 'string' && o.botName.length <= BOT_NAME_CHARS)) &&
     (o.botHandle === undefined || isBotHandle(o.botHandle)) &&
     (o.coordinated === undefined || (o.coordinated === true && o.role === 'work')) &&
+    (o.boundModel === undefined ||
+      (o.boundModel === true &&
+        o.role === 'work' &&
+        o.coordinated === true &&
+        o.sourceKind === 'handoff' &&
+        o.specialist === undefined)) &&
     (o.specialist === undefined ||
       (o.role === 'work' &&
         o.sourceKind === 'handoff' &&

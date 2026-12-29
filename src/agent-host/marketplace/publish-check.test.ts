@@ -82,7 +82,7 @@ describe('checkFolder', () => {
       kind: 'skill',
       manifest: 'SKILL.md',
       slug: 'changelog-writer',
-      name: 'Changelog writer',
+      name: 'changelog-writer',
       description: 'One line per change.',
       version: null,
       adds: [{ label: 'skills', items: ['changelog-writer'] }],

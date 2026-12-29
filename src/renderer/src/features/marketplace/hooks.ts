@@ -14,19 +14,12 @@ import { agentName, menuAgents, usableAgents } from '@renderer/stores/agents'
 import { useHostScope, type HostScope } from '@renderer/stores/host-scope'
 import { busyKey } from '@renderer/stores/marketplace'
 import { useThemesStore } from '@renderer/stores/themes'
+import { mcpState } from './mcp-state'
 import { count } from '@renderer/lib/format'
 import { listingIdOf } from '@shared/market-community'
 import { missingSettings, pluginState, pluginUpdatePending } from '@shared/plugins'
 import { errorMessage } from '@renderer/lib/host'
-import {
-  catalogEntry,
-  fromCatalog,
-  fromKept,
-  matchesQuery,
-  oauthFlow,
-  updateFor,
-  type Listing,
-} from './model'
+import { catalogEntry, fromCatalog, fromKept, matchesQuery, updateFor, type Listing } from './model'
 
 /** An agent's name on the host the page shows. */
 export function useAgentName(): (agentId: AgentId) => string {
@@ -106,14 +99,10 @@ export function useAttentionSummary(): AttentionSummary {
     let mcpError = 0
     for (const server of servers) {
       if (!server.on) continue
-      const check = mcpChecks[server.id]
-      const conn = connections?.[server.id]
+      const check = mcpState(server, mcpChecks[server.id], connections?.[server.id])
       if (check?.state === 'error') {
         mcpError++
-      } else if (
-        check?.state === 'needs-sign-in' ||
-        (oauthFlow(server.spec) && conn && conn.state !== 'connected')
-      ) {
+      } else if (check?.state === 'needs-sign-in') {
         mcpSignIn++
       }
     }
@@ -295,12 +284,7 @@ export function useMcpState(server: MarketServer) {
   const { useMarketplaceStore } = useHostScope()
   const check = useMarketplaceStore((s) => s.mcpChecks[server.id])
   const connection = useConnection(server.id)
-  if (check?.state === 'checking') return check
-  if (check?.state === 'needs-sign-in' && connection?.state === 'connected') return undefined
-  if (oauthFlow(server.spec) && connection && connection.state !== 'connected') {
-    return check?.state === 'error' ? check : ({ state: 'needs-sign-in' } as const)
-  }
-  return check
+  return mcpState(server, check, connection)
 }
 
 export function useTransportName(spec: McpSpec): string {

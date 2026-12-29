@@ -3,7 +3,6 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { displayTitle } from '@shared/marketplace'
 import { Checkbox } from '@renderer/components/ui/checkbox'
 import { Dialog, DialogClose } from '@renderer/components/ui/dialog'
 import { toast } from '@renderer/components/ui/toast'
@@ -262,7 +261,7 @@ function ImportDialogInner({ onClose }: { onClose: () => void }) {
                   />
                   <ItemTile subject={skillSubject(skill.name)} size="compact" />
                   <span className="mx-import-row__text">
-                    <b>{displayTitle(skill.name)}</b>
+                    <b>{skill.name}</b>
                     <small>
                       {t('marketplace:redesign.import.skillMeta', {
                         kind: t('marketplace:kind.skill'),

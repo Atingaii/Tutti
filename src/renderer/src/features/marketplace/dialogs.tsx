@@ -4,7 +4,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { McpProjects } from '@shared/mcp-insight'
-import { displayTitle, specInputs, type MarketServer, type MarketSkill } from '@shared/marketplace'
+import { specInputs, type MarketServer, type MarketSkill } from '@shared/marketplace'
 import type { InstalledTuttiPlugin } from '@shared/plugins'
 import { TextField } from '@renderer/components/affect/text-field'
 import {
@@ -187,7 +187,7 @@ export function SkillAgentsDialog({
   const scope = useHostScope()
   return (
     <ChooseAgentsDialog
-      name={displayTitle(skill.name)}
+      name={skill.name}
       value={skill.agents}
       open={open}
       onOpenChange={onOpenChange}

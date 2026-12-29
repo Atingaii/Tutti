@@ -234,7 +234,7 @@ export function InstalledThemesSection({
     )
   }, [installed, query])
 
-  const showBuiltIn = !query.trim() || matchesText(['Tutti'], query)
+  const showBuiltIn = !compact && (!query.trim() || matchesText(['Tutti'], query))
   const visiblePluginFailures = (failedPlugins ?? []).filter((item) => item.id !== failed?.id)
   const usingCustomTheme = chosen !== BUILTIN_THEME_ID
   const standings = communityInstalled?.standings
@@ -339,7 +339,7 @@ export function InstalledThemesSection({
         <div className="mx-themes-head">
           <h3>
             {t('marketplace:page.tabs.themes')}
-            <small>{(showBuiltIn ? 1 : 0) + filtered.length}</small>
+            {filtered.length > 0 && <small>{filtered.length}</small>}
           </h3>
           <div className="mx-themes-head__acts">
             {compact && onOpenAllThemes ? (

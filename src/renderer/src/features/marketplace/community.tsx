@@ -31,7 +31,7 @@ import {
 } from '@shared/market-community'
 import { communityName, communityDescription, workspacePublisher } from './builtin-title'
 import type { MarketListing, PublishAdds, PublishKind } from '@shared/market-publish'
-import { displayTitle, type CatalogServer } from '@shared/marketplace'
+import { type CatalogServer } from '@shared/marketplace'
 import { Dropdown, Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@renderer/components/ui/tooltip'
@@ -411,7 +411,7 @@ function Unlisted({ id, takenDown, back }: { id: string; takenDown: boolean; bac
     s.state.installed.find((x) => x.marketplace?.listingId === id),
   )
   const name = skill
-    ? displayTitle(skill.name)
+    ? skill.name
     : plugin
       ? pluginTitle(plugin.contents, i18n.language)
       : (server?.title ?? theme?.theme.name ?? null)

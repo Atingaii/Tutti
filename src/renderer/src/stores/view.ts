@@ -189,7 +189,15 @@ export type MarketplaceTab =
 
 /** Installed 空间下的二级子页签。 */
 export type MarketplaceInstalledTab =
-  'overview' | 'plugins' | 'mcp' | 'skills' | 'workflows' | 'themes' | 'commands' | 'builtin'
+  | 'overview'
+  | 'plugins'
+  | 'mcp'
+  | 'skills'
+  | 'workflows'
+  | 'themes'
+  | 'cards'
+  | 'commands'
+  | 'builtin'
 
 // An artifact in the viewer, which Back leaves for what the main area showed before; `history`
 // opens it with its version history.

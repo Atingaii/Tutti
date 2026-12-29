@@ -172,6 +172,7 @@ export interface MarketplaceStore {
   /** Where each OAuth server Tutti keeps stands with its sign-in; null until read. */
   connections: MarketConnections | null
   connectionsError: string | null
+  receiveConnection(event: ConnectionEvent): void
   /** By server id. */
   connecting: Record<string, ConnectFlow>
   /** The Tutti plugins installed on the host; null until it answers. */
@@ -309,6 +310,8 @@ export function createMarketplaceStore(
   // earlier never overwrites newer market.mcpToolsChanged updates or resurrects cleared ones.
   const toolChangesPushedAt = new Map<string, number>()
   let connectionsRead = 0
+  // An OAuth callback may arrive while the host is answering the initial snapshot.
+  const connectionChanges = new Map<string, ConnectionEvent['connection']>()
   let ownPluginsRead = 0
   let pluginsRead = 0
   let skillsRead = 0
@@ -632,7 +635,12 @@ export function createMarketplaceStore(
       auxReadAt.keys = Date.now()
       set({ keys, keysError: null })
     },
+    receiveConnection({ serverId, connection }) {
+      if (auxInFlight.has('connections')) connectionChanges.set(serverId, connection)
+      set((s) => ({ connections: { ...s.connections, [serverId]: connection } }))
+    },
     async loadConnections() {
+      connectionChanges.clear()
       const id = ++connectionsRead
       auxInFlight.add('connections')
       if (get().connectionsError !== null) set({ connectionsError: null })
@@ -640,12 +648,18 @@ export function createMarketplaceStore(
         const connections = await request('market.connections', undefined)
         if (id === connectionsRead) {
           auxReadAt.connections = Date.now()
-          set({ connections, connectionsError: null })
+          set({
+            connections: { ...connections, ...Object.fromEntries(connectionChanges) },
+            connectionsError: null,
+          })
         }
       } catch (e) {
         if (id === connectionsRead) set({ connectionsError: errorMessage(e) })
       } finally {
-        if (id === connectionsRead) auxInFlight.delete('connections')
+        if (id === connectionsRead) {
+          connectionChanges.clear()
+          auxInFlight.delete('connections')
+        }
       }
     },
     async loadOwnPlugins(refresh = false) {
@@ -1042,9 +1056,7 @@ export function marketConnectionChanged(
   event: ConnectionEvent,
   store: MarketplaceStoreHook = useMarketplaceStore,
 ): void {
-  store.setState((s) =>
-    s.connections ? { connections: { ...s.connections, [event.serverId]: event.connection } } : s,
-  )
+  store.getState().receiveConnection(event)
   if (!event.loginId) return
   const waiter = loginWaiters.get(event.loginId)
   if (waiter) return waiter(event)

@@ -342,7 +342,7 @@ function readSkill(check: FolderCheck, file: CheckedFile): void {
   if (!description) check.problems.push(missing(SKILL_FILE, 'descriptionFront'))
   if (!name || !SKILL_NAME.test(name)) return
   check.slug = toHandle(name)
-  check.name = displayTitle(name)
+  check.name = name
   check.adds = [{ label: 'skills', items: [name] }]
   if (description) Object.assign(check, describe(description))
 }

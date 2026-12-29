@@ -1652,6 +1652,7 @@ export class BotManager {
   private readonly storage: BotStorage
   readonly channels: BotChannelManager
   private readonly bots = new Map<string, Bot>()
+  private readonly deletingChairs = new Set<string>()
   private readonly teamChanges = new Map<string, Promise<void>>()
   private readonly roles = new Map<string, BotRoleSnapshot>()
   private readonly requests = new Map<string, BotRequest>()
@@ -6633,7 +6634,25 @@ export class BotManager {
    */
   async delete(botId: string, keepSessions = true): Promise<void> {
     if (isRoomBotId(botId)) throw notFound('No personal Bot with that ID.')
-    await this.removeBotRecord(botId, { kind: 'delete', keepSessions })
+    await this.load()
+    const chair = this.bots.get(botId)
+    if (!chair) throw notFound(`Bot ${botId} not found`)
+    if (this.deletingChairs.has(botId)) throw new HostError('conflict', 'Deletion in progress.')
+    this.deletingChairs.add(botId)
+    try {
+      await Promise.all(
+        botChats(chair).map((chat) => chat.sessionId && this.teamChanges.get(chat.sessionId)),
+      )
+      // A former or archived member still belongs to the chair. Invitations never imply ownership.
+      for (const child of this.bots.values()) {
+        if (child.roomOf?.botId !== botId) continue
+        await this.stopOpenWork(child.id)
+        await this.removeBotRecord(child.id, { kind: 'delete', keepSessions: false })
+      }
+      await this.removeBotRecord(botId, { kind: 'delete', keepSessions })
+    } finally {
+      this.deletingChairs.delete(botId)
+    }
   }
 
   /** 导出当前全部 Bot 元数据与 ROLE.md 内容，供配置 E2EE 云同步按白名单脱敏。 */
@@ -7050,11 +7069,13 @@ export class BotManager {
         )
       })
     }
-    this.deps.emit({
-      type: 'bot.removed',
-      botId,
-      ...(mode.kind === 'moved' ? { movedToHostId: mode.hostId } : {}),
-    })
+    if (!bot.roomOf) {
+      this.deps.emit({
+        type: 'bot.removed',
+        botId,
+        ...(mode.kind === 'moved' ? { movedToHostId: mode.hostId } : {}),
+      })
+    }
     if (releasedStartupSlot || this.hasQueuedResumeWork()) {
       void this.drainQueuedResumes()
     }
@@ -10772,6 +10793,7 @@ export class BotManager {
     const scope = this.ownerContextScope(sessionId)
     if (
       !bot ||
+      this.deletingChairs.has(bot.id) ||
       !chat ||
       chat.room?.archived ||
       !scope ||
@@ -10788,6 +10810,7 @@ export class BotManager {
       )
     const validate = () => {
       if (
+        this.deletingChairs.has(bot.id) ||
         this.ownerContextScope(sessionId) !== scope ||
         !this.globalSettings().allowAgentHandoff ||
         this.deps.sessions.ownerInput?.(sessionId)?.messageId !== turn.messageId ||
@@ -13686,6 +13709,7 @@ export class BotManager {
     const chair = this.bots.get(bot.roomOf.botId)
     if (
       !chair ||
+      this.deletingChairs.has(chair.id) ||
       !h ||
       h.botId !== bot.id ||
       h.fromBotId !== chair.id ||

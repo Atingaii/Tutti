@@ -862,6 +862,29 @@ describe('BotManager chats', () => {
     ).rejects.toThrow()
   })
 
+  it('deletes private room workspaces with their chair and preserves invited Bots', async () => {
+    h.bridge.ownerInput = (sessionId) => ({ sessionId, messageId: 'e:1', text: 'Organize.' })
+    const manager = h.makeManager()
+    const storage = new BotStorage(tmpDir, () => {})
+    const { id } = await manager.create({ name: 'Chair', handle: 'lead', agentId: 'codex' })
+    const guest = await manager.create({ name: 'Writer', handle: 'writer', agentId: 'codex' })
+    const members = [{ hostId: null, botId: guest.id }]
+    const { chatId } = await manager.room(id, { kind: 'create', title: 'Notes', members })
+    const { sessionId } = await manager.sendChat({ botId: id, chatId, text: 'Organize.' })
+    const child = await manager.createRoomBot(sessionId, 'Writer', 'Edit these notes.')
+    const role = path.join(storage.botDir(child.botId), 'ROLE.md')
+    expect(await readFile(role, 'utf8')).toContain('Edit these notes.')
+    await manager.room(id, { kind: 'update', chatId, revision: 2, archived: true })
+    expect(await readFile(role, 'utf8')).toContain('Edit these notes.')
+    await manager.delete(id)
+    await expect(readFile(role, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(
+      h.emit.mock.calls.map(([event]) => event).filter((e) => e.type === 'bot.removed'),
+    ).toEqual([{ type: 'bot.removed', botId: id }])
+    await manager.dispose()
+    expect((await h.makeManager().list()).bots.map((bot) => bot.id)).toEqual([guest.id])
+  })
+
   it('binds the invitation and removal of an existing Bot to the live owner message and room', async () => {
     let messageId = 'e:1'
     h.bridge.ownerInput = (sessionId) => ({ sessionId, messageId, text: 'Update this team.' })

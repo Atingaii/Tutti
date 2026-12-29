@@ -104,6 +104,11 @@ and remote acknowledgement updates were adapted for Tutti on 2026-12-28
 from Kettu v0.1.112 by Amigoer and contributors.
 https://github.com/KettuAI/Kettu/compare/de26a8ed6805a9f0a8889ffd99323527972c3bbe...b72a0ba6428f646149afeeb6341175d8a4e7a7e1
 
+Selected Overview, Inbox, workflow, marketplace, session, terminal and
+host updates were adapted for Tutti on 2026-12-29 from Kettu v0.2.0
+by Amigoer and contributors.
+https://github.com/KettuAI/Kettu/compare/b72a0ba6428f646149afeeb6341175d8a4e7a7e1...3dcbb083bb747ccd4ef57eda92e5eb0f00c2a66b
+
 The independent workspace relay service is based on KettuAI/relay v0.1.10
 with Tutti's dual-origin settings from its v0.1.8 adapter. It retains its
 own AGPL-3.0 license and notices. The build in

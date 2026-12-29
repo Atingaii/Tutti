@@ -4,6 +4,7 @@ import {
   REMOVED_PLUGIN_METHODS,
   THOUGHT_TRANSLATE_MAX_CHARS,
 } from '@shared/agent-host'
+import { HARNESS_IDS, MULTI_AGENT_HARNESSES } from '@shared/agents'
 import { AVATAR_RIG_MAX_ASSETS, AVATAR_RIG_MAX_BYTES } from '@shared/avatar-rig'
 import { createValidators, promptContent } from './validate'
 
@@ -44,14 +45,24 @@ describe('createValidators', () => {
     }
     const save = { ...base, action: 'save', policy }
     expect(validate(save)).toEqual(save)
+    for (const agentId of [...HARNESS_IDS, ...MULTI_AGENT_HARNESSES.map((id) => id + '~second')]) {
+      for (const model of ['catalog-model', null]) {
+        const choice = { ...save, policy: { ...policy, agentId, model } }
+        expect(validate(choice)).toEqual(choice)
+      }
+    }
     for (const patch of [
       { categories: [] },
       { categories: ['Reports', 'reports'] },
       { projects: [{ ...project, level: 'write' }] },
       { projects: [project, project] },
       { projects: [{ ...project, hostId: '' }] },
-      { agentId: 'opencode' },
-      { model: null },
+      { agentId: 'unknown-agent' },
+      { agentId: 'claude-code~' },
+      { model: undefined },
+      { model: '' },
+      { model: 'a\nb' },
+      { model: 'x'.repeat(513) },
       { tools: 'all' },
       { maxRoles: 13 },
       { maxConcurrent: -1 },

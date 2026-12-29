@@ -1162,6 +1162,8 @@ export class AgentProviderManager {
     agentId: AgentId
     providerId: string
     model: string
+    /** Approved assignments cannot follow another account or a replacement model. */
+    requireBoundModel?: boolean
     /** Whether the session's folder is trusted (false applies folder hold on Gemini CLI 0.68+). */
     projectTrusted?: boolean
   }): Promise<PreparedSessionProviderLaunch> {
@@ -1173,9 +1175,16 @@ export class AgentProviderManager {
     if (!provider) throw new Error(`Provider ${params.providerId} not found`)
 
     const config = this.getConfig(params.agentId)
-    const binding: AgentProviderBinding = config.bindings.find(
-      (b) => b.providerId === params.providerId,
-    ) ?? {
+    const bound = config.bindings.find((b) => b.providerId === params.providerId)
+    if (
+      params.requireBoundModel &&
+      (!bound ||
+        !params.model ||
+        !provider.models.some((m) => m.id === params.model && m.enabled && !m.missingUpstream))
+    ) {
+      throw new Error('The approved model API or model is no longer available.')
+    }
+    const binding: AgentProviderBinding = bound ?? {
       providerId: params.providerId,
       mainModel: params.model,
     }

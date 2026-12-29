@@ -1,4 +1,4 @@
-import { isAgentId, harnessOf, type AgentId } from './agents'
+import { isAgentId, type AgentId } from './agents'
 import type { BotTargetRef } from './bots'
 import { isTimeLimit, type TimeLimitMinutes } from './routines'
 
@@ -8,7 +8,8 @@ export interface BotDelegationPolicy {
   projects: BotTargetRef[]
   tools: 'none' | 'create_artifact'
   agentId: AgentId
-  model: string
+  /** Null selects the native default of an agent without a model picker. */
+  model: string | null
   maxRoles: number
   maxConcurrent: number
   maxDaily: number
@@ -61,7 +62,9 @@ export interface BotDelegationView {
   revision: number
   /** Omitted by hosts without automatic delegation. A custom policy takes precedence. */
   automatic?: boolean
-  automaticModel?: { agentId: AgentId; model: string }
+  /** Older hosts only accepted a named Codex model. */
+  botModels?: true
+  automaticModel?: Pick<BotDelegationPolicy, 'agentId' | 'model'>
   policy: BotDelegationPolicy | null
   roles: BotSpecialistView[]
   active: number
@@ -80,7 +83,7 @@ export interface BotSpecialistJob {
   itemId: string
   itemRevision: number
   agentId?: AgentId
-  model?: string
+  model?: string | null
 }
 
 function fields(value: unknown, keys: string[]): value is Record<string, unknown> {
@@ -159,8 +162,7 @@ export function isDelegationPolicy(value: unknown): value is BotDelegationPolicy
       projects.length &&
     (value.tools === 'none' || value.tools === 'create_artifact') &&
     isAgentId(value.agentId) &&
-    harnessOf(value.agentId) === 'codex' &&
-    label(value.model, 512) &&
+    (value.model === null || label(value.model, 512)) &&
     integer(value.maxRoles, limits.roles) &&
     integer(value.maxConcurrent, limits.concurrent) &&
     integer(value.maxDaily, limits.daily) &&
@@ -241,11 +243,11 @@ export function parseSpecialistJob(
   if (!integer(itemRevision, Number.MAX_SAFE_INTEGER))
     return invalid('job.itemRevision must be the current positive revision from bot_items detail.')
   if (
-    (agentId !== undefined && (!isAgentId(agentId) || harnessOf(agentId) !== 'codex')) ||
-    (model !== undefined && !label(model, 512)) ||
+    (agentId !== undefined && !isAgentId(agentId)) ||
+    (model !== undefined && model !== null && !label(model, 512)) ||
     (agentId === undefined) !== (model === undefined)
   )
-    return invalid('Supply both a Codex agentId and model, or omit both for a standing grant.')
+    return invalid('Supply agentId and model together, or omit both to use the Bot settings.')
   return {
     category,
     responsibility,
@@ -255,7 +257,7 @@ export function parseSpecialistJob(
     project: scope,
     itemId,
     itemRevision,
-    ...(model && agentId ? { model, agentId } : {}),
+    ...(agentId && model !== undefined ? { model, agentId } : {}),
   }
 }
 

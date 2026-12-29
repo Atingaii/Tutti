@@ -12,6 +12,7 @@ import { useAccountStore } from '@renderer/stores/account'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { clientHost, enterRoom, isRoomChat } from '@renderer/features/bots/room-model'
 import { Glyph } from '@renderer/features/shell/glyph'
+import { botEngineLabel } from '@renderer/lib/bot-ui-state'
 import { botHost } from '@renderer/lib/host'
 import { hostPath, onHost } from '@renderer/lib/host-paths'
 import { openBotTask } from '@renderer/stores/bot-panel'
@@ -298,8 +299,8 @@ export function WorkRow({
       <span className="flex max-w-full flex-wrap items-center gap-x-2">
         <span className="truncate text-hint text-tertiary">
           {mode && r.sessionId ? t(mode === 'new' ? 'rooms.newWork' : 'rooms.resume') + ' · ' : ''}
-          {r.workspace ? t('rooms.workspace') : r.projectName} · {hostName} · {r.agentId}
-          {r.model ? ' · ' + r.model : ''}
+          {r.workspace ? t('rooms.workspace') : r.projectName} · {hostName} ·{' '}
+          {botEngineLabel(r, r.targetHostId)}
         </span>
         {r.sessionId && (
           <Button

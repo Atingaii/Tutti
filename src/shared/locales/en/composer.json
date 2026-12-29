@@ -130,6 +130,7 @@
     "failedTitle": "{{agent}} failed to start",
     "openSettings": "Open settings",
     "useAgent": "Use {{agent}}",
+    "nativeDefault": "Uses the agent’s default model",
     "reading": "Reading {{agent}}’s models…",
     "readFailed": "Couldn’t read {{agent}}’s models",
     "retry": "Retry"

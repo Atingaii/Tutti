@@ -779,7 +779,7 @@ export const SKILL_SPECS: readonly SkillSpec[] = [
       'not grant project access. A room does not require a specialist.\n' +
       '- Use `delegate_specialist` in the personal main chat for a standing responsibility ' +
       'the owner asks for. List current assignments first. Automatic delegation uses the ' +
-      'configured Codex model and the specialist works read-only on the supplied material.\n' +
+      'same agent and model as the main Bot unless a grant specifies another. Specialists work read-only on supplied material.\n' +
       '- Dispatch and manage sessions from a Bot main conversation: use the unified session tools ' +
       '(`list_targets`, `list_agents`, `list_sessions`, `start_session`, `get_session`, ' +
       '`read_session_history`, `send_message`, `stop_session`, `rename_session`, `archive_session`, ' +

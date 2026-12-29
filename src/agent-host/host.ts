@@ -4015,6 +4015,15 @@ export class AgentHost {
       agentOptions: (agentId) => this.agentOptions.get(agentId),
       refreshAgentLimits: (agentId) =>
         this.agents.refreshLimits(agentId, { skipCooldown: true, probePlan: false }),
+      providerConfig: (agentId) => this.agentProviders.getConfig(agentId),
+      ownerSelection: (sessionId, agentId) => {
+        const record = this.sessions.skillRecord(sessionId)
+        if (record?.agentId !== agentId || record.origin !== 'bot_main') return
+        return record.provider
+          ? { kind: 'provider', ...record.provider }
+          : { kind: 'official', model: record.model }
+      },
+      provider: (providerId) => this.providers.get(providerId),
       hasProviderBinding: (agentId, providerId) =>
         this.agentProviders?.getConfig(agentId).bindings.some((b) => b.providerId === providerId) ??
         true,

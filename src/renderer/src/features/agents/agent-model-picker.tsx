@@ -248,8 +248,8 @@ export interface AgentModelPickerProps {
   agents: readonly AgentStatus[]
   /** Live config options for `agentId` (New session start config or Session config). */
   config?: readonly ConfigOption[] | null
-  /** Bot-mode choice (`{ agentId, model, effort }`) when driven outside full `ConfigOption[]`. */
-  botChoice?: BotAgentChoice | null
+  /** Omit effort for a model-only choice. Null selects the agent's default effort. */
+  botChoice?: (Pick<BotAgentChoice, 'agentId' | 'model'> & { effort?: string | null }) | null
   /** Whether a turn is currently running (locks idle-only switches and selects). */
   running?: boolean
   /** Disables switching to agents other than `lockedAgentId ?? agentId` (e.g. mid-turn). */
@@ -459,6 +459,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   const effortGlow = useSettingsStore((s) => s.settings.appearance.effortGlow)
 
   const isBotMode = botChoice !== undefined && botChoice !== null
+  const modelOnly = isBotMode && botChoice.effort === undefined
   const activeProvider = useMemo<SessionProviderView | null>(() => {
     if (!botChoice) return suppliedProvider
     const decoded = decodeProviderModelChoice(botChoice.model ?? '')
@@ -714,7 +715,8 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         : null,
     [isBotMode, ownOptions, botOwnModel],
   )
-  const botOwnLevels = isBotMode ? botPickerLevelsOn(ownOptions, botOwnModel) : undefined
+  const botOwnLevels =
+    isBotMode && !modelOnly ? botPickerLevelsOn(ownOptions, botOwnModel) : undefined
   const botOwnDial =
     isBotMode && botOwnLevels
       ? dialStops(botOwnLevels, botChoice.effort ?? (botOwnLevels.value as string | undefined))
@@ -1433,7 +1435,8 @@ export const AgentModelPicker = memo(function AgentModelPicker({
     if (viewingCurrent) return curEffortVal
     return shownEffortOpt ? String(shownEffortOpt.value) : undefined
   })()
-  const shownDial = shownEffortOpt ? dialStops(shownEffortOpt, shownEffortValue) : null
+  const shownDial =
+    !modelOnly && shownEffortOpt ? dialStops(shownEffortOpt, shownEffortValue) : null
   const shownEfforts =
     !isRolesView && !reading && shownDial
       ? shownDial.stops.map((s) => ({
@@ -1444,6 +1447,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
       : []
 
   const effortUnsupported = Boolean(
+    !modelOnly &&
     !isRolesView &&
     !reading &&
     shownId &&
@@ -1582,6 +1586,9 @@ export const AgentModelPicker = memo(function AgentModelPicker({
   const hasBoundProviders = useGroupedMenu && boundProviders.length > 0
   const signInBlocks = shownNeed === 'sign-in' && !hasBoundProviders
 
+  const nativeDefault =
+    isBotMode && !useGroupedMenu && !!shownOptions && !shownModelOpt?.choices.length
+  const noModels = nativeDefault ? t('agentPicker.nativeDefault') : t('controls.noModels')
   const cardBody: ReactNode = (() => {
     if (isRolesView || !shownStatus || !shownId) return undefined
     const row = agentPickerRow(shownStatus)
@@ -1716,9 +1723,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         <div className="tutti-agent-picker__state">
           <AgentMark agent={shownStatus.id} size={28} hostId={hostId} />
           <div className="tutti-agent-picker__state-title">
-            {readError
-              ? t('agentPicker.readFailed', { agent: shownStatus.name })
-              : t('controls.noModels')}
+            {readError ? t('agentPicker.readFailed', { agent: shownStatus.name }) : noModels}
           </div>
           <div className="tutti-agent-picker__state-actions">
             {readError && (
@@ -1748,7 +1753,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
 
   const resolveBotModePick = (pickedId: string): BotAgentChoice | null => {
     if (!shownId || !isBotMode) return null
-    const wanted = viewingCurrent ? botChoice.effort : (viewBotEffort[shownId] ?? null)
+    const wanted = (viewingCurrent ? botChoice.effort : viewBotEffort[shownId]) ?? null
     const decoded = decodeProviderModelChoice(pickedId)
     if (decoded && shownHarnessId) {
       const bound = boundProviders.find((item) => item.provider.id === decoded.providerId)
@@ -1905,7 +1910,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
         ? t('agentPicker.addProviderCaption', { agent: shownStatus.name })
         : t('agentPicker.signInCaption', { agent: shownStatus.name })
     }
-    if (viewingCurrent) return undefined
+    if (viewingCurrent || nativeDefault) return undefined
     if (surface === 'bot') {
       return t('agentPicker.switchBot', { name: owner ?? '', agent: shownStatus.name })
     }
@@ -2228,7 +2233,7 @@ export const AgentModelPicker = memo(function AgentModelPicker({
             noModels:
               firstRead?.error && !shownOptions && shownId
                 ? t('agentPicker.readFailed', { agent: nameOf(shownId) })
-                : t('controls.noModels'),
+                : noModels,
             noMatch: t('controls.noModelMatch'),
             choose: t('controls.chooseModel'),
           }}

@@ -36,6 +36,7 @@ import {
   SelectValue,
 } from '@renderer/components/ui/select'
 import { minutesLabel } from '@renderer/features/routines/model'
+import { botEngineLabel } from '@renderer/lib/bot-ui-state'
 import { errorCode, errorMessage, hostAt } from '@renderer/lib/host'
 import { isWeb } from '@renderer/lib/platform'
 import { useBotsStore } from '@renderer/stores/bots'
@@ -166,7 +167,9 @@ export function BotDelegation({
         </p>
         {available && automatic && (
           <p className="mt-1 break-words text-small text-muted-foreground">
-            {automaticModel ? t('automaticHint', { model: automaticModel.model }) : t('needsModel')}
+            {automaticModel
+              ? t('automaticHint', { model: botEngineLabel(automaticModel, home) })
+              : t('needsModel')}
           </p>
         )}
         {offline && (
@@ -201,6 +204,8 @@ export function BotDelegation({
               botId={bot.id}
               home={home}
               policy={draft.policy}
+              botModels={!!view.botModels}
+              initialModel={draft.policy ?? automaticModel ?? (view.botModels ? bot : undefined)}
               disabled={blocked}
               onCancel={
                 request.kind === 'pending'
@@ -218,7 +223,7 @@ export function BotDelegation({
                 <div className="mb-3 grid gap-1 break-words text-small">
                   <p>
                     {t('policySummary', {
-                      model: policy.model,
+                      model: botEngineLabel(policy, home),
                       roles: policy.maxRoles,
                       concurrent: policy.maxConcurrent,
                       daily: policy.maxDaily,

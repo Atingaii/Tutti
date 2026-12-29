@@ -10115,6 +10115,20 @@ export class SessionManager {
     registerProject?: boolean
     bot: BotSessionRef
   }): Promise<{ sessionId: string; branch: string | null }> {
+    const specialist = params.bot.specialist
+    if (
+      specialist &&
+      (params.bot.role !== 'work' ||
+        params.bot.sourceKind !== 'handoff' ||
+        params.bot.homeHostId != null ||
+        !params.bot.requestId ||
+        params.registerProject !== false ||
+        params.level !== 'read' ||
+        params.worktree ||
+        params.mode ||
+        params.repositories?.length)
+    )
+      throw new HostError('forbidden', 'Specialist work requires a local read-only Bot workspace.')
     const { agents, projects, scratch } = this.deps
     if (!agents.has(params.agentId)) {
       throw invalidParams(t('agent.unknown', { agent: params.agentId }))
@@ -10135,11 +10149,13 @@ export class SessionManager {
     const now = this.now()
     const projectOwner =
       params.registerProject === false ? undefined : this.projectOwnerOf(projectPath)
-    const folders = worktree ? undefined : await this.sessionFoldersOf(projectPath, projectOwner)
-    const rawExtraOptions = params.options ?? {}
+    const folders =
+      worktree || specialist ? undefined : await this.sessionFoldersOf(projectPath, projectOwner)
+    const rawExtraOptions = specialist ? {} : (params.options ?? {})
     const resolvedProvider = this.resolveInitialProvider(
       params.agentId,
-      undefined,
+      // Specialist grants already pin an explicit provider or a native account.
+      specialist && !(params.model && decodeProviderModelChoice(params.model)) ? null : undefined,
       params.model ? { ...rawExtraOptions, model: params.model } : rawExtraOptions,
       Boolean(params.model),
     )
@@ -10187,7 +10203,9 @@ export class SessionManager {
     this.touch(live.id)
     if (newWorktree && worktree) this.prepareWorktree(projectPath, worktree)
     try {
-      const rawRemembered = this.deps.options?.rememberedOf(params.agentId) ?? {}
+      const rawRemembered = specialist
+        ? {}
+        : (this.deps.options?.rememberedOf(params.agentId) ?? {})
       const remembered = record.provider
         ? this.withoutRememberedModels(params.agentId, rawRemembered)
         : rawRemembered
@@ -15617,9 +15635,10 @@ ${bounded}
       agentTurn: false,
       autoSteering: false,
       prepared: null,
-      routineMode: null,
-      routineScope:
-        record.origin === 'bot_main' && record.bot?.botId && !record.botModeChosen
+      routineMode: record.bot?.specialist ? askingModeForScope(record.agentId, 'read') : null,
+      routineScope: record.bot?.specialist
+        ? { level: 'read', web: false }
+        : record.origin === 'bot_main' && record.bot?.botId && !record.botModeChosen
           ? (this.deps.botMainScope?.(record.bot.botId, record.agentId, record.id) ?? null)
           : null,
       routineReadRoots: [],
@@ -15747,12 +15766,14 @@ ${bounded}
     if (
       specialist &&
       (record.origin !== 'bot_work' ||
-        harnessOf(record.agentId) !== 'codex' ||
-        record.bot?.sourceKind !== 'handoff')
+        record.bot?.role !== 'work' ||
+        !record.bot.requestId ||
+        record.bot.homeHostId != null ||
+        record.bot.sourceKind !== 'handoff')
     )
       throw new HostError(
         'forbidden',
-        'A specialist assignment needs its original read-only Codex session.',
+        'A specialist assignment needs its original read-only Bot session.',
       )
     const project: ProjectState = personalFollowUp
       ? { trusted: false, servers: [], declared: [] }
@@ -15872,6 +15893,9 @@ ${bounded}
         officialProviderIsolation = true
       }
     }
+    if (specialist && record.provider && !this.deps.agentProviders) {
+      throw new HostError('unavailable', 'The approved model API is no longer available.')
+    }
     if (record.provider && this.deps.agentProviders) {
       // 纯静态直连参数装配：无动态网关租约，不干扰任何运行中的会话或后台上下文读取。
       const prepared = await this.deps.agentProviders.prepareSessionLaunch({
@@ -15879,6 +15903,7 @@ ${bounded}
         agentId: record.agentId,
         providerId: record.provider.providerId,
         model: record.provider.model,
+        ...(specialist ? { requireBoundModel: true } : {}),
         projectTrusted: project.trusted,
       })
       record.provider = {
@@ -21171,6 +21196,11 @@ ${bounded}
     level: BotGrantLevel,
     requestedMode: string | null,
   ): void {
+    if (live.record.bot?.specialist) {
+      live.routineScope = { level: 'read', web: false }
+      live.routineMode = askingModeForScope(agentId, 'read')
+      return
+    }
     if (level === 'full') {
       this.configureScopedOrTieredPermission(live, {
         agentId,
@@ -37112,6 +37142,7 @@ ${bounded}
    * as outside the session workspace.
    */
   private scopeExtraRoots(live: Live): { readRoots: string[]; writeRoots: string[] } {
+    if (live.record.bot?.specialist) return { readRoots: [], writeRoots: [] }
     const bot = live.record.bot
     const readRoots = new Set<string>(
       bot ? (this.deps.botReadRoots?.(bot.botId, live.id) ?? []) : live.routineReadRoots,
@@ -37506,6 +37537,11 @@ ${bounded}
         this.touch(live.id)
         return Promise.resolve({ optionId })
       }
+    }
+    // A specialist never inherits broader session approvals or the owner's tool grants.
+    if (live.record.bot?.specialist) {
+      const deny = request.options.find((option) => option.kind === 'reject_once')
+      return Promise.resolve(deny ? { optionId: deny.id } : 'cancelled')
     }
     // 定时任务使用显式 permissionMode（routineScope 为 null）时，仍须放行已声明的额外可读文件夹
     // 只读/搜索请求，并在 full-access 下同步覆盖项目外只读访问，避免卡在逐次授权审批。

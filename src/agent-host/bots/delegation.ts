@@ -73,7 +73,7 @@ interface Home {
     sessionId: string,
   ): { input: BotItemTurn; scope: string; readOnly: boolean } | null
   defaultModel(bot: Bot): BotDelegationView['automaticModel']
-  model(agentId: AgentId, model: string): void
+  model(agentId: AgentId, model: string | null): void
   project(botId: string, scope: BotTargetRef): Promise<void>
   constraints(bot: Bot, session: string, job: BotSpecialistJob): Promise<string[]>
   create(botId: string, ownerId: string, draft: BotDraft): Promise<void>
@@ -168,7 +168,7 @@ export class SpecialistCoordinator {
     bot: Bot | undefined,
     owner: string,
     agentId: AgentId,
-    model: string,
+    model: string | null,
   ): bot is Bot {
     if (!bot || bot.id === owner || bot.paused || bot.agentId !== agentId || bot.model !== model)
       return false
@@ -247,6 +247,7 @@ export class SpecialistCoordinator {
     return {
       revision,
       policy,
+      botModels: true,
       automatic: state.automatic === true,
       automaticModel,
       roles,
@@ -256,6 +257,9 @@ export class SpecialistCoordinator {
   }
 
   mayStart(job: SpecialistJob, work: BotRequest): boolean {
+    if (job.agentId ? job.agentId !== work.agentId : harnessOf(work.agentId) !== 'codex')
+      return false
+    this.home.model(work.agentId, job.model)
     const state = this.ledger.read(job.owner)
     const role = state.roles.find((r) => r.id === job.roleId)
     const owner = this.home.bots.get(job.owner)
@@ -447,11 +451,17 @@ export class SpecialistCoordinator {
     const constraints = await this.home.constraints(bot, session, job)
     const preset = original ? this.home.bots.get(original.botId) : undefined
     const engine = policy ?? this.automaticModel(state)
-    const agentId = job.agentId ?? preset?.agentId ?? engine?.agentId ?? bot.agentId
-    const model =
-      job.model ?? preset?.model ?? engine?.model ?? (agentId === bot.agentId ? bot.model : null)
-    if (!model || harnessOf(agentId) !== 'codex')
-      refuse('Choose an explicit read-only Codex model for this assignment.')
+    // Keep the account and model together, including a deliberately selected native default.
+    const selected =
+      job.agentId !== undefined && job.model !== undefined
+        ? { agentId: job.agentId, model: job.model }
+        : (preset ?? engine ?? this.home.defaultModel(bot))
+    if (!selected)
+      throw new HostError(
+        'unavailable',
+        'The Bot model is no longer available. Refresh the Bot model list.',
+      )
+    const { agentId, model } = selected
     this.home.model(agentId, model)
     if (preset && !this.accepts(preset, owner, agentId, model))
       refuse('The specialist is paused or its model, privacy or grants have changed.')
@@ -547,6 +557,7 @@ export class SpecialistCoordinator {
       id,
       roleId: role.id,
       owner,
+      agentId,
       model,
       basis,
       botId: worker,

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isAgentId, type AgentId } from '@shared/agents'
 import type { BotTargetRef } from '@shared/bots'
 import { isTimeLimit } from '@shared/routines'
 import {
@@ -31,7 +32,9 @@ export interface SpecialistJob {
   fingerprint: string
   basis: string
   owner: string
-  model: string
+  /** Absent on receipts from the Codex-only ledger. */
+  agentId?: AgentId
+  model: string | null
   tools: BotDelegationPolicy['tools']
   minutes: BotDelegationPolicy['timeLimitMinutes']
   phase: 'reserved' | 'claiming' | 'started' | 'refused'
@@ -132,8 +135,8 @@ function validJob(v: unknown): v is SpecialistJob {
     id(v.messageId) &&
     id(v.owner) &&
     id(v.basis) &&
-    typeof v.model === 'string' &&
-    !!v.model &&
+    (v.agentId === undefined || isAgentId(v.agentId)) &&
+    ((v.agentId !== undefined && v.model === null) || (typeof v.model === 'string' && !!v.model)) &&
     id(v.itemId) &&
     id(v.handoffId) &&
     (v.entryId === undefined || id(v.entryId)) &&

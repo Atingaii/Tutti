@@ -119,12 +119,12 @@ Pause, resume and take over apply to the selected task. Confirming takeover lets
 
 For a continuing responsibility, ask in the personal main chat. Try “Assign a specialist to review upgrade compatibility from now on. First compare these two logs.” The Bot can create or reuse a specialist. Check **Model → Specialist delegation → Assigned roles** to see who took the role. Next time, try “Have the same compatibility specialist compare these two new logs.” For daily checks, also schedule a routine.
 
-With task coordination on, automatic delegation uses the Bot’s Codex model or the home computer’s Codex default. A usable Codex model is required. Custom limits and previous revocations are preserved. Choose **Ask each time** to review each assignment.
+With task coordination on, new specialists use the main Bot’s agent, account and model automatically. An agent without a model list uses its own default. Existing specialists keep their assigned models. Custom limits and previous revocations stay in effect. Choose **Ask each time** to review each assignment.
 
 - In **Memory**, edit, save or dismiss private suggestions. Only saved suggestions become long-term memories.
 - Ask the Bot to check once by a deadline or specify a schedule and reporting conditions. Check your quoted request and the scope on the confirmation card. Checks without changes can stay in the run history. Reschedule or disable them in **Routines**.
-- To limit automatic delegation, open **Model → Specialist delegation**. Choose responsibility categories, source projects, a fixed Codex model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
-- Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Native read-only Codex can still read files outside the workspace. Check this before approving a specialist or a scheduled model check. Revoking a grant stops future assignments. Stop active work in task details.
+- To limit automatic delegation, open **Model → Specialist delegation**. Choose responsibility categories, source projects, an agent, a model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
+- Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Tutti requests read-only access. The agent’s runtime determines which files it can read and whether it can access the network. Revoking a grant stops future assignments. Stop active work in task details.
 
 ## Marketplace and workflows
 

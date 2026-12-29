@@ -145,7 +145,7 @@ export const SHEET_LIMITS = {
   chartMinSize: 120,
   chartSize: 2_000,
   filterValues: 1_000,
-  filterValue: 255,
+  filterValue: 32_767,
 } as const
 
 /** The fills the viewer's tools offer, light enough for dark text in either theme. */
@@ -794,14 +794,14 @@ export function resolveCells(book: Workbook, sheet: WorkbookSheet): ResolvedCell
 
 /** The cells a sheet's content reaches, empty ones inside it included; null when it has none. */
 export function usedRange(cells: readonly ResolvedCell[]): CellRange | null {
-  const filled = cells.filter((cell) => cell.value !== null || cell.formula !== null)
-  if (filled.length === 0) return null
-  return {
-    r1: 0,
-    c1: 0,
-    r2: Math.max(...filled.map((cell) => cell.row)),
-    c2: Math.max(...filled.map((cell) => cell.col)),
+  let r2 = -1
+  let c2 = -1
+  for (const cell of cells) {
+    if (cell.value === null && cell.formula === null) continue
+    r2 = Math.max(r2, cell.row)
+    c2 = Math.max(c2, cell.col)
   }
+  return r2 < 0 ? null : { r1: 0, c1: 0, r2, c2 }
 }
 
 function sortedKeys(style: CellStyle): CellStyle {

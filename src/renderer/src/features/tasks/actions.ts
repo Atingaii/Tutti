@@ -1,8 +1,11 @@
 // What the task's row and page change on its host.
 
+import { Archive01Icon } from '@hugeicons/core-free-icons'
+import type { TaskSummary } from '@shared/workflow'
 import type { WorkflowPermissionMode } from '@shared/permission-modes'
 import { toast } from '@renderer/components/ui/toast'
 import { errorMessage, host } from '@renderer/lib/host'
+import { i18n } from '@renderer/lib/i18n'
 import { useTasksStore } from '@renderer/stores/tasks'
 
 type TaskChange = {
@@ -22,4 +25,20 @@ export async function updateTask(taskId: string, change: TaskChange): Promise<vo
     toast(errorMessage(error))
     throw error
   }
+}
+
+/** Archives with a toast that undoes it. */
+export function archiveTask(task: TaskSummary): void {
+  void updateTask(task.id, { archived: true }).then(
+    () =>
+      toast(
+        i18n.t('tasks:menu.archived', { title: task.title }),
+        {
+          label: i18n.t('sidebar:row.undo'),
+          onClick: () => void updateTask(task.id, { archived: false }).catch(() => {}),
+        },
+        { icon: Archive01Icon },
+      ),
+    () => {},
+  )
 }

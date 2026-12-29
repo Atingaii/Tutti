@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/terminal-host/server.ts
 import { withOperation } from '@shared/log/process-log'
 import { logRequest } from '@shared/log/requests'
 import type { PortChannel } from '@shared/port-channel'
@@ -99,7 +100,10 @@ export class PortServer {
   }
 
   private closed(id: string): void {
-    if (!this.ports.delete(id)) return
+    const port = this.ports.get(id)
+    if (!port) return
+    this.ports.delete(id)
+    port.close()
     this.devices.delete(id)
     this.onClose(id)
   }

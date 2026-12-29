@@ -3,7 +3,6 @@
 // its pages build.
 
 import {
-  displayTitle,
   MARKET_NAME,
   specInputs,
   type CatalogServer,
@@ -188,7 +187,7 @@ export function listingTitle(scope: HostScope, key: string): string | null {
   }
   if (ref.kind === 'mcp') return findListing(scope, ref.id, mcp)?.title ?? null
   const name = catalogSkill(scope, ref.id)?.name ?? skills.find((s) => s.id === ref.id)?.name
-  return name ? displayTitle(name) : null
+  return name ?? null
 }
 
 /** A listing of the Tutti Marketplace, from its page or the directory the host last gave. */

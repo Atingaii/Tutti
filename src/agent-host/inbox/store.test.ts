@@ -20,6 +20,136 @@ afterEach(async () => {
 })
 
 describe('AgentInboxStore', () => {
+  it('keeps failed answers open and allows one simultaneous delivery per receipt', async () => {
+    const store = new AgentInboxStore({ file: agentInboxFile(await makeTempDir(), () => {}) })
+    await store.load()
+    const { id } = await store.upsertAutoArchiveSummary({
+      sessionId: 's1',
+      kind: 'report',
+      title: 'Done',
+      taskTitle: 'Review',
+    })
+    const answer = { text: 'One more change' }
+    const send = (deliver: () => Promise<boolean>) =>
+      store.deliverAnswer(id, answer, { label: 'Reply', outcome: 'Sent' }, deliver)
+    await expect(send(async () => false)).rejects.toMatchObject({ code: 'conflict' })
+    expect(store.get(id)?.status).toBe('open')
+    let count = 0
+    const deliver = async () => {
+      count++
+      store.resolveOpenForSessions(['s1'], { kinds: ['report'] })
+      return true
+    }
+    const [first, duplicate] = await Promise.allSettled([send(deliver), send(deliver)])
+    expect(first).toMatchObject({
+      status: 'fulfilled',
+      value: { status: 'done', done: { outcome: 'Sent' } },
+    })
+    expect(duplicate.status).toBe('rejected')
+    expect(count).toBe(1)
+    await store.flush()
+  })
+
+  it('does not resurrect an erased session if an Inbox write completes late', async () => {
+    const events: AgentInboxChangedEvent[] = []
+    let finish!: (written: boolean) => void
+    const pending = new Promise<boolean>((resolve) => {
+      finish = resolve
+    })
+    const store = new AgentInboxStore({
+      file: {
+        load: async () => ({ version: 1, items: [] }),
+        save: () => {},
+        flush: async () => {},
+        flushWritten: () => pending,
+      },
+      onChanged: (event) => events.push(event),
+    })
+    await store.load()
+    const writing = store.upsertAutoArchiveSummary({
+      sessionId: 'deleted',
+      kind: 'report',
+      title: 'Done',
+      taskTitle: 'Review',
+    })
+    expect(store.list()).toEqual([])
+    store.removeForSessions(['deleted'])
+    const keep = store.add({ sessionId: 'other', kind: 'report', title: 'OK', taskTitle: 'Other' })
+    finish(true)
+    await expect(writing).rejects.toMatchObject({ code: 'conflict' })
+    expect(store.list()).toEqual([keep])
+    expect(events).toEqual([{ type: 'agentInbox.changed', item: keep }])
+  })
+
+  it('keeps only the auto-archive summary open through archive and restart', async () => {
+    const dir = await makeTempDir()
+    const openStore = () => new AgentInboxStore({ file: agentInboxFile(dir, () => {}) })
+    const store = openStore()
+    await store.load()
+    const draft = {
+      sessionId: 'ses-1',
+      turnId: 'turn-4',
+      kind: 'report' as const,
+      taskTitle: 'Publish',
+      title: 'Built',
+      context: 'Asset ready',
+      notDone: 'Deployment',
+      facts: [{ label: 'Build', value: '', url: 'https://example.org/build' }],
+    }
+    const normal = store.add(draft)
+    const summary = await store.upsertAutoArchiveSummary(draft)
+    const repeated = await store.upsertAutoArchiveSummary({ ...draft, title: 'Verified' })
+    expect(repeated.id).toBe(summary.id)
+    store.resolveOpenForSessions(['ses-1'], {
+      label: 'Archived',
+      outcome: 'Session archived',
+      preserveAutoArchiveSummaries: true,
+    })
+    store.setSessionArchived('ses-1', true)
+    await store.flush()
+    const restored = openStore()
+    await restored.load()
+    expect(restored.get(normal.id)?.status).toBe('done')
+    expect(restored.list({ status: 'open' })).toMatchObject([
+      {
+        ...draft,
+        title: 'Verified',
+        id: summary.id,
+        autoArchiveSummary: true,
+        unread: true,
+        sessionArchived: true,
+        wasArchived: true,
+      },
+    ])
+    restored.setSessionArchived('ses-1', false)
+    expect(restored.get(summary.id)).toMatchObject({ sessionArchived: false, wasArchived: true })
+    await restored.flush()
+  })
+
+  it('does not publish an auto-archive summary on a failed durable write', async () => {
+    const events: AgentInboxChangedEvent[] = []
+    const store = new AgentInboxStore({
+      file: {
+        load: async () => ({ version: 1, items: [] }),
+        save: () => {},
+        flush: async () => {},
+        flushWritten: async () => false,
+      },
+      onChanged: (event) => events.push(event),
+    })
+    await store.load()
+    await expect(
+      store.upsertAutoArchiveSummary({
+        sessionId: 'ses-1',
+        kind: 'report',
+        title: 'Built',
+        taskTitle: 'Build',
+      }),
+    ).rejects.toThrow()
+    expect(store.list()).toEqual([])
+    expect(events).toEqual([])
+  })
+
   it('persists open and done items across restarts and emits agentInbox.changed events', async () => {
     const dir = await makeTempDir()
     let now = 10_000

@@ -202,7 +202,10 @@ export class RoutineScheduler {
       this.deps.resourcePressure &&
       this.deps
         .routines()
-        .some((r) => r.enabled && occurrencesBetween(r.schedule, r.checkedThrough, now))
+        .some(
+          (r) =>
+            r.enabled && occurrencesBetween(r.schedule, r.checkedThrough, now, this.timeZone()),
+        )
     ) {
       // Leave checkedThrough untouched so work deferred under pressure is still due.
       this.checking = true

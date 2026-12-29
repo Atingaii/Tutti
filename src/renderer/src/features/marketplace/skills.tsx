@@ -26,7 +26,6 @@ import type {
   SkillFilesResult,
   SkillTrust,
 } from '@shared/marketplace'
-import { displayTitle } from '@shared/marketplace'
 import { Dropdown, Icon } from '@renderer/components/affect/app-shell'
 import { Button } from '@renderer/components/affect/button'
 import { AgentMark } from '@renderer/components/agents/agent-mark'
@@ -94,7 +93,7 @@ export function SkillRow({
   const isOfficial = skill.official || skill.trust === 'official'
   return (
     <ItemRow
-      title={displayTitle(skill.name)}
+      title={skill.name}
       subject={skillSubject(skill.name)}
       tag={isOfficial ? <OfficialBadge /> : undefined}
       meta={
@@ -108,7 +107,7 @@ export function SkillRow({
       onOpen={open}
       end={
         <AddControl
-          name={displayTitle(skill.name)}
+          name={skill.name}
           label={t('row.add')}
           state={busy ? 'busy' : kept ? 'on' : 'off'}
           onOpen={open}
@@ -151,7 +150,7 @@ function SkillInstallForm({ skill, onDone }: { skill: CatalogSkill; onDone: () =
   }
   return (
     <form className="k-mkt-install" onSubmit={submit}>
-      <b>{t('install.title', { name: displayTitle(skill.name) })}</b>
+      <b>{t('install.title', { name: skill.name })}</b>
       <span>{t('skill.installNote')}</span>
       {tools.length > 0 && (
         <div className="k-mkt-install__runs">
@@ -486,7 +485,7 @@ function ManagedSkillListing({
   }
 
   const name = kept?.name ?? entry!.name
-  const title = displayTitle(name)
+  const title = name
   const description = entry?.description ?? kept?.description ?? null
   const publisher = entry?.publisher ?? null
   const official = entry?.official ?? false

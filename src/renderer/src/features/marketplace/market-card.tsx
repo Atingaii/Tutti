@@ -15,7 +15,7 @@ import {
   type CommunityItem,
 } from '@shared/market-community'
 import type { PublishKind } from '@shared/market-publish'
-import { displayTitle, type CatalogServer, type CatalogSkill } from '@shared/marketplace'
+import { type CatalogServer, type CatalogSkill } from '@shared/marketplace'
 import type { NativePluginRecord } from '@shared/native-plugins'
 import { communityName, communityDescription, nativePluginLocaleText } from './builtin-title'
 import type { WireWorkflowEntry } from '@shared/workflow'
@@ -268,7 +268,7 @@ export function SkillDiscoverCard({
     s.settings.marketplace.skills.some((x) => x.name === skill.name && x.id !== skill.id),
   )
 
-  const title = displayTitle(skill.name)
+  const title = skill.name
   const verified = skill.official || skill.trust === 'official' || skill.trust === 'verified'
   const open = () => openMarketplace({ item: itemKey({ kind: 'skill', id: skill.id }), tab })
 

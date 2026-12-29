@@ -16,12 +16,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { BUILTIN_SKILL_GROUP, type TuttiBuiltinGroup } from '@shared/tutti-builtin'
-import {
-  displayTitle,
-  type AgentOwnSkill,
-  type BuiltinSkill,
-  type MarketSkill,
-} from '@shared/marketplace'
+import { type AgentOwnSkill, type BuiltinSkill, type MarketSkill } from '@shared/marketplace'
 import type { SkillTerminalRow } from '@shared/skill-terminal'
 import type { AgentId } from '@shared/thread'
 import { Dropdown, Icon } from '@renderer/components/affect/app-shell'
@@ -120,7 +115,7 @@ function ManagedSkillRow({
       <ItemTile subject={skillSubject(skill.name)} />
       <button type="button" className="k-v2-mgmt-row__main" onClick={open}>
         <span className="k-v2-mgmt-row__top">
-          <span className="k-v2-mgmt-row__title">{displayTitle(skill.name)}</span>
+          <span className="k-v2-mgmt-row__title">{skill.name}</span>
           {fromPlugin && <FromPlugin itemId={skill.id} />}
           {updateInfo?.hasUpdate && (
             <span className="k-v2-tag" data-tone="attention">
@@ -312,7 +307,7 @@ function ExternalSkillRow({
       <ItemTile subject={skillSubject(item.name)} quiet />
       <div className="k-v2-mgmt-row__main">
         <span className="k-v2-mgmt-row__top">
-          <span className="k-v2-mgmt-row__title">{displayTitle(item.name)}</span>
+          <span className="k-v2-mgmt-row__title">{item.name}</span>
           {hasSameName && (
             <span className="k-v2-tag" data-tone="attention">
               {t('skills.conflict.sameNameTag')}
@@ -416,7 +411,10 @@ export function SkillsLibrary({
   const filteredKept = useMemo(
     () =>
       kept.filter((skill) =>
-        matchesText([skill.name, displayTitle(skill.name), skill.description, skill.origin], query),
+        matchesText(
+          [skill.name, skill.name.replace(/[-_]+/g, ' '), skill.description, skill.origin],
+          query,
+        ),
       ),
     [kept, query],
   )
@@ -440,7 +438,10 @@ export function SkillsLibrary({
   const external = useMemo(() => {
     const merged = mergeExternalSkills(skillsData?.own ?? [])
     return merged.filter((item) =>
-      matchesText([item.name, displayTitle(item.name), item.description, item.folder], query),
+      matchesText(
+        [item.name, item.name.replace(/[-_]+/g, ' '), item.description, item.folder],
+        query,
+      ),
     )
   }, [skillsData, query])
 

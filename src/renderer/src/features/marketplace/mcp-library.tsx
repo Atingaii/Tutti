@@ -15,7 +15,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
 import { isBuiltinToolDisabled, type TuttiBuiltinGroup } from '@shared/tutti-builtin'
-import type { McpCheck, McpDiscoveryRow } from '@shared/mcp-discovery'
+import type { McpDiscoveryRow } from '@shared/mcp-discovery'
 import { tokensOf } from '@shared/mcp-insight'
 import type { MarketServer, McpSpec } from '@shared/marketplace'
 import { Dropdown, Icon } from '@renderer/components/affect/app-shell'
@@ -58,21 +58,29 @@ function hostname(spec: McpSpec): string {
   return URL.parse(spec.url)?.hostname ?? ''
 }
 
-export function McpState({ server, check }: { server: MarketServer; check?: McpCheck }) {
+export function McpState({
+  server,
+  check,
+}: {
+  server: MarketServer
+  check?: ReturnType<typeof useMcpState>
+}) {
   const { t } = useTranslation('marketplace')
   const state = check?.state ?? 'idle'
   const label =
-    check?.state === 'error'
-      ? t(`mcp.reason.${check.reason}`, {
-          command: server.spec.type === 'stdio' ? server.spec.command : '',
-          detail: check.detail ? ': ' + check.detail : '',
-          name: check.detail,
-          seconds: check.seconds,
-          step: t(`mcp.step.${check.step ?? 'initialize'}`),
-          status: check.status,
-          host: hostname(server.spec),
-        })
-      : t(`mcp.state.${check?.state ?? 'idle'}`)
+    check?.state === 'disconnected'
+      ? t('market.is.notConnected')
+      : check?.state === 'error'
+        ? t(`mcp.reason.${check.reason}`, {
+            command: server.spec.type === 'stdio' ? server.spec.command : '',
+            detail: check.detail ? ': ' + check.detail : '',
+            name: check.detail,
+            seconds: check.seconds,
+            step: t(`mcp.step.${check.step ?? 'initialize'}`),
+            status: check.status,
+            host: hostname(server.spec),
+          })
+        : t(`mcp.state.${check?.state ?? 'idle'}`)
   return (
     <span
       className="k-mcp-state"
@@ -121,6 +129,7 @@ export function McpSignIn({ server }: { server: MarketServer }) {
   const { t } = useTranslation('marketplace')
   const scope = useHostScope()
   const [busy, setBusy] = useState(false)
+  const connection = scope.useMarketplaceStore((s) => s.connections?.[server.id])
   const remote = server.spec.type === 'http'
   const oauth = server.spec.type === 'http' && server.spec.oauth !== undefined
   const url = server.spec.type === 'http' ? server.spec.url : ''
@@ -156,7 +165,16 @@ export function McpSignIn({ server }: { server: MarketServer }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote, oauth, scope.hostId, server.id])
   if (!remote) return null
-  if (oauth) return <ConnectButton server={server} kept={server} label={t('mcp.signIn')} />
+  if (oauth)
+    return (
+      <ConnectButton
+        server={server}
+        kept={server}
+        label={t(
+          connection?.state === 'needs-reconnect' ? 'market.do.reconnect' : 'market.do.connect',
+        )}
+      />
+    )
   return (
     <Button size="sm" variant="secondary" loading={busy} onClick={() => void detect()}>
       {t('mcp.signIn')}
@@ -307,7 +325,9 @@ function LibraryRow({ server, listing }: { server: MarketServer; listing: Listin
         {/* 严格固定顺序：[条件操作] -> [Agent标志组] -> [开关] -> [>] */}
         <div className="k-v2-mgmt-end">
           <div className="k-v2-slot-act">
-            {check?.state === 'needs-sign-in' && <McpSignIn server={server} />}
+            {(check?.state === 'disconnected' || check?.state === 'needs-sign-in') && (
+              <McpSignIn server={server} />
+            )}
             {check?.state === 'error' && <McpCheckButton server={server} />}
             {changes && (
               <Button size="sm" variant="secondary" onClick={() => setReviewing(true)}>

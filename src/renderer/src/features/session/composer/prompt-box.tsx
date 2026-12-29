@@ -45,9 +45,9 @@ import { isWeb, menuCollisionPadding } from '@renderer/lib/platform'
 import { useFormattedShortcut } from '@renderer/lib/shortcuts'
 import { cn } from '@renderer/lib/utils'
 import { PLUGIN_REF_LIMITS } from '@shared/plugin-refs'
-import { botChats, type BotView } from '@shared/bots'
+import { botChats } from '@shared/bots'
 import { memberKey } from '@shared/bot-rooms'
-import { useMembers } from '@renderer/features/bots/room-model'
+import { useMembers, type MemberProfile } from '@renderer/features/bots/room-model'
 import { botHost } from '@renderer/lib/host'
 import { useResolveHostLabel } from '@renderer/stores/hosts'
 import { BotRecipients } from './bot-recipients'
@@ -168,7 +168,7 @@ import { useBoxText, type PromptBoxState } from './use-prompt-box'
 // What sends, and how, is each one's own.
 
 type HostMentionRow = { kind: 'host'; host: MentionableHostRow }
-type BotMentionRow = { kind: 'bot'; bot: BotView }
+type BotMentionRow = { kind: 'bot'; bot: MemberProfile }
 type AssignModelEntryRow = { kind: 'assign_model_entry' }
 type ModelCandidateMentionRow = { kind: 'model_candidate'; candidate: MatchedModelMentionCandidate }
 type ProjectSessionMentionRow = { kind: 'project_session'; session: GrantedBotSessionRow }
@@ -513,7 +513,6 @@ export const PromptBox = memo(function PromptBox({
   const inBotChat = activeBotId !== null
   const { t: tb } = useTranslation('bots')
   const hostLabel = useResolveHostLabel()
-  const addressable = useMembers(shown && activeBotId ? activeBotId : '')
 
   // Tracks active "Reference files" browse mode and current drilled-in folder for this `@` trigger.
   const [browseScope, setBrowseScope] = useState<MentionBrowseScope | null>(null)
@@ -613,6 +612,7 @@ export const PromptBox = memo(function PromptBox({
         : undefined,
     [chair, draft],
   )
+  const addressable = useMembers(shown && activeBotId ? activeBotId : '', addressChat?.id)
   const choices = useMemo(
     () =>
       new Map(
@@ -631,7 +631,10 @@ export const PromptBox = memo(function PromptBox({
     if (!shown || !mention || fileBrowseMode || !botsById) return []
     const q = mention.query.trim().toLowerCase()
     const limit = q === '' && projectSessionRows.length > 0 ? 4 : 6
-    return sortedBots(botsById)
+    const assistants = addressChat?.room
+      ? chair?.roomAssistants?.filter((a) => !a.removed && a.chatId === addressChat.id)
+      : undefined
+    return [...(assistants ?? []), ...sortedBots(botsById)]
       .filter((b) => {
         if (activeBotId && b.id === activeBotId)
           return (
@@ -1672,19 +1675,23 @@ export const PromptBox = memo(function PromptBox({
                                 name={row.bot.name}
                                 botId={row.bot.id}
                                 size={20}
-                                status={row.bot.status}
+                                status={'status' in row.bot ? row.bot.status : undefined}
                               />
                               <span className="truncate font-medium text-primary">
                                 {row.bot.name}
                               </span>
-                              <span className="shrink-0 font-mono text-hint text-tertiary">
-                                @{row.bot.handle}
-                              </span>
+                              {!('chatId' in row.bot) && (
+                                <span className="shrink-0 font-mono text-hint text-tertiary">
+                                  @{row.bot.handle}
+                                </span>
+                              )}
                               {inBotChat && (
                                 <span className="ms-auto truncate text-hint text-tertiary">
                                   {row.bot.id === activeBotId
                                     ? tb('rooms.chair')
-                                    : hostLabel(botHost(row.bot.id))}
+                                    : 'chatId' in row.bot
+                                      ? tb('rooms.roomOnly')
+                                      : hostLabel(botHost(row.bot.id))}
                                 </span>
                               )}
                             </div>

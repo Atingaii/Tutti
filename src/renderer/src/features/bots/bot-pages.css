@@ -5627,6 +5627,10 @@ button.kbs-crumb:hover {
   padding: 2px 12px 14px;
   background: var(--bg-app);
 }
+.kbp-seg--with-items .ui-segc[data-size='lg'] {
+  --ui-segc-px: var(--space-1);
+  --ui-segc-gap: var(--space-1);
+}
 .kbp-seg--sticky {
   padding-top: 0;
   padding-bottom: 12px;

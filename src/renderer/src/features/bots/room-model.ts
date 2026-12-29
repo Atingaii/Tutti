@@ -6,9 +6,18 @@ import {
   normalizeBotCollab,
   type BotChat,
   type BotRequest,
+  type RoomAssistant,
+  type RoomJob,
   type BotView,
 } from '@shared/bots'
-import { memberKey, type BotMember, type BotRoom, type BotRoomAction } from '@shared/bot-rooms'
+import {
+  canLinkMember,
+  canResumeMember,
+  memberKey,
+  type BotMember,
+  type BotRoom,
+  type BotRoomAction,
+} from '@shared/bot-rooms'
 import { toBotPerspectiveHostId } from '@shared/bot-session-mentions'
 import { botHost, hostAt } from '@renderer/lib/host'
 import { sortedBots, useBotsStore } from '@renderer/stores/bots'
@@ -33,12 +42,23 @@ export function canInviteBot(bot: BotView, chairId: string, hostId: string | nul
   )
 }
 
-export function useMembers(chairId: string) {
+export function roomAssistant(
+  chair: BotView | undefined,
+  chatId: string | undefined,
+  member: BotMember,
+) {
+  return member.hostId === null && chatId
+    ? chair?.roomAssistants?.find((a) => a.chatId === chatId && a.id === member.botId)
+    : undefined
+}
+
+export type MemberProfile = BotView | RoomAssistant
+export function useMembers(chairId: string, chatId?: string, includeRemoved = false) {
   const byId = useBotsStore((s) => (chairId ? s.byId : null))
   const homes = useBotsStore((s) => (chairId ? s.homes : null))
   const self = useHostsStore((s) => s.status?.self.hostId)
   return useMemo(() => {
-    const members = new Map<string, { member: BotMember; bot: BotView; allowed: boolean }>()
+    const members = new Map<string, { member: BotMember; bot: MemberProfile; allowed: boolean }>()
     if (!byId || !homes) return members
     const home = homes[chairId] ?? null
     for (const bot of sortedBots(byId)) {
@@ -49,8 +69,15 @@ export function useMembers(chairId: string) {
       const allowed = canInviteBot(bot, chairId, hostId)
       members.set(memberKey(member), { member, bot, allowed })
     }
+    if (chatId) {
+      for (const bot of byId[chairId]?.roomAssistants ?? []) {
+        if (bot.chatId !== chatId || (bot.removed && !includeRemoved)) continue
+        const member = { hostId: null, botId: bot.id }
+        members.set(memberKey(member), { member, bot, allowed: true })
+      }
+    }
     return members
-  }, [chairId, byId, homes, self])
+  }, [chairId, chatId, byId, homes, self, includeRemoved])
 }
 
 export function clientHost(hostId: string | null, home: string | null) {
@@ -115,12 +142,22 @@ export function useRoomActivity(bot: BotView, chat?: RoomChat) {
 
 export type RoomActivity = ReturnType<typeof useRoomActivity>
 
+export function canResumeWork(r: RoomJob | BotRequest, home: string | null) {
+  return 'resume' in r ? r.resume : canResumeMember(r, home)
+}
+
+export function canLinkWork(r: RoomJob | BotRequest, home: string | null) {
+  return 'link' in r ? r.link : canLinkMember(r, home)
+}
+
 export function worksFor(
   chair: BotView,
   chat: BotChat,
   member: BotMember,
   requests: Record<string, BotRequest>,
 ) {
+  const assistant = roomAssistant(chair, chat.id, member)
+  if (assistant) return [...assistant.work].sort((a, b) => b.updatedAt - a.updatedAt)
   const work = new Map<string, BotRequest>()
   const home = clientHost(member.hostId, botHost(chair.id))
   if (member.hostId === null) {

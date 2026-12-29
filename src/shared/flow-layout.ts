@@ -4,7 +4,7 @@
 // Workflow's own order, since no graph layout library is part of the app. `sideways` turns a layout
 // to run from the left instead.
 
-import { isBackArrow, type Workflow, type TaskEnd } from '@shared/workflow'
+import { isBackArrow, type Workflow, type TaskEnd } from './workflow'
 
 /** Sizes the layout works in, across the rows (`nodeW`, `colGap`) and down them (the rest). */
 export interface FlowMetrics {

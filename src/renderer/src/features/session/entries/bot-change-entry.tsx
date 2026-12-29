@@ -132,6 +132,8 @@ function BotChangeCard({
   const { answering, error, away, send } = useAnswering(sessionId)
   const { hostId, name: sessionHostName } = useSessionHost(sessionId)
   const assignment = entry.assignment
+  const removal = entry.roomRemoval
+  const review = assignment ?? removal
   const preview = useProposedAvatar(hostId, entry.bot.avatar, entry.before?.avatar ?? null)
   const selfName = useHostsStore((s) => s.status?.self.name?.trim() || null)
   const resolveHostName = useResolveHostLabel(hostId)
@@ -155,7 +157,7 @@ function BotChangeCard({
         decision,
         // The work sessions a deleted Bot opened in projects stay with the user.
         ...(entry.action === 'delete' ? { keepSessions: true } : {}),
-        ...(assignment && decision === 'confirm' ? { assignmentKey: assignment.key } : {}),
+        ...(review && decision === 'confirm' ? { assignmentKey: review.key } : {}),
       }),
     )
     if (sent && decision === 'confirm') setDoing(true)
@@ -164,12 +166,16 @@ function BotChangeCard({
 
   const isCreate = entry.action === 'create'
   const isDelete = entry.action === 'delete'
-  const title = assignment
-    ? t(isCreate ? 'bots:oneAssignment.create' : 'bots:oneAssignment.reuse')
-    : t(`bots:changeCard.title_${entry.action}`)
-  const confirmLabel = assignment
-    ? t('bots:oneAssignment.allow')
-    : t(`bots:changeCard.confirm_${entry.action}`)
+  const title = removal
+    ? t('bots:rooms.removeAction')
+    : assignment
+      ? t(isCreate ? 'bots:oneAssignment.create' : 'bots:oneAssignment.reuse')
+      : t(`bots:changeCard.title_${entry.action}`)
+  const confirmLabel = removal
+    ? t('bots:rooms.removeAction')
+    : assignment
+      ? t('bots:oneAssignment.allow')
+      : t(`bots:changeCard.confirm_${entry.action}`)
   // A Bot's chat or work session asks as the Bot, any other session as its agent.
   const proposerName = proposerBot?.name ?? entry.proposer?.botName ?? asker
   const homeHostLabel = sessionHostName ?? selfName ?? t('bots:thisComputer')
@@ -366,7 +372,7 @@ function BotChangeCard({
         <PermissionRequest
           className={cn(
             'ks-permission ks-settings-card ks-routine-card',
-            assignment && 'ks-permission--explicit',
+            review && 'ks-permission--explicit',
             isDelete && 'ks-routine-card--danger',
           )}
           agent={{
@@ -389,7 +395,7 @@ function BotChangeCard({
               ),
           }}
           action={title}
-          target={entry.bot.name}
+          target={removal?.name ?? entry.bot.name}
           risk="risky"
           scopes={['once']}
           decision={null}
@@ -411,7 +417,8 @@ function BotChangeCard({
                     <Icon icon={ArrowRight01Icon} size={12} />
                   </button>
                 )
-              : entry.botId !== null && (
+              : !removal &&
+                entry.botId !== null && (
                   <button
                     type="button"
                     className="ui-prc__btn ks-permission__other ks-settings-card__view"
@@ -428,15 +435,17 @@ function BotChangeCard({
                 <Trans
                   ns="bots"
                   i18nKey={
-                    assignment
-                      ? isCreate
-                        ? 'oneAssignment.askCreate'
-                        : 'oneAssignment.askReuse'
-                      : isCreate
-                        ? 'changeCard.proposeCreate'
-                        : isDelete
-                          ? 'changeCard.proposeDelete'
-                          : 'changeCard.proposeUpdate'
+                    removal
+                      ? 'rooms.removeAsk'
+                      : assignment
+                        ? isCreate
+                          ? 'oneAssignment.askCreate'
+                          : 'oneAssignment.askReuse'
+                        : isCreate
+                          ? 'changeCard.proposeCreate'
+                          : isDelete
+                            ? 'changeCard.proposeDelete'
+                            : 'changeCard.proposeUpdate'
                   }
                   values={{ proposer: proposerName }}
                   components={{ bold: <b /> }}
@@ -459,104 +468,118 @@ function BotChangeCard({
           }}
         >
           <div className="ks-settings-rows ks-routine-rows" data-selectable="">
-            <div className="kbh-nb">
-              <div className="kbh-nb__id">
-                <BotAvatar
-                  avatar={entry.bot.avatar}
-                  name={entry.bot.name}
-                  botId={preview.proposed ? undefined : (entry.botId ?? undefined)}
-                  imageDataUrl={preview.src}
-                  size={44}
-                />
-                <div className="kbh-nb__who">
-                  <div className="kbh-nb__name">{entry.bot.name}</div>
-                  <div className="kbh-nb__handle">
-                    @{entry.bot.handle} · {t('bots:changeCard.livesOn', { host: homeHostLabel })}
+            {removal ? (
+              <div className="flex flex-col gap-1">
+                <span className="font-medium wrap-anywhere">
+                  {t('bots:rooms.removeTarget', { name: removal.name, room: removal.title })}
+                </span>
+                <span className="text-small text-secondary">
+                  {removal.hostId && (resolveHostName(removal.hostId) || removal.hostId) + ' · '}
+                  {t('bots:rooms.removeNote')}
+                </span>
+              </div>
+            ) : (
+              <div className="kbh-nb">
+                <div className="kbh-nb__id">
+                  <BotAvatar
+                    avatar={entry.bot.avatar}
+                    name={entry.bot.name}
+                    botId={preview.proposed ? undefined : (entry.botId ?? undefined)}
+                    imageDataUrl={preview.src}
+                    size={44}
+                  />
+                  <div className="kbh-nb__who">
+                    <div className="kbh-nb__name">{entry.bot.name}</div>
+                    <div className="kbh-nb__handle">
+                      @{entry.bot.handle} · {t('bots:changeCard.livesOn', { host: homeHostLabel })}
+                    </div>
                   </div>
                 </div>
-              </div>
-              {assignment ? (
-                <dl className="kbh-facts">
-                  <dt>{t('bots:changeCard.fieldAgentShort')}</dt>
-                  <dd className="wrap-anywhere">{agentLabel(entry.bot)}</dd>
-                  <dt>{t('bots:oneAssignment.source')}</dt>
-                  <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.ownerQuote}</dd>
-                  <dt>{t('bots:oneAssignment.role')}</dt>
-                  <dd className="wrap-anywhere">
-                    {assignment.job.category} · {assignment.job.responsibility}
-                  </dd>
-                  <dt>{t('bots:oneAssignment.project')}</dt>
-                  <dd className="wrap-anywhere">
-                    {assignment.job.project
-                      ? (assignment.job.project.hostId
-                          ? resolveHostName(assignment.job.project.hostId) ||
-                            assignment.job.project.hostId
-                          : homeHostLabel) +
-                        ' · ' +
-                        assignment.job.project.projectPath
-                      : t('bots:oneAssignment.noProject')}
-                  </dd>
-                  <dt>{t('bots:oneAssignment.task')}</dt>
-                  <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.task}</dd>
-                  <dt>{t('bots:oneAssignment.expected')}</dt>
-                  <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.expected}</dd>
-                  {assignment.constraints.length > 0 && (
-                    <>
-                      <dt>{t('bots:oneAssignment.constraints')}</dt>
-                      <dd className="whitespace-pre-wrap wrap-anywhere">
-                        {assignment.constraints.join('\n')}
-                      </dd>
-                    </>
-                  )}
-                  <dt>{t('bots:oneAssignment.limits')}</dt>
-                  <dd>{t('bots:oneAssignment.scope', { minutes: assignment.minutes })}</dd>
-                  {isCreate && entry.bot.roleMarkdown ? role(entry.bot.roleMarkdown) : null}
-                </dl>
-              ) : isCreate ? (
-                <dl className="kbh-facts">
-                  <dt>{t('bots:changeCard.fieldAgentShort')}</dt>
-                  <dd>
-                    <AgentMark agent={entry.bot.agentId} size={14} hostId={hostId} />
-                    {agentLabel(entry.bot)}
-                  </dd>
-                  {entry.bot.avatar.kind === 'pack' && (
-                    <>
-                      <dt>{t('bots:avatar.title')}</dt>
-                      <dd className="wrap-anywhere">{avatarLabel(entry.bot.avatar, t)}</dd>
-                    </>
-                  )}
-                  <dt>{t('bots:changeCard.fieldResources')}</dt>
-                  <dd>
-                    {proposedGrants.length === 0 ? (
-                      <span className="text-tertiary">{t('bots:changeCard.noGrants')}</span>
-                    ) : (
-                      <span className="kbh-facts__lines">
-                        {proposedGrants.map((grant, idx) => (
-                          <span key={idx}>
-                            {Boolean(entry.proposer?.botId) && widerGrantIndices.has(idx) && (
-                              <span className="kbh-wider">
-                                {t('bots:changeCard.proposerLacks', { name: proposerName })}
-                              </span>
-                            )}
-                            {grantLabel(grant)}
-                          </span>
-                        ))}
-                      </span>
+                {assignment ? (
+                  <dl className="kbh-facts">
+                    <dt>{t('bots:changeCard.fieldAgentShort')}</dt>
+                    <dd className="wrap-anywhere">{agentLabel(entry.bot)}</dd>
+                    <dt>{t('bots:oneAssignment.source')}</dt>
+                    <dd className="whitespace-pre-wrap wrap-anywhere">
+                      {assignment.job.ownerQuote}
+                    </dd>
+                    <dt>{t('bots:oneAssignment.role')}</dt>
+                    <dd className="wrap-anywhere">
+                      {assignment.job.category} · {assignment.job.responsibility}
+                    </dd>
+                    <dt>{t('bots:oneAssignment.project')}</dt>
+                    <dd className="wrap-anywhere">
+                      {assignment.job.project
+                        ? (assignment.job.project.hostId
+                            ? resolveHostName(assignment.job.project.hostId) ||
+                              assignment.job.project.hostId
+                            : homeHostLabel) +
+                          ' · ' +
+                          assignment.job.project.projectPath
+                        : t('bots:oneAssignment.noProject')}
+                    </dd>
+                    <dt>{t('bots:oneAssignment.task')}</dt>
+                    <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.task}</dd>
+                    <dt>{t('bots:oneAssignment.expected')}</dt>
+                    <dd className="whitespace-pre-wrap wrap-anywhere">{assignment.job.expected}</dd>
+                    {assignment.constraints.length > 0 && (
+                      <>
+                        <dt>{t('bots:oneAssignment.constraints')}</dt>
+                        <dd className="whitespace-pre-wrap wrap-anywhere">
+                          {assignment.constraints.join('\n')}
+                        </dd>
+                      </>
                     )}
-                  </dd>
-                  <dt>{t('bots:changeCard.fieldEntries')}</dt>
-                  <dd>
-                    <span className="text-tertiary">{t('bots:changeCard.noneYet')}</span>
-                  </dd>
-                  {entry.bot.roleMarkdown ? role(entry.bot.roleMarkdown) : null}
-                </dl>
-              ) : isDelete ? (
-                <p className="kbh-note">{t('bots:changeCard.deleteWhat')}</p>
-              ) : (
-                changes.length > 0 && <dl className="kbh-facts">{changes}</dl>
-              )}
-            </div>
-            {preview.src === null && (
+                    <dt>{t('bots:oneAssignment.limits')}</dt>
+                    <dd>{t('bots:oneAssignment.scope', { minutes: assignment.minutes })}</dd>
+                    {isCreate && entry.bot.roleMarkdown ? role(entry.bot.roleMarkdown) : null}
+                  </dl>
+                ) : isCreate ? (
+                  <dl className="kbh-facts">
+                    <dt>{t('bots:changeCard.fieldAgentShort')}</dt>
+                    <dd>
+                      <AgentMark agent={entry.bot.agentId} size={14} hostId={hostId} />
+                      {agentLabel(entry.bot)}
+                    </dd>
+                    {entry.bot.avatar.kind === 'pack' && (
+                      <>
+                        <dt>{t('bots:avatar.title')}</dt>
+                        <dd className="wrap-anywhere">{avatarLabel(entry.bot.avatar, t)}</dd>
+                      </>
+                    )}
+                    <dt>{t('bots:changeCard.fieldResources')}</dt>
+                    <dd>
+                      {proposedGrants.length === 0 ? (
+                        <span className="text-tertiary">{t('bots:changeCard.noGrants')}</span>
+                      ) : (
+                        <span className="kbh-facts__lines">
+                          {proposedGrants.map((grant, idx) => (
+                            <span key={idx}>
+                              {Boolean(entry.proposer?.botId) && widerGrantIndices.has(idx) && (
+                                <span className="kbh-wider">
+                                  {t('bots:changeCard.proposerLacks', { name: proposerName })}
+                                </span>
+                              )}
+                              {grantLabel(grant)}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </dd>
+                    <dt>{t('bots:changeCard.fieldEntries')}</dt>
+                    <dd>
+                      <span className="text-tertiary">{t('bots:changeCard.noneYet')}</span>
+                    </dd>
+                    {entry.bot.roleMarkdown ? role(entry.bot.roleMarkdown) : null}
+                  </dl>
+                ) : isDelete ? (
+                  <p className="kbh-note">{t('bots:changeCard.deleteWhat')}</p>
+                ) : (
+                  changes.length > 0 && <dl className="kbh-facts">{changes}</dl>
+                )}
+              </div>
+            )}
+            {!removal && preview.src === null && (
               <p className="mt-1.5 text-caption text-secondary">{t('bots:avatar.loadFailed')}</p>
             )}
             {error && <p className="mt-1.5 text-caption text-danger">{error}</p>}
@@ -622,9 +645,11 @@ function BotChangeLine({ entry, className }: { entry: Entry; className?: string 
   const done = outcome.kind === 'done'
   const botName = done ? (outcome.botName ?? entry.bot.name) : entry.bot.name
   const text = done
-    ? entry.assignment
-      ? t('oneAssignment.sent', { name: botName })
-      : t(`changeCard.done_${entry.action}`, { name: botName })
+    ? entry.roomRemoval
+      ? t('rooms.removeDone', { name: entry.roomRemoval.name, room: entry.roomRemoval.title })
+      : entry.assignment
+        ? t('oneAssignment.sent', { name: botName })
+        : t(`changeCard.done_${entry.action}`, { name: botName })
     : outcome.kind === 'failed'
       ? outcome.reason
         ? t(`changeCard.failed_${outcome.reason}`, {

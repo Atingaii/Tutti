@@ -23,18 +23,11 @@ import { costText } from './usage-row'
 
 // What the sidebar menu's rows end with: New session's shortcut, and the Routines and Usage marks.
 
-/**
- * Home nav row end: solid attention pill counting ONLY blocking requests (`Needs you`) across
- * all connected hosts; the collapsed rail swaps the pill for an orange dot.
- */
-export function OverviewBadge({ waiting }: { waiting: number }) {
-  const { t } = useTranslation('overview')
-  if (waiting <= 0) return null
-  const label = t('badge.waiting', { count: waiting })
+export function OverviewBadge({ count, label }: { count: number; label: string }) {
   return (
     <>
       <span className="tutti-overview-badge__pill" title={label}>
-        {formatBadgeCount(waiting)}
+        {formatBadgeCount(count)}
       </span>
       <span aria-hidden className="tutti-overview-badge__dot" />
     </>

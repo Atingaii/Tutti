@@ -390,6 +390,7 @@ const EXTERNAL_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
   'escalate_work_request',
   'report_delivery',
   'handoff_to_bot',
+  'manage_room',
   OPEN_BOT_CHAT,
   'ssh_read_file',
   SSH_LIST_PORTS,
@@ -671,7 +672,7 @@ function entry(
   tiered = false,
   toolsRevision = 0,
   isDisabled?: (name: string) => boolean,
-  role?: { coordination: boolean; workWait: boolean },
+  role?: { coordination: boolean; workWait: boolean; room?: boolean },
   cards = false,
 ): McpServer[] {
   const keep = (name: string): boolean => !isDisabled?.(name)
@@ -710,7 +711,7 @@ function entry(
         ...SETTINGS_TOOL_NAMES,
         ...ROUTINE_TOOL_NAMES,
         ...MCP_TOOL_NAMES,
-        ...BOT_TOOL_NAMES,
+        ...BOT_TOOL_NAMES.filter((name) => name !== 'manage_room' || role?.room),
         ...(role?.coordination ? coordinationTools(role.workWait).map((tool) => tool.name) : []),
         ...GENUI_TOOL_NAMES,
         ...(cards ? CARD_TOOL_NAMES : []),
@@ -1207,7 +1208,9 @@ export class ArtifactService {
     // Apply the same role ceiling to descriptions, the gateway and direct calls.
     if (sessionId) {
       if (
-        ['start_session', 'handoff_to_bot', 'create_bot', 'open_bot_chat'].includes(name) &&
+        ['start_session', 'handoff_to_bot', 'manage_room', 'create_bot', 'open_bot_chat'].includes(
+          name,
+        ) &&
         this.deps.sessions?.coordinatedWork?.(sessionId)
       )
         return true
@@ -1435,17 +1438,17 @@ export class ArtifactService {
 
   private toolRole(sessionId: string | null, caller?: Caller) {
     const role = this.sessionRoleOf(sessionId)
-    const policy =
+    const directChair =
       sessionId !== null &&
       role.origin === 'bot_main' &&
       !role.isDerived &&
       !caller?.external &&
       !caller?.subagent
-        ? this.deps.sessions.coordination?.(sessionId)
-        : null
+    const policy = directChair ? this.deps.sessions.coordination?.(sessionId) : null
     const coordination = policy?.enabled === true
     return {
       ...role,
+      room: directChair && this.deps.bots?.isRoomChat?.(sessionId) === true,
       coordination,
       workWait: coordination && policy.batchReports === true && role.codex === true,
     }

@@ -48,7 +48,7 @@ import {
   type FlowEdge,
   type FlowLayout,
   type FlowMetrics,
-} from '@renderer/features/tasks/flow-layout'
+} from '@shared/flow-layout'
 import { useEdgeLabelSizes } from '@renderer/features/tasks/use-edge-label-sizes'
 import { outcomeTitle } from '@renderer/features/tasks/model'
 import { cn } from '@renderer/lib/utils'

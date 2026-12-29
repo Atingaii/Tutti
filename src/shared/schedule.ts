@@ -418,14 +418,38 @@ function dayMatches(cron: Cron, civil: Civil, day: number): boolean {
   return cron.domStar || cron.dowStar ? dom && dow : dom || dow
 }
 
-function candidateRuns(cron: Cron, civil: Civil, timeZone: string): ScheduledRun[] {
-  const runs: ScheduledRun[] = []
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/shared/schedule.ts
+// Cover the local day even at the extremes of the time zone range. Around a clock
+// change, keep the same gap and overlap rules as one-off schedules.
+function constantDayOffset(timeZone: string, day: number): number | null {
+  const midnight = day * DAY
+  const hour = 60 * MINUTE
+  const before = offsetAt(timeZone, midnight - 18 * hour)
+  if (offsetAt(timeZone, midnight + 12 * hour) !== before) return null
+  return offsetAt(timeZone, midnight + 42 * hour) === before ? before : null
+}
+
+function* cronDayRuns(
+  cron: Cron,
+  day: number,
+  civil: Civil,
+  timeZone: string,
+  after: number,
+  until: number,
+): Generator<ScheduledRun> {
+  const offset = constantDayOffset(timeZone, day)
   for (const hour of cron.hours) {
+    const start = day * DAY + hour * 60 * MINUTE
+    if (offset !== null && start + 60 * MINUTE - offset <= after) continue
     for (const minute of cron.minutes) {
-      runs.push(resolveCivil(timeZone, { ...civil, hour, minute }))
+      const run =
+        offset === null
+          ? resolveCivil(timeZone, { ...civil, hour, minute })
+          : { at: start + minute * MINUTE - offset, shift: null }
+      if (run.at > until) return
+      if (run.at > after) yield run
     }
   }
-  return runs
 }
 
 function nextOnce(at: string, after: number, until: number, timeZone: string): ScheduledRun[] {
@@ -491,22 +515,13 @@ function nextCron(
   if ('reason' in cron) return []
   const start = dayNumberOf(localTimeOf(timeZone, after))
   const end = dayNumberOf(localTimeOf(timeZone, Math.min(until, after + HORIZON)))
-  const afterWall = wallOf(timeZone, after)
   const runs: ScheduledRun[] = []
-  for (let day = start; day <= end && runs.length < count; day++) {
+  for (let day = start; day <= end; day++) {
     const civil = civilOfDay(day)
     if (!dayMatches(cron, civil, day)) continue
-    for (const hour of cron.hours) {
-      for (const minute of cron.minutes) {
-        const nominal = Date.UTC(civil.year, civil.month - 1, civil.day, hour, minute)
-        // A clock change moves a time by at most a couple of hours; anything earlier is past.
-        if (nominal < afterWall - 3 * 60 * MINUTE) continue
-        const run = resolveCivil(timeZone, { ...civil, hour, minute })
-        if (run.at <= after) continue
-        if (run.at > until) return runs
-        runs.push(run)
-        if (runs.length >= count) return runs
-      }
+    for (const run of cronDayRuns(cron, day, civil, timeZone, after, until)) {
+      runs.push(run)
+      if (runs.length >= count) return runs
     }
   }
   return runs
@@ -582,27 +597,25 @@ function cronOccurrences(
     const civil = civilOfDay(day)
     if (!dayMatches(cron, civil, day)) continue
     if (day === start || day === end) {
-      for (const run of candidateRuns(cron, civil, timeZone)) {
-        if (run.at <= floor || run.at > until) continue
+      for (const run of cronDayRuns(cron, day, civil, timeZone, floor, until)) {
         first ??= run
         last = run
         count += 1
         if (day === end) endMatched = true
       }
     } else {
-      // 中间日全天都在 (floor, until] 内：保留计数快速路径，同时记录首个与最后一个匹配日，
-      // 防止跨日补跑静默返回 null 或 last 滞后导致后续重复计数。
-      if (first === null) {
-        const runs = candidateRuns(cron, civil, timeZone)
-        first = runs[0] ?? null
-      }
+      // Only the boundaries of full days need resolving.
+      first ??= resolveCivil(timeZone, { ...civil, hour: cron.hours[0]!, minute: cron.minutes[0]! })
       lastMiddleCivil = civil
       count += perDay
     }
   }
   if (!endMatched && lastMiddleCivil !== null) {
-    const runs = candidateRuns(cron, lastMiddleCivil, timeZone)
-    last = runs.at(-1) ?? last
+    last = resolveCivil(timeZone, {
+      ...lastMiddleCivil,
+      hour: cron.hours.at(-1)!,
+      minute: cron.minutes.at(-1)!,
+    })
   }
   if (!first || !last) return null
   return { first, last, count }

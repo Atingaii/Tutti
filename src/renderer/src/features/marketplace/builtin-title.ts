@@ -3,7 +3,6 @@ import {
   communityDescription as rawDescription,
   type CommunityItem,
 } from '@shared/market-community'
-import { displayTitle } from '@shared/marketplace'
 import { productName } from '@renderer/lib/product'
 import { nativePluginLocaleText as localize, type NativePluginRecord } from '@shared/native-plugins'
 import { tuttiCatalog, tuttiText } from '@shared/workspace-brand'
@@ -13,7 +12,7 @@ export function builtinSkillName(id: string): string {
 }
 
 export function builtinSkillTitle(id: string): string {
-  return displayTitle(builtinSkillName(id))
+  return builtinSkillName(id)
 }
 
 export function builtinDescription(copy: string): string {

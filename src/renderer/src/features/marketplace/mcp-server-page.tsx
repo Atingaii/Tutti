@@ -166,10 +166,10 @@ export function McpInstalledPage({
 
   const inputs = specInputs(server.spec)
   const hasOAuth = Boolean(oauthFlow(server.spec))
-  const needsSignIn =
-    server.on &&
-    (check?.state === 'needs-sign-in' ||
-      (hasOAuth && Boolean(connection) && connection!.state !== 'connected'))
+  const disconnected = check?.state === 'disconnected'
+  const needsSignIn = server.on && (disconnected || check?.state === 'needs-sign-in')
+  const origin =
+    server.importedWith?.agentId ?? server.importedFrom?.find((item) => item.agentId)?.agentId
   const signInExpired = connection?.state === 'needs-reconnect'
   const hasError = server.on && check?.state === 'error'
   const changeCount = changes
@@ -179,6 +179,7 @@ export function McpInstalledPage({
   const statePill: { label: string; tone?: 'ok' | 'warn' | 'bad' | 'info' } = (() => {
     if (!server.on) return { label: t('marketplace:installed.off') }
     if (hasError) return { label: t('marketplace:redesign.installed.connError'), tone: 'bad' }
+    if (disconnected) return { label: t('marketplace:market.is.notConnected') }
     if (needsSignIn) {
       return {
         label: t(
@@ -612,13 +613,15 @@ export function McpInstalledPage({
                       ) : (
                         t('marketplace:connection.connected')
                       )
+                    ) : disconnected && origin ? (
+                      t('marketplace:mcp.importedSignIn', { agent: agentName(origin) })
                     ) : signInExpired ? (
                       <span className="mx-warn">
                         <Icon icon={Alert02Icon} size={13} />
                         {t('marketplace:redesign.installed.signInExpired')}
                       </span>
                     ) : (
-                      t('marketplace:redesign.installed.needsSignIn')
+                      t('marketplace:market.is.notConnected')
                     )}
                   </small>
                 </div>

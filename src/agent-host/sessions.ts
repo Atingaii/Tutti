@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/sessions.ts
 // Live sessions: the authoritative thread state, prompts, permissions, cancellation, the
 // session lifecycle, sub-sessions, and the session index.
 
@@ -258,6 +259,7 @@ import {
   botWorktreeForLevel,
   grantLevelOfScope,
   grantLevelOfWorkflowPermission,
+  trustedDispatchSource,
   minGrantLevel,
   scopeLevelOf,
   scopeOfLevel,
@@ -1588,6 +1590,7 @@ export interface SessionManagerDeps {
     hasTurnItem(sessionId: string, turnId: string, kinds?: readonly AgentInboxKind[]): boolean
     add(input: CreateAgentInboxItemInput): void
     blobHashesForSession(sessionId: string): Set<string>
+    setSessionArchived?(sessionId: string, archived: boolean): void
     resolveOpenForSessions?(sessionIds: readonly string[], options?: ResolveAgentInboxOptions): void
     removeForSessions(sessionIds: readonly string[]): void
   }
@@ -1639,6 +1642,7 @@ function elapsedCancelMs(start: number, end: number): number {
 }
 
 interface Turn {
+  userIntervened?: true
   /** Root witnessed before the first command of coordinated Codex work. */
   botRoot?: Promise<import('./bots/work-proof').BotTurnRoot | undefined>
   /** The most recent owner steer, independent of the opening entry used for rewind. */
@@ -2109,9 +2113,10 @@ interface Live {
   /** Latest completed main-thread request, preserved when checkpointing mid-request. */
   lastCompletedRequest: SessionLastRequest | null
   /** The agent that asked for this session to be archived once its running turn ends. */
-  archiveAfterTurn: string | null
+  archiveAfterTurn: { byAgent: string; turnId: string; inboxItemId?: string } | null
   /** Send now stopped the running turn, so the queue's first prompt goes when the turn ends. */
   sendNext: boolean
+  handoffSendNext?: boolean
   /** Urgent inter-session `send_message(..., now: true)` stopped the turn and goes first next. */
   sendNextInterSession: boolean
   /** Inter-session reports and tool messages waiting outside the user-visible composer queue. */
@@ -3303,6 +3308,7 @@ export class SessionManager {
   /** 为 true 时在下次序列化前清空片段缓存并全量重建（用于批量修改或未指明脏 ID 的兜底路径）。 */
   private dirtyAllSerialized = true
   private readonly live = new Map<string, Live>()
+  private readonly autoArchives = new Map<string, Promise<void>>()
   private readonly drawings = new Drawings<Live>({
     deps: () => this.deps,
     now: () => this.now(),
@@ -4107,6 +4113,7 @@ export class SessionManager {
           }
         : {}),
       archivedAt: record.archivedAt ?? null,
+      ...(record.autoArchived ? { autoArchived: record.autoArchived } : {}),
       acpSessionId: record.acpSessionId || null,
       plan: live ? this.planProgressOf(live) : null,
       turnStartedAt:
@@ -5345,6 +5352,7 @@ export class SessionManager {
   }
 
   private workOpen(live: Live, ownTurn: boolean): boolean {
+    if (live.handoffSendNext) return true
     if (ownTurn && (isWorkingSessionStatus(live.thread.session.status) || live.turn)) return true
     if (live.pendingInterSession.length > 0) return true
     if (live.agentTurn) return true
@@ -7435,7 +7443,7 @@ export class SessionManager {
 
   /**
    * Injects a Tutti follow-up turn into `sessionId` for an answered inbox item (queued if a turn
-   * is currently running). Returns false without throwing if the session is gone or archived.
+   * is currently running). Only the matching archive receipt may restore a closed session.
    */
   async deliverInboxAnswer(
     sessionId: string,
@@ -7444,9 +7452,20 @@ export class SessionManager {
     portId?: string,
     device?: FromDevice,
   ): Promise<boolean> {
-    const record = this.records.get(sessionId)
-    if (!record || record.archivedAt !== undefined || record.origin === 'subagent') return false
     try {
+      const archiving = this.autoArchives.get(sessionId)
+      if (archiving) await archiving
+      const record = this.records.get(sessionId)
+      if (!record || record.origin === 'subagent') return false
+      if (record.archivedAt !== undefined) {
+        if (
+          event.kind !== 'inbox_answer' ||
+          record.autoArchived?.inboxItemId !== event.inboxId ||
+          record.autoArchived?.at !== record.archivedAt
+        )
+          return false
+        await this.unarchive(sessionId)
+      }
       await this.queue(sessionId, [{ type: 'text', text: prompt }], portId, device, undefined, {
         kettu: true,
         from: { sessionId: '', title: '', report: false, event },
@@ -8639,13 +8658,14 @@ export class SessionManager {
   ): { entryId: string; answer: Promise<BotAnswer> } | null {
     const live = this.live.get(sessionId)
     if (!live) return null
-    if (ask.assignment) {
+    const review = ask.assignment ?? ask.roomRemoval
+    if (review) {
       for (let i = live.thread.order.length - 1; i >= 0; i--) {
         const prior = live.thread.byId[live.thread.order[i]!]
         if (prior?.kind === 'user') break
         if (
           prior?.kind === 'bot_change' &&
-          prior.assignment?.key === ask.assignment.key &&
+          (prior.assignment ?? prior.roomRemoval)?.key === review.key &&
           prior.outcome?.kind === 'declined'
         ) {
           throw new HostError(
@@ -8702,8 +8722,8 @@ export class SessionManager {
     if (!live || entry?.kind !== 'bot_change') throw notFound(t('session.waiting.bot.gone'))
     if (
       decision === 'confirm' &&
-      entry.assignment &&
-      (createdBotId || entry.assignment.key !== assignmentKey)
+      (entry.assignment || entry.roomRemoval) &&
+      (createdBotId || (entry.assignment ?? entry.roomRemoval)?.key !== assignmentKey)
     )
       throw new HostError('conflict', t('session.waiting.bot.reviewAssignment'))
     if (entry.outcome !== null || !this.botWaits.has(sessionId, entryId)) {
@@ -10155,7 +10175,10 @@ export class SessionManager {
     const resolvedProvider = this.resolveInitialProvider(
       params.agentId,
       // Specialist grants already pin an explicit provider or a native account.
-      specialist && !(params.model && decodeProviderModelChoice(params.model)) ? null : undefined,
+      (specialist || params.bot.boundModel) &&
+        !(params.model && decodeProviderModelChoice(params.model))
+        ? null
+        : undefined,
       params.model ? { ...rawExtraOptions, model: params.model } : rawExtraOptions,
       Boolean(params.model),
     )
@@ -15893,7 +15916,8 @@ ${bounded}
         officialProviderIsolation = true
       }
     }
-    if (specialist && record.provider && !this.deps.agentProviders) {
+    const boundModel = specialist || record.bot?.boundModel
+    if (boundModel && record.provider && !this.deps.agentProviders) {
       throw new HostError('unavailable', 'The approved model API is no longer available.')
     }
     if (record.provider && this.deps.agentProviders) {
@@ -15903,7 +15927,7 @@ ${bounded}
         agentId: record.agentId,
         providerId: record.provider.providerId,
         model: record.provider.model,
-        ...(specialist ? { requireBoundModel: true } : {}),
+        ...(boundModel ? { requireBoundModel: true } : {}),
         projectTrusted: project.trusted,
       })
       record.provider = {
@@ -18869,7 +18893,7 @@ ${bounded}
       role?: string
       /** Permission ceiling enforced on this session (e.g. remote Bot work sessions). */
       scope?: PermissionScope
-      /** Optional owner-only permission preset for remote Bot work sessions (`bot.sourceKind === 'main'`). */
+      /** Permission preset for owner and trusted scheduled work. */
       permissionMode?: WorkflowPermissionMode | null
       /** Bot ownership metadata for remote Bot work sessions (`origin: 'bot_work'`). */
       bot?: BotSessionRef
@@ -18980,7 +19004,9 @@ ${bounded}
       params.registerProject === false
         ? undefined
         : (parentRecord?.projectOwner ?? this.projectOwnerOf(projectPath, within))
-    const ownerBotTier = params.bot?.sourceKind === 'main' ? (params.permissionMode ?? null) : null
+    const ownerBotTier = trustedDispatchSource(params.bot?.sourceKind)
+      ? (params.permissionMode ?? null)
+      : null
     let worktree: WorktreeRecord | undefined
     let newWorktree = false
     if (existingWorktree !== undefined) {
@@ -19075,7 +19101,9 @@ ${bounded}
     live.used = true
     if (params.language !== undefined) live.titleLanguage = params.language
     const rawRequestedMode =
-      params.bot?.sourceKind === 'main' && typeof options.mode === 'string' ? options.mode : null
+      trustedDispatchSource(params.bot?.sourceKind) && typeof options.mode === 'string'
+        ? options.mode
+        : null
     if (params.bot && ownerBotTier !== null) {
       this.configureScopedOrTieredPermission(live, {
         agentId: params.agentId,
@@ -26312,6 +26340,17 @@ ${bounded}
     this.update(live, changes)
   }
 
+  // Mark the owner turn before any await. The queue may not exist yet when finishTurn runs.
+  private keepForOwner(sessionId: string): Promise<void> | undefined {
+    const live = this.live.get(sessionId)
+    if (live?.turn) live.turn.userIntervened = true
+    const pending = this.autoArchives.get(sessionId)
+    if (pending)
+      return pending.then(async () => {
+        if (this.records.get(sessionId)?.autoArchived) await this.unarchive(sessionId)
+      })
+  }
+
   /** Sends a prompt; a session that is not attached attaches to its agent as the turn starts. */
   async prompt(
     sessionId: string,
@@ -26321,6 +26360,8 @@ ${bounded}
     language?: string,
   ): Promise<void> {
     this.assertRegistered(sessionId)
+    const restoring = this.keepForOwner(sessionId)
+    if (restoring) await restoring
     await this.assertSubagentCanPrompt(sessionId)
     this.refuseIfCannotSend(sessionId, { allowRecoverGoneWorktree: true })
     this.reportsSent.delete(sessionId)
@@ -26829,6 +26870,15 @@ ${bounded}
     this.touch(live.id)
 
     if (prevPid === nextPid) {
+      if (
+        provider &&
+        (live.thread.session.status === 'failed' || live.thread.session.status === 'auth_required')
+      ) {
+        await this.letGo(live)
+        live.failure = null
+        this.update(live, { status: 'closed', error: null })
+        this.save(live)
+      }
       if (provider && live.connection && prev?.model !== provider.model) {
         const sameWireProtocol =
           !prev?.protocol || !provider.protocol || prev.protocol === provider.protocol
@@ -26999,8 +27049,14 @@ ${bounded}
     const hasTurns = live.thread.order.some((id) => live.thread.byId[id]?.kind === 'user')
     const canRecoverWithProvider =
       (status === 'failed' || status === 'auth_required') &&
-      providerChanged &&
-      (!hasTurns || sameProtocol || !this.isProviderHandoffWhileRunning(live, prev, provider))
+      ((providerChanged &&
+        (!hasTurns || sameProtocol || !this.isProviderHandoffWhileRunning(live, prev, provider))) ||
+        (provider &&
+          prev &&
+          !providerChanged &&
+          (status === 'failed' ||
+            prev.model !== provider.model ||
+            prev.protocol !== provider.protocol)))
     if (!canSend(status) && !canRecoverWithProvider) throw busyError(status)
     live.pendingProviderSwitch = null
     return this.applyProviderSwitch(live, provider, sameProtocol)
@@ -28229,6 +28285,16 @@ ${bounded}
     },
   ): Promise<{ itemId: string | null }> {
     this.assertRegistered(sessionId)
+    const cause = options?.from?.event?.kind
+    if (
+      (!options?.kettu && !options?.from && !options?.channel) ||
+      cause === 'inbox_answer' ||
+      cause === 'decision_answer' ||
+      cause === 'decision_undo'
+    ) {
+      const restoring = this.keepForOwner(sessionId)
+      if (restoring) await restoring
+    }
     await this.assertSubagentCanPrompt(sessionId)
     this.refuseIfCannotSend(sessionId, {
       allowRecoverGoneWorktree: options?.kettu !== true && options?.from === undefined,
@@ -28499,6 +28565,7 @@ ${bounded}
       if (outcome === 'promptRequired') return queueAtFront()
       if (botContext) this.dirtyBotContextSessions.delete(live.id)
       const now = this.now()
+      this.closeStreamingEntries(live, true, now)
       // A follow-up sent while idle waiting on background work begins a new turn rather than
       // steering mid-reply, so it is emitted as a normal user entry (not `steered: true`).
       const entry: ThreadEntry = {
@@ -28847,6 +28914,7 @@ ${bounded}
     if (deliver) void this.finishArtifactCommentDelivery(live, deliver)
     if (botContext) this.dirtyBotContextSessions.delete(live.id)
     const now = this.now()
+    this.closeStreamingEntries(live, true, now)
     const steered: ThreadEntry = {
       kind: 'user',
       id: ownerId ?? this.nextId(live),
@@ -31484,8 +31552,7 @@ ${bounded}
    * Ends streaming on open agent and thought entries without touching in-progress tool calls,
    * used when an agent finishes speaking and pauses to wait for background tasks.
    */
-  private closeStreamingEntries(live: Live): void {
-    const now = this.now()
+  private closeStreamingEntries(live: Live, flush = false, now = this.now()): void {
     const patches: Patch[] = []
     for (const id of live.thread.order) {
       const entry = live.thread.byId[id]
@@ -31504,6 +31571,7 @@ ${bounded}
     live.scope.thoughts.clear()
     live.scope.thoughtStarts.clear()
     if (patches.length > 0) this.emit(live, patches)
+    if (flush) this.flushPatches(live)
   }
 
   /** Number of pending requests currently blocking the running turn. */
@@ -32203,6 +32271,17 @@ ${bounded}
     failure: SessionEndedFailure | null = null,
   ): string | null {
     const first = !turn.ended
+    const pendingArchive = live.archiveAfterTurn
+    const mayArchive =
+      first &&
+      pendingArchive?.turnId === turn.turnId &&
+      stopReason === 'end_turn' &&
+      !failure &&
+      !turn.userIntervened &&
+      live.permissions.size === 0 &&
+      !live.thread.session.queue.length &&
+      !this.waitingCountOf(live, this.now()) &&
+      !this.deps.cards?.waiting(live.id)
     turn.ended = true
     // After the caller sets the session's status, which the plugins read with the summary.
     if (first && this.deps.plugins?.wants('session.turnEnded')) {
@@ -32244,32 +32323,27 @@ ${bounded}
     this.clearPermissions(live, 'cancelled', true)
     if (first) this.endBotTurn(live)
     this.deps.agents.sessionActivityChanged?.(live.record.agentId)
-    const byAgent = live.archiveAfterTurn
-    if (byAgent !== null) {
+    if (pendingArchive?.turnId === turn.turnId) {
       live.archiveAfterTurn = null
-      // Respect user auto-archive settings when archiving at turn end.
-      const policy = this.checkAgentArchiveAllowed(live.id)
-      if (!policy.allowed && !live.closing) {
-        queueMicrotask(() => this.notArchivedPolicyNotice(live, byAgent))
-      } else {
-        // Nothing but this turn ran when the agent asked; what runs now, the turn started, and the
-        // archive would stop it unseen.
-        const left = this.workLeft(live)
-        // After the turn's own entries, so the notice and the close come once it has ended. A
-        // session being closed or deleted already is left as the user asked.
-        if (left && !live.closing) queueMicrotask(() => this.notArchivedNotice(live, byAgent, left))
-        else if (!live.closing) {
-          // The archive would cancel the next prompt's turn, so it waits for Resume, as after Stop.
-          this.pauseQueue(live)
-          queueMicrotask(() => {
-            void this.archiveByAgent(live.id, byAgent).catch((error: unknown) => {
-              this.deps.diagnostics.log(
-                'warn',
-                `Could not archive session ${live.id}: ${(error as Error).message}`,
-              )
-            })
-          })
-        }
+      if (mayArchive && !live.closing) {
+        queueMicrotask(() => {
+          if (
+            this.live.get(live.id) !== live ||
+            live.closing ||
+            live.turn ||
+            live.thread.session.queue.length ||
+            turn.userIntervened
+          )
+            return
+          const { byAgent, inboxItemId } = pendingArchive
+          if (!this.checkAgentArchiveAllowed(live.id).allowed) {
+            this.notArchivedPolicyNotice(live, byAgent)
+            return
+          }
+          const left = this.workLeft(live)
+          if (left) this.notArchivedNotice(live, byAgent, left)
+          else this.startAutoArchive(live.id, byAgent, inboxItemId)
+        })
       }
     }
     if (!stopReason) return null
@@ -33112,6 +33186,13 @@ ${bounded}
     const chosen = live.sendNext && (stopReason === 'cancelled' || stopReason === 'end_turn')
     const chosenInterSession =
       live.sendNextInterSession && (stopReason === 'cancelled' || stopReason === 'end_turn')
+    // Keep a send-now cancellation from closing the Bot's work before its replacement turn.
+    if (
+      (chosen && live.thread.session.queue.length) ||
+      (chosenInterSession && live.pendingInterSession.length)
+    ) {
+      live.handoffSendNext = true
+    }
     const now = this.now()
     const usageModel = usageModelOf(live.thread.session.config)
     const agentStatus = this.deps.agents.has(live.record.agentId)
@@ -33417,6 +33498,14 @@ ${bounded}
     } else {
       this.pauseQueue(live)
       this.applyPendingSwitchAfterTurn(live)
+    }
+    if (live.handoffSendNext) {
+      const settle = () => {
+        live.handoffSendNext = false
+        if (!live.turn && !live.closing) this.touch(live.id)
+      }
+      if (live.applyingPendingSwitch) void live.applyingPendingSwitch.then(settle, settle)
+      else settle()
     }
     if (!turn.botWait) this.suggestNext(live, turn, stopReason)
     this.followAgentTurn(live)
@@ -39770,7 +39859,11 @@ ${bounded}
    * Without them, its subagents still go with it, and the sub-sessions in the list move up to its
    * parent (or top level) to stay there until it is restored.
    */
-  async archive(sessionId: string, subSessions = true): Promise<void> {
+  async archive(
+    sessionId: string,
+    subSessions = true,
+    autoArchive?: { inboxItemId?: string },
+  ): Promise<void> {
     const record = this.recordOf(sessionId)
     if (record.origin === 'subagent') {
       throw new HostError('restricted', t('session.subagent.archivedWithParent'))
@@ -39784,7 +39877,7 @@ ${bounded}
     const all = [...this.descendants(sessionId).filter((item) => !staying.has(item.id)), record]
     this.deps.agentInbox?.resolveOpenForSessions?.(
       all.map((item) => item.id),
-      { label: 'Archived', outcome: 'Session archived' },
+      { label: 'Archived', outcome: 'Session archived', preserveAutoArchiveSummaries: true },
     )
     for (const item of all) {
       await this.withdrawSessionDecisions(item.id)
@@ -39822,6 +39915,9 @@ ${bounded}
     delete record.pinnedAt
     delete record.pinScope
     record.archivedAt = this.now()
+    if (autoArchive) record.autoArchived = { at: record.archivedAt, ...autoArchive }
+    else delete record.autoArchived
+    this.deps.agentInbox?.setSessionArchived?.(sessionId, true)
     if (clearedPrefixIds.length > 0) this.saveIndex(clearedPrefixIds)
     // Broadcast updated `Project.lastActivityAt` before `session.summary` so lazy-archive clients
     // already hold the preserved activity timestamp before evicting the archived session.
@@ -40506,28 +40602,50 @@ ${bounded}
     this.saveRecord(sessionId)
   }
 
-  /** Archives the session when its running turn ends, however it ends; at once when none runs. */
-  archiveWhenIdle(sessionId: string, byAgent: string): void {
+  /** An answer belongs to a specific turn. Never arm a newer turn after a slow Inbox write. */
+  archiveWhenIdle(
+    sessionId: string,
+    byAgent: string,
+    options?: { inboxItemId: string; turnId?: string },
+  ): void {
     const live = this.live.get(sessionId)
+    if (options?.turnId && live?.turn?.turnId !== options.turnId) return
     if (live?.turn && !live.turn.ended) {
-      live.archiveAfterTurn = byAgent
+      live.archiveAfterTurn = {
+        byAgent,
+        turnId: live.turn.turnId,
+        inboxItemId: options?.inboxItemId,
+      }
       return
     }
+    if (options || live?.closing || live?.thread.session.queue.length) return
     const policy = this.checkAgentArchiveAllowed(sessionId)
     if (!policy.allowed) {
-      if (live && !live.closing) this.notArchivedPolicyNotice(live, byAgent)
+      if (live) this.notArchivedPolicyNotice(live, byAgent)
       return
     }
-    void this.archiveByAgent(sessionId, byAgent).catch((error: unknown) => {
-      this.deps.diagnostics.log(
-        'warn',
-        `Could not archive session ${sessionId}: ${(error as Error).message}`,
-      )
-    })
+    this.startAutoArchive(sessionId, byAgent)
+  }
+
+  private startAutoArchive(sessionId: string, byAgent: string, inboxItemId?: string): void {
+    if (this.autoArchives.has(sessionId)) return
+    const pending = this.archiveByAgent(sessionId, byAgent, { inboxItemId })
+      .catch((error: unknown) => {
+        this.deps.diagnostics.log(
+          'warn',
+          `Could not archive session ${sessionId}: ${(error as Error).message}`,
+        )
+      })
+      .finally(() => this.autoArchives.delete(sessionId))
+    this.autoArchives.set(sessionId, pending)
   }
 
   /** Archives a session at once, as the session menu's Archive does; a sub-session, on its own. */
-  async archiveByAgent(sessionId: string, byAgent: string): Promise<void> {
+  async archiveByAgent(
+    sessionId: string,
+    byAgent: string,
+    autoArchive?: { inboxItemId?: string },
+  ): Promise<void> {
     const record = this.recordOf(sessionId)
     // A session that is not in memory gets its stored thread back, so the notice stays with it.
     if (!this.live.has(sessionId) && this.deps.threads) {
@@ -40535,7 +40653,7 @@ ${bounded}
       if (stored) await this.revive(sessionId)
     }
     this.archiveNotice(sessionId, byAgent)
-    await this.archive(sessionId)
+    await this.archive(sessionId, true, autoArchive)
   }
 
   /** Tool/remote-initiated archive enforcing auto-archive settings. */
@@ -41607,6 +41725,7 @@ ${bounded}
     live.pendingInterSession = live.pendingInterSession.filter((item) => !batchIds.has(item.id))
     this.syncPendingInterSessionView(live)
     const now = this.now()
+    this.closeStreamingEntries(live, true, now)
     let lastEntryId: string | null = null
     for (const item of batch) {
       const entry: ThreadEntry = {
@@ -43712,6 +43831,8 @@ ${bounded}
     }
     delete record.archivedPin
     delete record.archivedAt
+    delete record.autoArchived
+    this.deps.agentInbox?.setSessionArchived?.(record.id, false)
     this.takeBackSubSessions(record)
     this.saveRecord(record.id)
     this.emitRestoredDescendants(record.id)

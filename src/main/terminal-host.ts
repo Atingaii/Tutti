@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/main/terminal-host.ts
 import { app, MessageChannelMain, type MessagePortMain, type WebContents } from 'electron'
 import type { BusyTerminal, MainToTerminalHost, TerminalHostToMain } from '@shared/host-control'
 import type { PortDevice } from '@shared/remote/device'
@@ -20,7 +21,7 @@ import {
 
 const log = createLogger('terminal-host')
 const TERMINAL_HOST_IDLE_MS = 5 * 60 * 1000
-const TERMINAL_HOST_EXEC_ARGV = ['--max-old-space-size=256']
+const TERMINAL_HOST_EXEC_ARGV = ['--max-old-space-size=256', '--expose-gc']
 const IDLE_PROBE_TIMEOUT_MS = 2_000
 
 export interface TerminalHostDeps {

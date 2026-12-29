@@ -17,6 +17,7 @@ import {
   isCodeSize,
   isConversationWidth,
   isEffortStyle,
+  isFontFamilyName,
   isTokenUnit,
   isTurnUsageDisplay,
   normalizeAppIcon,
@@ -67,9 +68,10 @@ const CLIENT_KEYS: Partial<Record<Section, readonly string[]>> = Object.fromEntr
       READ_ONLY_HOST_SETTING_KEYS as Partial<Record<Section, 'all' | readonly string[]>>
     )[section]
     if (readOnly === 'all') return []
-    const keys = Object.keys(DEFAULT_SETTINGS[section]).filter(
-      (key) => !host?.includes(key) && !readOnly?.includes(key),
-    )
+    const defaults = Object.keys(DEFAULT_SETTINGS[section])
+    // The absence of a font override means to follow the theme.
+    if (section === 'terminal') defaults.push('fontFamily')
+    const keys = defaults.filter((key) => !host?.includes(key) && !readOnly?.includes(key))
     return keys.length > 0 ? [[section, keys]] : []
   }),
 )
@@ -269,6 +271,11 @@ function merge(settings: SettingsFile, patch: SettingsPatch): SettingsFile {
     const merged: Record<string, unknown> = { ...settings[section] }
     for (const [key, value] of Object.entries(given)) {
       if (!keys.includes(key)) continue
+      if (section === 'terminal' && key === 'fontFamily') {
+        if (value === null) delete merged[key]
+        else if (typeof value === 'string' && isFontFamilyName(value)) merged[key] = value
+        continue
+      }
       const fallback = defaults[key]
       // A null default, as the default agent's, takes an id in its place.
       if (fallback === null) {

@@ -3,9 +3,8 @@
 import { useMemo, type ReactNode } from 'react'
 import { Alert02Icon } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { displayTitle } from '@shared/marketplace'
 import { nativePluginLocaleText } from '@shared/native-plugins'
-import { pluginState } from '@shared/plugins'
+import { pluginState, pluginUpdatePending } from '@shared/plugins'
 import { BUILTIN_THEME_ID } from '@shared/themes'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { toast } from '@renderer/components/ui/toast'
@@ -22,7 +21,8 @@ import { setServerOn, setSkillOn } from './actions'
 import type { DiscoverKind } from './discover-model'
 import { GetPill } from './discover-views'
 import { useKeptServers } from './hooks'
-import { itemKey, keptItemKey, matchesText, oauthFlow } from './model'
+import { itemKey, keptItemKey, matchesText } from './model'
+import { mcpState } from './mcp-state'
 import { nativePluginItemKey, useNativePlugins } from './native-plugin-hooks'
 import { NativePluginIcon } from './native-plugin-icon'
 import { setPluginOn } from './plugin-actions'
@@ -99,7 +99,7 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
           ? t('redesign.installed.needsSetup')
           : state === 'error'
             ? t('redesign.installed.stopped')
-            : plugin.held
+            : pluginUpdatePending(plugin)
               ? t('redesign.installed.updateNeedsReview')
               : null
       items.push({
@@ -229,14 +229,11 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
       (mcpStatus?.servers ?? []).map((entry) => [entry.name, entry] as const),
     )
     for (const { server, listing } of keptServers) {
-      const check = mcpChecks[server.id]
       const conn = connections?.[server.id]
+      const check = mcpState(server, mcpChecks[server.id], conn)
       const live = runtimeByName.get(server.name)
       const toolCount = live?.tools.length ?? 0
-      const needsSignIn =
-        server.on &&
-        (check?.state === 'needs-sign-in' ||
-          (Boolean(oauthFlow(server.spec)) && Boolean(conn) && conn!.state !== 'connected'))
+      const needsSignIn = server.on && check?.state === 'needs-sign-in'
       const hasError = server.on && check?.state === 'error'
       const warnText = hasError
         ? t('redesign.installed.connError')
@@ -268,6 +265,8 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
             </span>
             <span>· {t('kind.mcp')}</span>
           </>
+        ) : server.on && check?.state === 'disconnected' ? (
+          <span>{t('market.is.notConnected')}</span>
         ) : server.on ? (
           <>
             <span className="mk4-r__ok" aria-hidden="true" />
@@ -291,8 +290,14 @@ export function useInstalledSearchMatches(query: string): InstalledSearchMatches
 
     // Installed skills
     for (const skill of keptSkills) {
-      const title = displayTitle(skill.name)
-      if (!matchesText([title, skill.name, skill.description, skill.origin], q)) continue
+      const title = skill.name
+      if (
+        !matchesText(
+          [skill.name, skill.name.replace(/[-_]+/g, ' '), skill.description, skill.origin],
+          q,
+        )
+      )
+        continue
       items.push({
         key: `skill:${skill.id}`,
         discoverKey: keptItemKey('skill', skill.id),

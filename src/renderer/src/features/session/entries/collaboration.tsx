@@ -6,11 +6,13 @@ import { memberKey, type BotAddressee, type BotSessionLink } from '@shared/bot-r
 import { botChatOfSession, botChats, type BotRequest, type BotView } from '@shared/bots'
 import type { BotHandoffEntry } from '@shared/thread'
 import { Button } from '@renderer/components/ui/button'
-import { AccountAvatar } from '@renderer/features/account/avatar'
-import { identityOf } from '@renderer/features/account/model'
-import { useAccountStore } from '@renderer/stores/account'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
-import { clientHost, enterRoom, isRoomChat } from '@renderer/features/bots/room-model'
+import {
+  clientHost,
+  enterRoom,
+  isRoomChat,
+  roomAssistant,
+} from '@renderer/features/bots/room-model'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { botEngineLabel } from '@renderer/lib/bot-ui-state'
 import { botHost } from '@renderer/lib/host'
@@ -92,25 +94,13 @@ export function SentRecipients({
   )
 }
 
-function RoomOwner() {
-  const { t } = useTranslation('bots')
-  const identity = identityOf(useAccountStore((s) => s.status))
-  return (
-    <span className="mb-1 inline-flex items-center gap-1.5 text-hint text-secondary">
-      {t('rooms.you')}
-      <AccountAvatar identity={identity} size={24} />
-    </span>
-  )
-}
-
-export function RoomSender({ sessionId, user }: { sessionId: string; user?: boolean }) {
+export function RoomSender({ sessionId }: { sessionId: string }) {
   const id = useSessionsStore((s) => s.byId[sessionId]?.bot?.botId)
   const chair = useBotsStore((s) => {
     const bot = id ? s.byId[id] : undefined
     return bot && botChatOfSession(bot, sessionId)?.room ? bot : undefined
   })
   if (!chair) return null
-  if (user) return <RoomOwner />
   return (
     <button
       type="button"
@@ -139,6 +129,8 @@ export function BotAddressReply({
   const target = useBotsStore((s) =>
     s.homes[entry.botId] === home ? s.byId[entry.botId] : undefined,
   )
+  const assistant = roomAssistant(chair, chat?.id, member)
+  const profile = assistant ?? target
   const work = entry.dispatches?.[0]
   const previous = useBotsStore((s) => {
     const id = entry.address?.previousRequestId
@@ -166,13 +158,13 @@ export function BotAddressReply({
           className="focus-ring inline-flex items-center gap-1.5 rounded-md font-medium text-primary hover:underline"
           onClick={() => openBot(entry.botId)}
         >
-          {target && (
-            <BotAvatar botId={target.id} name={target.name} avatar={target.avatar} size={20} />
+          {profile && (
+            <BotAvatar botId={profile.id} name={profile.name} avatar={profile.avatar} size={20} />
           )}
           {entry.botName}
         </button>
         <span>
-          {name} · {status}
+          {assistant ? t('rooms.roomOnly') : name} · {status}
         </span>
         {work?.sessionId && (
           <Button
@@ -196,12 +188,12 @@ export function BotAddressReply({
             {t('rooms.previousWork')}
           </Button>
         )}
-        {chair && chat && target && (
+        {chair && chat && profile && (
           <Button
             type="button"
             variant="ghost"
             size="xs"
-            disabled={!allowed || target.paused}
+            disabled={!allowed || target?.paused}
             onClick={() => pickRecipient(chair, chat, member, work?.requestId)}
           >
             {t(allowed ? 'rooms.reply' : 'rooms.removed')}

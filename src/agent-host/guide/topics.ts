@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/guide/topics.ts
 // What Tutti tells agents about using its tools, topic by topic: each text is written once here
 // and serves both the skill file Tutti hands an agent and the read_kettu_guide tool.
 
@@ -245,7 +246,7 @@ Use \`post_inbox\` when you want to surface a structured update in the user's In
 
 ## Tidying up
 
-\`rename_session\`, \`mark_session_read\`, \`archive_session\`, and \`unarchive_session\` work locally or on a paired \`host\`. Use \`mark_session_read\` after consuming a long-lived child session's output to clear its unread badge without archiving it, or omit \`id\` locally to keep your own session read when the current turn finishes normally; it is idempotent when already read and refuses sessions waiting for user input/permission or requiring error attention. Do not archive every finished top-level user session automatically—only archive one when appropriate (for example when tidying up or when the user asks), respecting the user's session archive settings (finished Bot work sessions stay in the sidebar unless the user enabled auto-archiving for them). For ordinary delegated sub-sessions you started, archive them once you have their result (call \`stop_session\` first if still running). Use \`unarchive_session\` (idempotent when already unarchived) to restore an archived session found via \`list_sessions(include_archived: true)\`.`
+\`rename_session\`, \`mark_session_read\`, \`archive_session\`, and \`unarchive_session\` work locally or on a paired \`host\`. Use \`mark_session_read\` after consuming a long-lived child session's output to clear its unread badge without archiving it, or omit \`id\` locally to keep your own session read when the current turn finishes normally; it is idempotent when already read and refuses sessions waiting for user input/permission or requiring error attention. Never self-archive a top-level user session unless the user explicitly asked in this conversation to archive it when finished (and "Allow agents to archive sessions" is on); when they did ask, call \`archive_session\` with \`summary\` covering all three parts—what was done (\`title\` + \`done\`), deliverables/outputs (\`outputs\`), and what was not done (\`not_done\`)—so Tutti writes the Inbox summary first and archives only after the turn finishes cleanly. Sub-session summaries go only to the parent session and never to the user's Inbox. Finished Bot work sessions follow Settings › Bots › Work sessions › Auto-archive finished Bot work sessions. For ordinary delegated sub-sessions you started, archive them once you have their result (call \`stop_session\` first if still running). Use \`unarchive_session\` (idempotent when already unarchived) to restore an archived session found via \`list_sessions(include_archived: true)\`.`
 
 /** A workflow an agent can copy, which the tests check the format accepts. */
 export const WORKFLOW_EXAMPLE = `format: 1
@@ -772,14 +773,18 @@ export const SKILL_SPECS: readonly SkillSpec[] = [
       'outside (group chats, comments, email, webhooks) is never handed to any Bot. Private Bots ' +
       'are not listed. Who created a Bot is a record, not authority.\n' +
       '- In a Tutti room, the chair can hand off a direct user request to invited members ' +
-      'even when task review is off. Use `list_bots` for the roster and pass a listed `hostId` ' +
+      'even when task review is off. Reuse suitable members first. If a role is missing, use ' +
+      '`manage_room` with action=create, name and responsibility. The new Bot joins only this room. ' +
+      'To invite an existing Bot at the owner’s request, use candidates then invite with its exact ' +
+      'botId and remote hostId. Removal needs confirmation and never deletes a personal Bot. ' +
+      'Use `list_bots` for the roster and pass a listed `hostId` ' +
       'to look up names on that computer. Use `handoff_to_bot` with `bot` set to the exact ' +
       '`botId`, `text`, and the matching `hostId` for remote members. Omit `requestId` on ' +
       'a new job. Check the receipt and wait for the reply in this room. Room membership does ' +
       'not grant project access. A room does not require a specialist.\n' +
       '- Use `delegate_specialist` in the personal main chat for a standing responsibility ' +
       'the owner asks for. List current assignments first. Automatic delegation uses the ' +
-      'same agent and model as the main Bot unless a grant specifies another. Specialists work read-only on supplied material.\n' +
+      'main Bot’s agent, model and permission ceiling in a separate workspace. Respect any narrower grant.\n' +
       '- Dispatch and manage sessions from a Bot main conversation: use the unified session tools ' +
       '(`list_targets`, `list_agents`, `list_sessions`, `start_session`, `get_session`, ' +
       '`read_session_history`, `send_message`, `stop_session`, `rename_session`, `archive_session`, ' +

@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/renderer/src/features/tasks/flowchart.tsx
 import {
   memo,
   useCallback,
@@ -61,7 +62,7 @@ import {
   type FlowEdgeRef,
   type FlowLayout,
   type FlowMetrics,
-} from './flow-layout'
+} from '@shared/flow-layout'
 import { useEdgeLabelSizes } from './use-edge-label-sizes'
 import {
   latestRound,
@@ -126,11 +127,46 @@ interface StepFacts {
   state: TaskView['steps'][number]['state']
 }
 
-function factsOf(view: TaskView, stepId: string): StepFacts {
-  const step = view.workflow.steps.find((s) => s.id === stepId)!
-  const summary = view.steps.find((s) => s.id === stepId)!
+function fallbackStepState(
+  view: TaskView,
+  round: RoundView | undefined,
+  waiting: WaitingView | undefined,
+): TaskView['steps'][number]['state'] {
+  const breakerTripped = view.status === 'running' && view.circuitBreaker?.tripped != null
+  if (waiting && (!round || !LIVE.has(round.state))) {
+    if (breakerTripped) return 'needs_you'
+    if (waiting.blocked && waiting.blocked.kind !== 'picking') return 'needs_you'
+    return 'waiting'
+  }
+  if (!round) return 'not_reached'
+  switch (round.state) {
+    case 'queued':
+      return breakerTripped ? 'needs_you' : 'waiting'
+    case 'starting':
+    case 'working':
+    case 'picking':
+      return round.pausedByCircuitBreaker || round.asking || round.awaitingUser
+        ? 'needs_you'
+        : 'running'
+    case 'reviewing':
+    case 'person':
+      return 'needs_you'
+    case 'stuck':
+      return 'error'
+    case 'done':
+      return 'done'
+    case 'stopped':
+      return 'not_reached'
+  }
+}
+
+function factsOf(view: TaskView, stepId: string): StepFacts | null {
+  const step = view.workflow.steps.find((s) => s.id === stepId)
+  if (!step) return null
+  const summary = view.steps.find((s) => s.id === stepId)
   const round = latestRound(view, stepId)
   const waiting = view.waiting.find((w) => w.stepId === stepId)
+  const state = summary?.state ?? fallbackStepState(view, round, waiting)
   const live = round && round.state !== 'stopped' ? round : undefined
   return {
     id: stepId,
@@ -143,8 +179,8 @@ function factsOf(view: TaskView, stepId: string): StepFacts {
     pick: live?.by ?? waiting?.pick?.by ?? view.pins[stepId] ?? round?.by ?? null,
     remoteHost: stepHostLabel(view, stepId),
     stepHostId: round?.hostId ?? null,
-    word: stepWord(summary, view),
-    state: summary.state,
+    word: stepWord(summary ?? { id: stepId, state }, view),
+    state,
   }
 }
 
@@ -302,6 +338,7 @@ function Canvas({
     useShallow((s) =>
       view.workflow.steps.map((step) => {
         const facts = factsOf(view, step.id)
+        if (!facts) return ''
         const effectiveHost = facts.stepHostId ?? hostId
         return whoLine(facts, hostId, modelTextOf(s, effectiveHost, facts.pick), t)
       }),
@@ -594,6 +631,8 @@ const EndNode = memo(function EndNode({ data }: NodeProps) {
 
 const StepNode = memo(function StepNode({ data }: NodeProps) {
   const { view, stepId, index, who, selected, onSelect } = data as StepNodeData
+  const facts = factsOf(view, stepId)
+  if (!facts) return null
   return (
     <>
       <Handle type="target" position={Position.Top} isConnectable={false} className="invisible!" />
@@ -605,7 +644,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps) {
       />
       <StepCard
         view={view}
-        facts={factsOf(view, stepId)}
+        facts={facts}
         index={index}
         who={who}
         selected={selected}

@@ -273,6 +273,9 @@ export default function RoomsPage({
             bot.name,
             '@' + bot.handle,
             ...participants.flatMap((m) => [m.name, '@' + m.handle]),
+            ...(bot.roomAssistants ?? [])
+              .filter((a) => !a.removed && a.chatId === chat.id)
+              .map((a) => a.name),
           ]
             .join(' ')
             .toLowerCase()

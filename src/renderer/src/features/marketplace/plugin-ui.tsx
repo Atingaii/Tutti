@@ -14,7 +14,7 @@ import {
   Undo02Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { PLUGIN_FORMAT, pluginState } from '@shared/plugins'
+import { PLUGIN_FORMAT, pluginState, pluginUpdatePending } from '@shared/plugins'
 import type { InstalledTuttiPlugin, PluginContents } from '@shared/plugins'
 import { communityName, type CommunityItem } from '@shared/market-community'
 import type { MarketListing } from '@shared/market-publish'
@@ -145,7 +145,7 @@ export function PluginInstalledRow({ plugin }: { plugin: InstalledTuttiPlugin })
         tag={
           <>
             {plugin.development && <Pill>{t('plugin.install.dev')}</Pill>}
-            {plugin.held && <AsksForMore plugin={plugin} />}
+            {pluginUpdatePending(plugin) && <AsksForMore plugin={plugin} />}
           </>
         }
         meta={
@@ -173,7 +173,7 @@ export function PluginInstalledRow({ plugin }: { plugin: InstalledTuttiPlugin })
                 {t('plugin.row.setUp')}
               </Button>
             )}
-            {plugin.held && (
+            {pluginUpdatePending(plugin) && (
               <Button size="md" variant="secondary" onClick={() => setUpdating(true)}>
                 {t('plugin.row.viewUpdate')}
               </Button>

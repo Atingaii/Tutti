@@ -361,6 +361,7 @@ export function needKey(need: TaskNeed): string {
   switch (need.kind) {
     case 'person':
     case 'review':
+    case 'continue':
     case 'asking':
     case 'stuck':
       return `${need.kind}:${need.roundId}`
@@ -394,7 +395,10 @@ export type Word =
   | 'waiting'
 
 /** The word for a step's state, from its round when the view is read; null for one not reached. */
-export function stepWord(step: TaskStepSummary, view: TaskView | undefined): Word | null {
+export function stepWord(
+  step: Pick<TaskStepSummary, 'id' | 'state'>,
+  view: TaskView | undefined,
+): Word | null {
   switch (step.state) {
     case 'done':
       return 'done'

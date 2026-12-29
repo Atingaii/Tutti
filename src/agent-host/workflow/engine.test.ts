@@ -5548,6 +5548,7 @@ steps:
     expect(refinePrompt).toContain('report_step')
     expect(refinePrompt).not.toContain('Do not end your turn before your report is accepted.')
 
+    const notifications = h.events.attention.length
     // 3. 首轮 Agent 正常回复结束（未调 report_step）：严禁追发催促消息，严禁标 stuck，保持会话存活在等待用户态
     const sentBefore = h.sent.filter((m) => m.sessionId === sid).length
     h.engine.turnEnded(sid, { byUser: false })
@@ -5562,6 +5563,10 @@ steps:
       stuck: null,
       awaitingUser: true,
     })
+    expect(view.needsYou).toBe(true)
+    expect(view.needs).toMatchObject([{ kind: 'continue', stepId: 'refine', sessionId: sid }])
+    expect(view.unread).toBe(true)
+    expect(h.events.attention.slice(notifications)).toEqual([`${view.title}:needs-you`])
     expect(view.steps[0]!.state).toBe('needs_you')
     expect(h.engine.isActiveStepSession(sid)).toBe(true)
     expect(h.engine.working(sid)).toBe(true)
@@ -5571,6 +5576,7 @@ steps:
       h.engine.turnStarted(sid, { byUser: true })
       await h.settle()
       const activeView = h.engine.get(task.id)
+      expect(activeView.needsYou).toBe(false)
       expect(activeView.running).toBe(true)
       expect(activeView.rounds[0]!.awaitingUser).toBeUndefined()
       expect(activeView.steps[0]!.state).toBe('running')
@@ -5658,6 +5664,12 @@ steps:
     await h2.settle()
     expect(h2.sent).toEqual([])
     expect(h2.engine.isActiveStepSession(sid)).toBe(true)
+    expect(h2.engine.get(task.id)).toMatchObject({
+      needsYou: true,
+      needKinds: ['continue'],
+      needs: [{ kind: 'continue', sessionId: sid }],
+    })
+    expect(h2.events.attention).toEqual([])
     expect(h2.engine.get(task.id).rounds[0]).toMatchObject({
       state: 'working',
       stuck: null,

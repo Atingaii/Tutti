@@ -17,6 +17,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import {
   defaultAgentInboxAnswerLabel,
+  isSafeAgentInboxUrl,
   type AgentInboxAnswer,
   type AgentInboxArtifact,
   type AgentInboxFact,
@@ -62,7 +63,13 @@ function linkHostOf(url: string): string {
   }
 }
 
-export function HomeFacts({ facts }: { facts: readonly AgentInboxFact[] }) {
+export function HomeFacts({
+  facts,
+  sessionId,
+}: {
+  facts: readonly AgentInboxFact[]
+  sessionId?: string
+}) {
   if (facts.length === 0) return null
   return (
     <dl className="k-home-facts">
@@ -70,7 +77,11 @@ export function HomeFacts({ facts }: { facts: readonly AgentInboxFact[] }) {
         <div key={`${fact.label}:${idx}`} className="k-home-fact">
           <dt>{fact.label}</dt>
           <dd dir="auto" title={fact.value} data-mono={fact.mono || undefined}>
-            {fact.value}
+            {fact.url && isSafeAgentInboxUrl(fact.url) ? (
+              <a {...sessionLinkProps(fact.url, sessionId)}>{fact.value}</a>
+            ) : (
+              fact.value
+            )}
           </dd>
         </div>
       ))}
@@ -336,6 +347,15 @@ export function HomeAgentMessageBody({
         </p>
       )}
 
+      {item.autoArchiveSummary && item.notDone && (
+        <p className="k-home-context" dir="auto">
+          <strong>{t('inbox.summary.notDone')}</strong> {item.notDone}
+        </p>
+      )}
+      {item.sessionArchived && (
+        <p className="k-home-nonblocking-hint">{t('inbox.meta.sessionArchived')}</p>
+      )}
+
       {item.kind === 'default_chosen' && (
         <p className="k-home-nonblocking-hint">{t('home.defaultChosenHint')}</p>
       )}
@@ -389,7 +409,9 @@ export function HomeAgentMessageBody({
           />
         )}
 
-        {item.facts && item.facts.length > 0 && <HomeFacts facts={item.facts} />}
+        {item.facts && item.facts.length > 0 && (
+          <HomeFacts facts={item.facts} sessionId={item.sessionId} />
+        )}
 
         {item.artifacts && item.artifacts.length > 0 && (
           <HomeArtifactChips artifacts={item.artifacts} onOpen={onOpenArtifact} />
@@ -439,7 +461,11 @@ export function HomeAgentMessageBody({
             className="k-home-reply"
             type="text"
             value={draft.text}
-            placeholder={t('home.placeholder.reply')}
+            placeholder={
+              item.sessionArchived
+                ? t('inbox.reply.archivedPlaceholder')
+                : t('home.placeholder.reply')
+            }
             aria-label={t('home.placeholder.reply')}
             aria-keyshortcuts="R"
             dir="auto"

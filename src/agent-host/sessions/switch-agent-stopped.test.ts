@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/sessions/switch-agent-stopped.test.ts
 // 回归测试：验证会话在 auth_required（如 401 凭据失效）或 failed 停滞态时，
 // 仍允许通过 sessions.switchAgent / sessions.retry / sessions.setProvider 切换到其他智能体或服务商恢复会话，
 // 同时禁止不切换目标的直接发送以及运行中切换。
@@ -521,5 +522,64 @@ describe('stopped-state agent & provider switching (auth_required / failed)', ()
     expect(sessions.summary(sid).status).toBe('closed')
     const snap = await sessions.open(sid)
     expect(snap.session.error).toBeNull()
+  })
+
+  it('recovers a failed custom-provider session on same-provider model switch without wedging in busy/session held (#13484)', async () => {
+    let failResume = false
+    const { sessions, makeManager, repoDir, emitReply } = await createStoppedSwitchHarness({
+      onResumeSession: () => {
+        if (failResume) {
+          throw new AgentRequestError(
+            'agent_error',
+            'The harness did not take the model custom_provider:kettu/MiniMax-M3.',
+          )
+        }
+      },
+      onPrompt: async (_agentId, _acpId, _text, target) => {
+        emitReply(target, 'ok')
+        return { stopReason: 'end_turn', tokens: null, models: [] }
+      },
+    })
+    await sessions.load()
+
+    const created = await sessions.create(
+      {
+        agentId: 'claude-code',
+        projectPath: repoDir,
+        provider: { providerId: 'provider-a', protocol: 'anthropic', model: 'MiniMax-M3' },
+        prompt: [{ type: 'text', text: 'First turn' }],
+      },
+      'win-1',
+    )
+    const sid = created.id
+    await vi.waitFor(() => {
+      expect(sessions.summary(sid).status).toBe('ready')
+    })
+
+    // Simulate reload where custom provider attach fails -> session enters `failed`.
+    sessions.shutdown()
+    await sessions.flush()
+    const reloaded = makeManager()
+    await reloaded.load()
+    failResume = true
+    await reloaded.open(sid)
+    expect(reloaded.summary(sid).status).toBe('failed')
+
+    // Switching models on the same provider clears `failed` and transitions cleanly to `closed`.
+    failResume = false
+    const switched = await reloaded.setProvider(
+      sid,
+      { providerId: 'provider-a', protocol: 'anthropic', model: 'MiniMax-M2.5' },
+      false,
+    )
+    expect(switched.applied).toBe('in-place')
+    expect(switched.provider?.model).toBe('MiniMax-M2.5')
+    expect(reloaded.summary(sid).status).toBe('closed')
+    const snap = await reloaded.open(sid)
+    expect(snap.session.error).toBeNull()
+    await reloaded.prompt(sid, [{ type: 'text', text: 'Next turn after switch' }], 'win-1')
+    await vi.waitFor(() => {
+      expect(reloaded.summary(sid).status).toBe('ready')
+    })
   })
 })

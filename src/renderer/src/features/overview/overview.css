@@ -751,6 +751,7 @@ section:first-child > .k-home-group {
 /* ---------- Middle Column: Centered Reading & Response ---------- */
 
 .k-home-detail {
+  container: inbox-detail / inline-size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -762,6 +763,7 @@ section:first-child > .k-home-group {
 
 .k-home-detail__bar {
   position: sticky;
+  background: var(--panel);
   top: 0;
   z-index: 3;
   display: flex;
@@ -1331,6 +1333,12 @@ section:first-child > .k-home-group {
   -webkit-box-orient: vertical;
 }
 
+.k-home-fact a {
+  color: var(--control-on);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .k-home-fact dd[data-mono],
 .k-home-chosen__fact span[data-mono] {
   font-family: var(--font-mono);
@@ -1434,8 +1442,29 @@ section:first-child > .k-home-group {
   margin-top: 16px;
 }
 
-.k-home[data-narrow] .k-home-foot {
-  flex-wrap: wrap;
+@container inbox-detail (max-width: 500px) {
+  .k-home-col {
+    padding: 12px 20px 44px;
+  }
+
+  .k-home-meta__text {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .k-home-foot {
+    flex-wrap: wrap;
+  }
+
+  .k-home-foot > .k-home-reply {
+    flex: 1 1 100%;
+  }
+
+  .k-home-actions {
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
 }
 
 .k-home-reply {

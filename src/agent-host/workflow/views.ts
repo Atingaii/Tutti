@@ -1,7 +1,10 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/workflow/views.ts
 // What clients see of a task: its sidebar summary, its full view and what waits for the person.
 
 import {
   isBackArrow,
+  outcomeName,
+  stepName,
   stepIndex,
   type ArrowView,
   type RoundState,
@@ -11,11 +14,13 @@ import {
   type TaskNeed,
   type TaskStepSummary,
   type TaskSummary,
+  type TaskSummaryEdge,
   type TaskView,
   type WaitingView,
 } from '@shared/workflow'
 import type { AgentId, TaskDeliveryEntry } from '@shared/thread'
 import { collectStepRoundSessions } from '@shared/workflow-step-rows'
+import { currentLocale } from '../i18n'
 import { arrowKey, stepOf } from './graph'
 import type { LaneRecord, RoundRecord, TaskRecord } from './model'
 
@@ -112,9 +117,13 @@ export function needsOf(task: TaskRecord): TaskNeed[] {
       })
     } else if (WORKING.has(round.state) && round.limited) {
       needs.push({ kind: 'blocked', stepId: round.stepId, reason: { ...round.limited } })
-    } else if (WORKING.has(round.state) && round.asking && round.sessionId) {
+    } else if (
+      WORKING.has(round.state) &&
+      round.sessionId &&
+      (round.asking || round.awaitingUser)
+    ) {
       needs.push({
-        kind: 'asking',
+        kind: round.asking ? 'asking' : 'continue',
         stepId: round.stepId,
         roundId: round.id,
         sessionId: round.sessionId,
@@ -142,6 +151,7 @@ export function needsOf(task: TaskRecord): TaskNeed[] {
 }
 
 export function summaryOf(task: TaskRecord): TaskSummary {
+  const locale = currentLocale()
   const steps: TaskStepSummary[] = task.workflow.steps.map((step) => {
     const rounds = task.rounds.filter((round) => round.stepId === step.id)
     const last = rounds.at(-1)
@@ -152,9 +162,19 @@ export function summaryOf(task: TaskRecord): TaskSummary {
     const effectiveHostName = last?.hostName ?? latestWithSession?.hostName
     const effectiveProjectPath =
       last?.projectPath !== undefined ? last.projectPath : latestWithSession?.projectPath
+    const localizedName = stepName(task.workflow, step.id, locale)
     return {
       id: step.id,
       name: step.name,
+      ...(localizedName !== step.name ? { displayName: localizedName } : {}),
+      mode:
+        step.by === 'you'
+          ? 'input'
+          : step.youReview
+            ? 'review'
+            : step.interactive
+              ? 'collab'
+              : 'auto',
       state: stepState(task, step.id),
       rounds: rounds.length,
       agentId: last?.by?.agentId ?? latestWithSession?.agentId ?? null,
@@ -164,9 +184,28 @@ export function summaryOf(task: TaskRecord): TaskSummary {
       ...(effectiveHostName ? { hostName: effectiveHostName } : {}),
       ...(effectiveProjectPath !== undefined ? { projectPath: effectiveProjectPath } : {}),
       startedAt: rounds[0]?.startedAt ?? null,
+      ...(rounds.length > 1 ? { roundStartedAt: last?.startedAt ?? null } : {}),
       endedAt: last?.endedAt ?? null,
     }
   })
+  const edges: TaskSummaryEdge[] = []
+  for (const step of task.workflow.steps) {
+    for (const outcome of step.outcomes) {
+      const taken = task.arrows[arrowKey(step.id, outcome.name)] ?? 0
+      const back = isBackArrow(task.workflow, step.id, outcome)
+      const label = outcomeName(task.workflow, step.id, outcome.name, locale)
+      edges.push({
+        from: step.id,
+        outcome: outcome.name,
+        ...(label !== outcome.name ? { label } : {}),
+        to: [...outcome.to],
+        ...(outcome.end ? { end: outcome.end } : {}),
+        back,
+        taken,
+        ...(back ? { limit: outcome.limit ?? task.workflow.sendBackLimit } : {}),
+      })
+    }
+  }
   const started = task.rounds.map((round) => stepIndex(task.workflow, round.stepId))
   const needs = needsOf(task)
   const agents: AgentId[] = []
@@ -184,6 +223,8 @@ export function summaryOf(task: TaskRecord): TaskSummary {
     end: task.end,
     ...(task.execution ? { execution: { ...task.execution } } : {}),
     steps,
+    edges,
+    sendBackLimit: task.workflow.sendBackLimit,
     at: started.length > 0 ? Math.max(...started) + 1 : null,
     needsYou: needs.length > 0,
     needKinds: [...new Set(needs.map((need) => need.kind))],

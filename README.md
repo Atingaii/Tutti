@@ -83,7 +83,12 @@ New chats with personal Bots in Tutti default to full access. On upgrade, existi
 
 Check the level when adding resources. New projects, folders and computers default to full access, and new SSH grants allow commands. Upgrades keep existing grants and channel limits without adding resources.
 
-Open **Rooms → New room** to choose a host Bot and invite other Bots. Ask the host to split the work, for example “Ask the reviewer on the other computer to compare these logs and report back here.” You can also use `@` to address a member directly. Inviting a Bot alone never starts work. Room handoffs work independently of task review and specialist delegation. Both computers must allow handoffs and the recipient must accept them.
+Open **Rooms → New room** and choose a chair Bot. Try “Have someone compare these logs, ask another member to review the conclusion, and report back here.” The chair can invite existing Bots or create room assistants and give them work. Use `@` to address a member directly.
+
+- **Room only** lists assistants the chair created here. They use the chair’s agent and model in their own workspaces. They belong to this room and stay out of the personal Bot sidebar.
+- **Invited** lists existing Bots, including those on other computers. They keep their identity, permissions and sidebar entries. An invitation alone starts no work and grants no project access. For cross-computer work, both sides must allow handoffs and the recipient must accept them.
+
+You can confirm a chair’s request to remove a member in the room. Removing a member keeps the Bot and lets current work finish.
 
 Select the room status in the top right to see when the chair is responding, which tasks need your input and what other computers delivered. Choose **View in chat** to jump to a receipt or **Open work session** to inspect the work when a session is available.
 
@@ -105,9 +110,9 @@ Open **Tasks** to see the results. The Bot can ask the same worker for missing e
 
 Routine reports from a batch can wait up to 15 minutes for other results. Approvals and blockers surface separately. On supported Codex chats, the computer tracks the batch while the Bot waits. If a restart leaves a submission uncertain, check the work record before retrying. Tutti will not automatically repeat that submission.
 
-Open **Tasks → Work items** to pick up where you left off. The Bot’s home computer keeps the brief, linked tasks, decisions and your notes. Reopen an item to see what changed, expand its progress log or correct a decision. You can retrieve the original message while its chat is available to you. Saving an item does not turn its contents into long-term memory.
+Open the Bot’s side panel. **Tasks** shows what needs you now. Choose **Items** to pick up a longer project where you left off. The Bot’s home computer keeps the brief, linked tasks, decisions and your notes. Reopen an item to see what changed, expand its progress log or correct a decision. You can retrieve the original message while its chat is available to you. Saving an item does not turn its contents into long-term memory.
 
-**Task coordination** in **Tasks** takes you to the switch. Turning it off keeps the record and pauses work waiting for acceptance. Turn it on to continue, or cancel the waiting task. Earlier custom rules stay in effect until you choose **Use recommended settings**. This leaves resource grants and specialist permissions intact.
+To pause coordination, open the Bot’s settings and turn off **Model → Task coordination**. Turning it off keeps the record and pauses work waiting for acceptance. Turn it on to continue, or cancel the waiting task. Earlier custom rules stay in effect until you choose **Use recommended settings**. This leaves resource grants and specialist permissions intact.
 
 ### Return to your daily Bot
 
@@ -119,14 +124,15 @@ Pause, resume and take over apply to the selected task. Confirming takeover lets
 
 ### Confirm future work
 
-For a continuing responsibility, ask in the personal main chat. Try “Assign a specialist to review upgrade compatibility from now on. First compare these two logs.” The Bot can create or reuse a specialist. Check **Model → Specialist delegation → Assigned roles** to see who took the role. Next time, try “Have the same compatibility specialist compare these two new logs.” For daily checks, also schedule a routine.
-
-With task coordination on, new specialists use the main Bot’s agent, account and model automatically. An agent without a model list uses its own default. Existing specialists keep their assigned models. Custom limits and previous revocations stay in effect. Choose **Ask each time** to review each assignment.
+In your personal main chat, try “Assign a specialist to review upgrade compatibility from now on. First compare these two logs.” The Bot can create or reuse a specialist. Next time, ask the same specialist to follow up. Automatic assignments follow the main Bot’s agent, model and chat permissions. Each specialist works on supplied material in a separate workspace. Existing limits and revocations stay in effect. For daily checks, schedule a routine.
 
 - In **Memory**, edit, save or dismiss private suggestions. Only saved suggestions become long-term memories.
 - Ask the Bot to check once by a deadline or specify a schedule and reporting conditions. Check your quoted request and the scope on the confirmation card. Checks without changes can stay in the run history. Reschedule or disable them in **Routines**.
-- To limit automatic delegation, open **Model → Specialist delegation**. Choose responsibility categories, source projects, an agent, a model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
-- Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Tutti requests read-only access. The agent’s runtime determines which files it can read and whether it can access the network. Revoking a grant stops future assignments. Stop active work in task details.
+- Stop active work in task details. Model usage for specialists is metered separately.
+
+## Overview and Inbox
+
+Open **Overview** to see active sessions, Bot work and workflows by project. Select a row for details. **Inbox** separates requests that need your input, new messages and items you have seen. When a session archives itself, its summary stays in Inbox. Reply to the summary to restore the session and continue the work.
 
 ## Marketplace and workflows
 

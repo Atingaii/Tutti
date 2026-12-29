@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/routines/manager.ts
 // The routines: their JSON file, the runs they record, and the lifecycle of each run.
 
 import { randomBytes } from 'node:crypto'
@@ -6,7 +7,8 @@ import path from 'node:path'
 import type { PlanLimit, RoutineList, SessionSummary } from '@shared/agent-host'
 import { renamedProviderChoice, type ProviderModelsRenamed } from '@shared/agent-providers'
 import { harnessOf, isAgentId } from '@shared/agents'
-import type { BotSessionRef } from '@shared/bots'
+import type { BotGrantLevel, BotSessionRef } from '@shared/bots'
+import { workflowPermissionOfGrantLevel } from '@shared/bot-grants'
 import type { HostSyncRoutineItem } from '@shared/config-sync-bridge'
 import { markdownFirstLine } from '@shared/markdown-line'
 import { isWorkflowPermissionMode } from '@shared/permission-modes'
@@ -121,6 +123,8 @@ export interface RoutineBotBridge {
   ): Promise<
     | {
         ok: true
+        level?: BotGrantLevel
+        workspace?: boolean
         scope: PermissionScope
         prompt: string
         agentId?: AgentId
@@ -142,6 +146,8 @@ export interface RoutineBotBridge {
     sessionId: string
     projectPath: string
     scope: PermissionScope
+    level?: BotGrantLevel
+    workspace?: boolean
     agentId: AgentId
     worktree?: boolean
     branch?: string | null
@@ -1349,7 +1355,8 @@ export class RoutinesManager {
     this.setWorking()
     this.arm(live)
     if (this.runs.get(live.run.id) !== live) return
-    if (routine.followUp && !(await this.deps.file.flushWritten())) {
+    // A restart must see the advanced schedule cursor before a prompt can have side effects.
+    if ((scheduled || routine.followUp) && !(await this.deps.file.flushWritten())) {
       this.finish(live, 'failed', {
         error: { message: 'Could not save the scheduled occurrence.' },
       })
@@ -1410,6 +1417,8 @@ export class RoutinesManager {
     let effectivePrompt = routine.prompt
     let effectiveAgent = routine.agentId
     let botRef: BotSessionRef | null = null
+    let botLevel: BotGrantLevel | undefined
+    let botWorkspace: boolean | undefined
     let botWorktree = false
     let preparedFolder: string | undefined
     let verifyBeforePrompt: (() => Promise<void>) | undefined
@@ -1453,6 +1462,8 @@ export class RoutinesManager {
         effectiveScope = prepared.scope
         effectivePrompt = prepared.prompt
         botRef = prepared.bot
+        botLevel = prepared.level
+        botWorkspace = prepared.workspace
         botWorktree =
           prepared.worktree ?? (routine.projectPath !== null && effectiveScope.level !== 'read')
         if (prepared.agentId) effectiveAgent = prepared.agentId
@@ -1462,9 +1473,12 @@ export class RoutinesManager {
       }
       folder = preparedFolder ?? routine.projectPath ?? (await this.routineFolder(routine.id))
       if (this.settleIfStoppedBeforeStart(live, routine.id)) return
-      // Bot-assigned routines stay capped by the Bot's scope sandbox and never bypass it via
-      // routine-level permission presets or extra read roots.
-      const effectivePermissionMode = routine.botId ? null : (routine.permissionMode ?? null)
+      // Only use the level already capped by the Bot, never an unchecked preset or extra roots.
+      const effectivePermissionMode = routine.botId
+        ? botLevel && botLevel !== 'read' && routine.permissionMode
+          ? workflowPermissionOfGrantLevel(botLevel)
+          : null
+        : (routine.permissionMode ?? null)
       const effectiveReadRoots = routine.botId ? [] : (routine.readRoots ?? [])
       summary = await this.deps.sessions.createRun({
         agentId: effectiveAgent,
@@ -1569,6 +1583,8 @@ export class RoutinesManager {
           sessionId: summary.id,
           projectPath: folder,
           scope: effectiveScope,
+          level: botLevel,
+          workspace: botWorkspace,
           agentId: effectiveAgent,
           worktree: summary.worktree !== undefined,
           branch: summary.branch,

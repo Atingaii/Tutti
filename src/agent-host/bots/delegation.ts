@@ -13,12 +13,14 @@ import {
   parseDelegationChange,
   parseSpecialistJob,
 } from '@shared/bot-delegation'
+import { minGrantLevel } from '@shared/bot-grants'
 import type { BotItemDelegation, BotItemTurn } from '@shared/bot-items'
 import {
   BOT_NAME_CHARS,
   normalizeBotCollab,
   type Bot,
   type BotDraft,
+  type BotGrantLevel,
   type BotRequest,
   type BotTargetRef,
 } from '@shared/bots'
@@ -72,6 +74,7 @@ interface Home {
     id: string,
     sessionId: string,
   ): { input: BotItemTurn; scope: string; readOnly: boolean } | null
+  level(bot: Bot, sessionId: string): BotGrantLevel
   defaultModel(bot: Bot): BotDelegationView['automaticModel']
   model(agentId: AgentId, model: string | null): void
   project(botId: string, scope: BotTargetRef): Promise<void>
@@ -169,8 +172,10 @@ export class SpecialistCoordinator {
     owner: string,
     agentId: AgentId,
     model: string | null,
+    follow = false,
   ): bot is Bot {
-    if (!bot || bot.id === owner || bot.paused || bot.agentId !== agentId || bot.model !== model)
+    if (!bot || bot.id === owner || bot.paused || bot.roomOf) return false
+    if (follow ? bot.specialistOf !== owner : bot.agentId !== agentId || bot.model !== model)
       return false
     const collab = normalizeBotCollab(bot.collab)
     return (
@@ -186,9 +191,10 @@ export class SpecialistCoordinator {
     return owner ? this.home.defaultModel(owner) : undefined
   }
 
-  private basis(state: SpecialistState, owner: Bot) {
+  private basis(state: SpecialistState, owner: Bot, follow?: SpecialistJob['follow']) {
     const grant = state.automatic ? ['automatic', this.automaticModel(state)] : state.policy
-    return digest([grant, owner.grants, owner.coordination, owner.roleChangedAt])
+    const fields = [grant, owner.grants, owner.coordination, owner.roleChangedAt]
+    return digest(follow ? [...fields, 'follow', follow] : fields)
   }
 
   view(botId: string): BotDelegationView | undefined {
@@ -271,15 +277,24 @@ export class SpecialistCoordinator {
       owner.mainSessionId === job.sessionId &&
       !!owner.coordination?.enabled &&
       !owner.paused &&
-      job.basis === this.basis(state, owner) &&
+      job.basis === this.basis(state, owner, job.follow) &&
       job.botId === work.botId &&
       job.model === work.model &&
       work.source.sessionId === job.sessionId &&
       work.source.kind === 'handoff' &&
       work.workspace === true &&
       work.targetHostId === null &&
-      work.level === 'read' &&
-      this.accepts(this.home.bots.get(work.botId), owner.id, work.agentId, job.model)
+      (job.follow
+        ? state.automatic === true &&
+          !state.policy &&
+          role.creatorId === role.botId &&
+          job.follow.level === work.level &&
+          minGrantLevel(work.level, this.home.level(owner, job.sessionId)) === work.level &&
+          work.agentId === owner.agentId &&
+          (work.effort ?? null) === owner.effort &&
+          job.follow.effort === owner.effort
+        : work.level === 'read') &&
+      this.accepts(this.home.bots.get(work.botId), owner.id, work.agentId, job.model, !!job.follow)
     )
   }
 
@@ -288,7 +303,8 @@ export class SpecialistCoordinator {
     if (!change) throw new HostError('invalid_params', 'Invalid delegation.')
     const { botId, revision } = change
     const owner = this.home.bots.get(botId)
-    if (!owner || this.ledger.createdBy(botId)) refuse('This Bot cannot assign specialists.')
+    if (!owner || owner.roomOf || this.ledger.createdBy(botId))
+      refuse('This Bot cannot assign specialists.')
     if (
       (change.action === 'save' || change.action === 'automatic') &&
       (!owner.coordination?.enabled || owner.paused)
@@ -333,7 +349,9 @@ export class SpecialistCoordinator {
         )
           refuse('Review the current delegation settings.')
         const target = change.action === 'reassign' ? change.targetBotId : role.botId
-        if (!this.accepts(this.home.bots.get(target), botId, p.agentId, p.model))
+        const follows =
+          change.action === 'resume' && state.automatic === true && role.creatorId === target
+        if (!this.accepts(this.home.bots.get(target), botId, p.agentId, p.model, follows))
           refuse('Choose an eligible private read-only Bot.')
         if (change.action === 'reassign') {
           if (state.jobs.some((j) => j.roleId === role.id && isWorking(this.status(j))))
@@ -451,11 +469,17 @@ export class SpecialistCoordinator {
     const constraints = await this.home.constraints(bot, session, job)
     const preset = original ? this.home.bots.get(original.botId) : undefined
     const engine = policy ?? this.automaticModel(state)
+    const managed =
+      state.automatic &&
+      (!original ||
+        (original.botId === original.creatorId && (!preset || preset.specialistOf === owner)))
     // Keep the account and model together, including a deliberately selected native default.
     const selected =
       job.agentId !== undefined && job.model !== undefined
         ? { agentId: job.agentId, model: job.model }
-        : (preset ?? engine ?? this.home.defaultModel(bot))
+        : managed
+          ? engine
+          : (preset ?? engine ?? this.home.defaultModel(bot))
     if (!selected)
       throw new HostError(
         'unavailable',
@@ -463,8 +487,6 @@ export class SpecialistCoordinator {
       )
     const { agentId, model } = selected
     this.home.model(agentId, model)
-    if (preset && !this.accepts(preset, owner, agentId, model))
-      refuse('The specialist is paused or its model, privacy or grants have changed.')
     if (original && !preset && !(existing && original.creatorId === original.botId))
       conflict('The selected Bot is missing. Reassign the role before dispatch.')
     const auto =
@@ -472,14 +494,23 @@ export class SpecialistCoordinator {
       engine?.agentId === agentId &&
       engine.model === model &&
       (policy ? permits(policy, job.category, job.project) : state.automatic)
+    const follow =
+      auto && managed && !policy
+        ? { level: this.home.level(bot, session), effort: bot.effort }
+        : undefined
+    if (preset && !this.accepts(preset, owner, agentId, model, !!follow))
+      refuse('The specialist is paused or its model, privacy or grants have changed.')
     const tools = auto ? (policy?.tools ?? 'create_artifact') : 'none'
     const minutes = auto && policy ? policy.timeLimitMinutes : 15
-    const basis = this.basis(state, bot)
+    const basis = this.basis(state, bot, follow)
     const name = (original?.responsibility ?? job.responsibility).slice(0, BOT_NAME_CHARS).trim()
     const roleMarkdown =
       'You handle one standing responsibility: ' +
       (original?.responsibility ?? job.responsibility) +
-      '. Analyze only the approved material. Stay read-only. Do not delegate, schedule, publish or contact anyone. Return the result or a precise question to the sender.'
+      (follow
+        ? '. Complete the assigned work in your own workspace.'
+        : '. Analyze only the approved material. Stay read-only.') +
+      ' Do not delegate, schedule, publish or contact anyone. Return the result or a precise question to the sender.'
     const draft: BotDraft = {
       name,
       handle: preset?.handle ?? 'role-' + digest([owner, slot]).slice(0, 16),
@@ -560,6 +591,7 @@ export class SpecialistCoordinator {
       agentId,
       model,
       basis,
+      ...(follow ? { follow } : {}),
       botId: worker,
       sessionId: session,
       messageId: input.messageId,
@@ -594,7 +626,7 @@ export class SpecialistCoordinator {
         live.settingsRevision !== state.settingsRevision ||
         target?.status !== 'active' ||
         target.botId !== worker ||
-        this.basis(live, bot) !== basis
+        this.basis(live, bot, follow) !== basis
       )
         conflict('The owner changed the delegation before dispatch.')
       this.home.model(agentId, model)
@@ -607,12 +639,14 @@ export class SpecialistCoordinator {
       if (digest(latest) !== digest(constraints))
         conflict('The item requirements changed before dispatch.')
       authorized()
-      if (!this.accepts(this.home.bots.get(worker), owner, agentId, model))
+      if (!this.accepts(this.home.bots.get(worker), owner, agentId, model, !!follow))
         refuse('The selected specialist is no longer eligible.')
     }
     await check()
     const text = [
-      'Analyze the supplied material in your own workspace only. Do not open the source project or take external action.',
+      follow
+        ? 'Work in your own workspace within the assigned scope. Respect the owner’s existing permissions.'
+        : 'Analyze the supplied material in your own workspace only. Do not open the source project or take external action.',
       'Responsibility: ' + role.responsibility,
       'Task: ' + job.task,
       'Required result: ' + job.expected,

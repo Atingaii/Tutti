@@ -25,7 +25,6 @@ import {
   type PublishResult,
   type PublishVisibility,
 } from '@shared/market-publish'
-import { displayTitle } from '@shared/marketplace'
 import { isAgentId } from '@shared/thread'
 import { Icon } from '@renderer/components/affect/app-shell'
 import { Dialog, DialogClose } from '@renderer/components/ui/dialog'
@@ -175,7 +174,7 @@ function PublishChooseStep({
       if (skill.source !== 'local' || !skill.origin) continue
       list.push({
         key: `skill:${skill.id}`,
-        title: displayTitle(skill.name),
+        title: skill.name,
         subtitle: `${t('marketplace:kind.skill')} · ${homeShort(skill.origin)}`,
         path: skill.origin,
         tile: <ItemTile subject={skillSubject(skill.name)} size="compact" />,

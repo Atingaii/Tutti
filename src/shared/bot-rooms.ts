@@ -4,6 +4,11 @@ export interface BotMember {
   botId: string
 }
 
+// Personal IDs are random hex. Reserve a distinct namespace for room-owned identities.
+export function isRoomBotId(value: unknown): boolean {
+  return typeof value === 'string' && /^bot-room[a-f0-9]{20}$/.test(value)
+}
+
 export interface BotSessionLink {
   sessionId: string
   hostId: string | null
@@ -81,7 +86,7 @@ export function isBotOrigin(v: unknown): v is BotOrigin {
 function member(v: unknown): v is BotMember {
   return (
     record(v) &&
-    (v.hostId === null || id(v.hostId)) &&
+    (v.hostId === null || (id(v.hostId) && !isRoomBotId(v.botId))) &&
     typeof v.botId === 'string' &&
     /^bot-[a-z0-9]{6,24}$/.test(v.botId)
   )

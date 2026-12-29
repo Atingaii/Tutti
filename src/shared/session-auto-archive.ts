@@ -1,7 +1,33 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/shared/session-auto-archive.ts
 import type { SessionSummary } from './agent-host'
 import { botDeliveryWaits, isBotDeliveryPendingDecision, type BotDelivery } from './bot-delivery'
 import type { BotRequestSource, BotRequestStatus } from './bots'
 import { canArchiveSession, type ArchivableSession } from './session-archive'
+
+/** Metadata set on a session auto-archived after posting an Inbox summary; cleared on restore. */
+export interface SessionAutoArchived {
+  at: number
+  inboxItemId?: string
+}
+
+const EMPTY_NOT_DONE_RE =
+  /^(?:无|暂无|无遗留|无未完成|没有|没有了|无未做|none|nothing(?:\s+(?:left|remaining|else))?|n\/a|na|nil|[-–—]+)$/i
+
+/**
+ * Normalizes a summary's `not_done` / "没做的" text, treating empty or sentinel phrases such as
+ * "无", "没有", "None", or "N/A" as omitted so the UI never displays "没做的 无".
+ */
+export function normalizeArchiveNotDone(raw: string | null | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw
+    .trim()
+    .replace(/^(?:\*\*|__)(.*)(?:\*\*|__)$/, '$1')
+    .trim()
+  if (!trimmed) return undefined
+  const bare = trimmed.replace(/[.。!！;；]+$/g, '').trim()
+  if (!bare || EMPTY_NOT_DONE_RE.test(bare)) return undefined
+  return trimmed
+}
 
 /** User settings governing whether agents or Bots may auto-archive finished sessions. */
 export interface AutoArchiveSettings {

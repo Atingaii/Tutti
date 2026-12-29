@@ -4946,6 +4946,28 @@ describe('worktree requests', () => {
     )
   })
 
+  it('accepts room assistants as recipients but never as standalone Bot targets', () => {
+    const botId = 'bot-room0123456789abcdef0123'
+    const chair = 'bot-123abc456def'
+    const room = {
+      kind: 'update',
+      chatId: 'chat-abc123def456',
+      revision: 1,
+      members: [{ hostId: null, botId }],
+    }
+    expect(posix['bots.room']({ botId: chair, action: room })).toEqual({
+      botId: chair,
+      action: room,
+    })
+    rejects(() => posix['bots.room']({ botId, action: room }))
+    rejects(() => posix['bots.show']({ botId }))
+    rejects(() => posix['bots.get']({ botId }))
+    rejects(() => posix['bots.export']({ botId }))
+    rejects(() => posix['bots.update']({ botId, changes: { name: 'Outside' } }))
+    rejects(() => posix['bots.sendMain']({ botId, text: 'Outside' }))
+    rejects(() => posix['bots.delete']({ botId }))
+  })
+
   it('validates bots.show with a bounded botId or null (#3473)', () => {
     expect(posix['bots.show']({ botId: 'bot-aabbcc112233' })).toEqual({
       botId: 'bot-aabbcc112233',

@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/settings-file.ts
 // Claude Code's settings file in an agent's folder: read as a JSON object and written back whole,
 // so what a caller does not touch stays as the user left it.
 
@@ -20,10 +21,11 @@ export async function readSettings(file: string): Promise<Record<string, unknown
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}
     throw error
   }
-  if (text.trim() === '') return {}
+  const normalized = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  if (normalized.trim() === '') return {}
   let parsed: unknown
   try {
-    parsed = JSON.parse(text)
+    parsed = JSON.parse(normalized)
   } catch {
     // Rewriting a file Tutti cannot read would lose what the user wrote in it.
     throw new Error(t('agentConfig.invalidFile', { file, format: 'JSON' }))

@@ -627,6 +627,13 @@ export function missingSettings(
   })
 }
 
+/** Disabled plugins keep their update in details without asking for attention. */
+export function pluginUpdatePending(
+  plugin: Pick<InstalledTuttiPlugin, 'enabled' | 'held'>,
+): boolean {
+  return plugin.enabled && plugin.held != null
+}
+
 export function pluginState(plugin: InstalledTuttiPlugin): PluginState {
   if (!plugin.enabled) return 'off'
   if (plugin.scriptState === 'disabled') return 'error'

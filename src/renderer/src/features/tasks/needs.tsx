@@ -70,11 +70,14 @@ function useTaskRequest(taskId: string) {
 }
 
 /** What waits for you on the task, a card each, in the order it came. */
-export function NeedCards({ view }: { view: TaskView }) {
-  if (view.status !== 'running' || view.needs.length === 0) return null
+export function NeedCards({ view, stepId }: { view: TaskView; stepId?: string }) {
+  const needs = stepId
+    ? view.needs.filter((n) => n.kind === 'circuit_breaker' || n.stepId === stepId)
+    : view.needs
+  if (view.status !== 'running' || needs.length === 0) return null
   return (
     <div className="mt-2 flex flex-col gap-3">
-      {view.needs.map((need) => (
+      {needs.map((need) => (
         <NeedCard key={needKey(need)} view={view} need={need} />
       ))}
     </div>
@@ -87,6 +90,7 @@ function NeedCard({ view, need }: { view: TaskView; need: TaskNeed }) {
       return <ReviewCard view={view} roundId={need.roundId} />
     case 'person':
       return <PersonCard view={view} roundId={need.roundId} />
+    case 'continue':
     case 'asking':
       return <AskingCard view={view} need={need} />
     case 'blocked':
@@ -264,7 +268,7 @@ function AskingCard({
   need,
 }: {
   view: TaskView
-  need: Extract<TaskNeed, { kind: 'asking' }>
+  need: Extract<TaskNeed, { kind: 'asking' | 'continue' }>
 }) {
   const { t } = useTranslation('tasks')
   const round = view.rounds.find((r) => r.id === need.roundId)
@@ -274,25 +278,31 @@ function AskingCard({
   const hostId = stepHostId ?? hostOfPath(view.projectPath)
   const agent = round?.by ? agentName(round.by.agentId, hostId) : ''
   const canOpen = Boolean(session || stepHostId)
+  const continuing = need.kind === 'continue'
   const { busy, error, run } = useTaskRequest(view.id)
   return (
     <Card
       icon={HelpCircleIcon}
-      title={t('asking.title', { agent, step: stepTitle(view.workflow, need.stepId) })}
-      body={t('asking.body')}
+      title={t(continuing ? 'asking.continueTitle' : 'asking.title', {
+        agent,
+        step: stepTitle(view.workflow, need.stepId),
+      })}
+      body={t(continuing ? 'asking.continueBody' : 'asking.body')}
       error={error}
     >
       <div className="flex flex-wrap justify-end gap-2">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() =>
-            void run(() => host('tasks.clearAsking', { taskId: view.id, roundId: need.roundId }))
-          }
-        >
-          {t('asking.clearAndResume')}
-        </Button>
+        {!continuing && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              void run(() => host('tasks.clearAsking', { taskId: view.id, roundId: need.roundId }))
+            }
+          >
+            {t('asking.clearAndResume')}
+          </Button>
+        )}
         <Button
           size="sm"
           disabled={!canOpen}

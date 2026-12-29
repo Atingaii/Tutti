@@ -82,7 +82,8 @@ function taskState(value: unknown): IslandTaskState | null {
       task.needsYou === true &&
       task.status === 'running' &&
       !task.archivedAt &&
-      (kinds === null || kinds.some((kind) => kind === 'review' || kind === 'person')),
+      (kinds === null ||
+        kinds.some((kind) => kind === 'review' || kind === 'person' || kind === 'continue')),
     steps: steps.map(({ id, name, state, sessionId }) => ({
       id,
       name,

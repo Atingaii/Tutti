@@ -14,7 +14,6 @@ import { nativePluginLocaleText } from './builtin-title'
 import { type NativePluginRecord } from '@shared/native-plugins'
 import type { WireWorkflowEntry } from '@shared/workflow'
 import { currentLocale } from '@renderer/lib/i18n'
-import { displayTitle } from '@shared/marketplace'
 import {
   MCP_CATEGORY_ORDER,
   SKILL_SCENARIO_ORDER,
@@ -153,7 +152,7 @@ export const mcpEntry = (server: CatalogServer): DiscoverEntry => ({
 export const skillEntry = (skill: CatalogSkill): DiscoverEntry => ({
   kind: 'skill',
   key: itemKey({ kind: 'skill', id: skill.id }),
-  title: displayTitle(skill.name),
+  title: skill.name,
   subject: skillSubject(skill.name, inferSkillScenario(skill)),
   skill,
 })

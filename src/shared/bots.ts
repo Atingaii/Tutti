@@ -1516,6 +1516,8 @@ export function normalizeBotChats(
 export interface Bot {
   /** A managed role cannot in turn create or assign a specialist. */
   specialistOf?: string
+  /** Host-owned binding. Only the creating room can use this Bot. */
+  roomOf?: { botId: string; chatId: string }
   coordination?: BotCoordination
   id: string
   name: string
@@ -1579,8 +1581,28 @@ export interface BotReturnChanges {
   roomIds: string[]
 }
 
+/** Enough to display room work without adding the assistant to the Bot directory. */
+export type RoomJob = Pick<
+  BotRequest,
+  'id' | 'sessionId' | 'title' | 'projectPath' | 'status' | 'archivedAt' | 'updatedAt'
+> & {
+  handoffId?: string
+  summary?: string | null
+  resume: boolean
+  link: boolean
+}
+
+export type RoomAssistant = Pick<Bot, 'id' | 'handle' | 'name' | 'avatar' | 'description'> & {
+  chatId: string
+  /** Only the owner can restore an assistant removed from its room. */
+  removed?: true
+  work: RoomJob[]
+}
+
 /** Full Bot view sent to clients, combining bot.json, ROLE.md and live aggregate counts. */
 export interface BotView extends Bot {
+  /** Profiles for this chair's rooms only. These do not enter the global directory. */
+  roomAssistants?: RoomAssistant[]
   delegation?: BotDelegationView
   coordinationSupported?: true
   /** v2 adds displayed-brief receipts and owner-requested reviews with the Bot's model. */
@@ -1876,6 +1898,8 @@ export type BotRequestSourceKind =
 
 /** Trigger provenance attached to a BotRequest for routing, UI badges and reply delivery. */
 export interface BotRequestSource {
+  /** Preserve the external origin when routing a held run through a Bot workspace. */
+  outside?: true
   kind: BotRequestSourceKind
   /** Originating normal session and host when triggered via @Bot mention or handoff. */
   sessionId?: string
@@ -2389,6 +2413,8 @@ export interface BotSessionRef {
   /** A coordinator-owned leaf cannot start another layer of work. */
   coordinated?: true
   specialist?: 'none' | 'create_artifact'
+  /** Preserve the assigning Bot's exact native account or provider choice. */
+  boundModel?: true
   /** Source kind of this Bot session (external sessions trigger memory write confirmation). */
   sourceKind?: BotRequestSourceKind
   /** Visibility state for `bot_work` sessions (`bot_private` vs `project`). */
@@ -3499,6 +3525,7 @@ export function isBotSessionRef(value: unknown): value is BotSessionRef {
     'visibility',
     'coordinated',
     'specialist',
+    'boundModel',
   ])
   for (const key of Object.keys(o)) {
     if (!knownKeys.has(key)) return false
@@ -3519,6 +3546,12 @@ export function isBotSessionRef(value: unknown): value is BotSessionRef {
       (typeof o.botName === 'string' && o.botName.length <= BOT_NAME_CHARS)) &&
     (o.botHandle === undefined || isBotHandle(o.botHandle)) &&
     (o.coordinated === undefined || (o.coordinated === true && o.role === 'work')) &&
+    (o.boundModel === undefined ||
+      (o.boundModel === true &&
+        o.role === 'work' &&
+        o.coordinated === true &&
+        o.sourceKind === 'handoff' &&
+        o.specialist === undefined)) &&
     (o.specialist === undefined ||
       (o.role === 'work' &&
         o.sourceKind === 'handoff' &&

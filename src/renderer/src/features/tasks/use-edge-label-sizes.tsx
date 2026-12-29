@@ -1,6 +1,6 @@
 // Adapted from https://github.com/KettuAI/Kettu/commit/ab4ddd328
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { estimateFlowLabelSize, type FlowEdgeRef, type FlowLabelSize } from './flow-layout'
+import { estimateFlowLabelSize, type FlowEdgeRef, type FlowLabelSize } from '@shared/flow-layout'
 import { cn } from '@renderer/lib/utils'
 
 export interface EdgeLabelEntry {

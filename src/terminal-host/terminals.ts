@@ -1,3 +1,5 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/terminal-host/terminals.ts
+import { PtyListenerTracker } from './idle-reclaim'
 import { randomUUID } from 'node:crypto'
 import { CONTROL_WAIT_MS, ControlWait, SurfaceControls } from '@shared/control'
 import type { BusyTerminal } from '@shared/host-control'
@@ -229,6 +231,7 @@ function programTitle(title: string): string {
 export class TerminalManager {
   private readonly restarts = new Map<string, Promise<TerminalInfo>>()
   private readonly terminals = new Map<string, Terminal>()
+  private readonly ptyListeners = new PtyListenerTracker<Terminal>()
   private shellPath: string | null = null
   /** 按当前 shellPath 缓存已解析的 Shell 规格，避免重复扫 PATH 与 Windows 别名探测。 */
   private resolvedShell: Promise<ShellSpec> | null = null
@@ -1381,12 +1384,14 @@ export class TerminalManager {
       )
     }
     terminal.pty = pty
-    pty.onData((data) => {
-      if (terminal.generation === generation) this.receive(terminal, data)
-    })
-    pty.onExit(({ exitCode, signal }) => {
-      if (terminal.generation === generation) this.exited(terminal, exitCode, signal)
-    })
+    this.ptyListeners.attach(terminal, [
+      pty.onData((data) => {
+        if (terminal.generation === generation) this.receive(terminal, data)
+      }),
+      pty.onExit(({ exitCode, signal }) => {
+        if (terminal.generation === generation) this.exited(terminal, exitCode, signal)
+      }),
+    ])
     if (terminal.command) {
       terminal.readyLimit = setTimeout(() => this.typeCommand(terminal), READY_LIMIT_MS)
     }
@@ -1617,6 +1622,7 @@ export class TerminalManager {
   }
 
   private exited(terminal: Terminal, exitCode: number, signal: number | undefined): void {
+    this.ptyListeners.dispose(terminal)
     this.flush(terminal)
     terminal.command = null
     this.stopWindowsBusyWatch(terminal)
@@ -1735,6 +1741,7 @@ export class TerminalManager {
 
   private stopPty(terminal: Terminal, immediate = false): void {
     terminal.generation++
+    this.ptyListeners.dispose(terminal)
     this.clearTimers(terminal)
     terminal.pending = ''
     const { pty } = terminal

@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/terminal-host/start.ts
 // The terminal host's process, whatever runs it: main's messages in over the control channel, the
 // host's out, and each client's port as it connects. index.ts runs it in Electron's utility
 // process, node-main.ts under Node.js.
@@ -12,6 +13,7 @@ import type { FromPort } from '@shared/port-rpc'
 import type { PortDevice } from '@shared/remote/device'
 import type { TerminalEvent } from '@shared/terminal-host'
 import { readCommandLine } from './command-title'
+import { TerminalHostReclaimer } from './idle-reclaim'
 import { readTtyModes } from './password'
 import { ProjectRegistry } from './projects'
 import { PortServer } from './server'
@@ -58,6 +60,7 @@ export function startTerminalHost(
   options: TerminalHostOptions = {},
 ): StartedTerminalHost {
   const send = (message: TerminalHostToMain): void => control.send(message)
+  const reclaimer = new TerminalHostReclaimer({ warn })
   let manager: TerminalManager | null = null
   let server: PortServer | null = null
   let projects: ProjectRegistry | null = null
@@ -73,7 +76,12 @@ export function startTerminalHost(
       projects,
       loadPty: options.loadPty ?? (() => loadPty(message.platform)),
       windowsProcesses:
-        message.platform === 'win32' ? () => listWindowsProcesses(process.env) : undefined,
+        message.platform === 'win32'
+          ? () => {
+              reclaimer.noteChurn()
+              return listWindowsProcesses(process.env)
+            }
+          : undefined,
       unixProcesses:
         message.platform !== 'win32' ? () => listUnixProcesses(message.platform) : undefined,
       killWindowsTree:
@@ -94,7 +102,10 @@ export function startTerminalHost(
         },
         replay: (id, port, replay) => server?.send(port, { type: 'terminal.replay', id, replay }),
         info: (info) => server?.broadcast({ type: 'terminal.info', info }),
-        removed: (id) => server?.broadcast({ type: 'terminal.removed', id }),
+        removed: (id) => {
+          reclaimer.noteChurn(2)
+          server?.broadcast({ type: 'terminal.removed', id })
+        },
       },
     })
     terminals.setShellPath(message.settings.shellPath)
@@ -117,7 +128,10 @@ export function startTerminalHost(
         'terminals.takeOver': (_, params) => terminals.takeOver(params.id),
         'terminals.handBack': (_, params) => terminals.handBack(params.id),
       },
-      (port) => terminals.detach(port),
+      (port) => {
+        reclaimer.noteChurn(2)
+        terminals.detach(port)
+      },
       warn,
     )
     send({ type: 'terminal-host:ready' })
@@ -175,6 +189,7 @@ export function startTerminalHost(
         manager?.turnEnded(message.sessionId)
         break
       case 'terminal-host:shutdown':
+        reclaimer.stop()
         manager?.dispose()
         server?.closeAll()
         send({ type: 'terminal-host:stopped' })

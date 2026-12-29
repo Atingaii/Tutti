@@ -2116,6 +2116,7 @@ interface Live {
   archiveAfterTurn: { byAgent: string; turnId: string; inboxItemId?: string } | null
   /** Send now stopped the running turn, so the queue's first prompt goes when the turn ends. */
   sendNext: boolean
+  handoffSendNext?: boolean
   /** Urgent inter-session `send_message(..., now: true)` stopped the turn and goes first next. */
   sendNextInterSession: boolean
   /** Inter-session reports and tool messages waiting outside the user-visible composer queue. */
@@ -5351,6 +5352,7 @@ export class SessionManager {
   }
 
   private workOpen(live: Live, ownTurn: boolean): boolean {
+    if (live.handoffSendNext) return true
     if (ownTurn && (isWorkingSessionStatus(live.thread.session.status) || live.turn)) return true
     if (live.pendingInterSession.length > 0) return true
     if (live.agentTurn) return true
@@ -28563,6 +28565,7 @@ ${bounded}
       if (outcome === 'promptRequired') return queueAtFront()
       if (botContext) this.dirtyBotContextSessions.delete(live.id)
       const now = this.now()
+      this.closeStreamingEntries(live, true, now)
       // A follow-up sent while idle waiting on background work begins a new turn rather than
       // steering mid-reply, so it is emitted as a normal user entry (not `steered: true`).
       const entry: ThreadEntry = {
@@ -28911,6 +28914,7 @@ ${bounded}
     if (deliver) void this.finishArtifactCommentDelivery(live, deliver)
     if (botContext) this.dirtyBotContextSessions.delete(live.id)
     const now = this.now()
+    this.closeStreamingEntries(live, true, now)
     const steered: ThreadEntry = {
       kind: 'user',
       id: ownerId ?? this.nextId(live),
@@ -31548,8 +31552,7 @@ ${bounded}
    * Ends streaming on open agent and thought entries without touching in-progress tool calls,
    * used when an agent finishes speaking and pauses to wait for background tasks.
    */
-  private closeStreamingEntries(live: Live): void {
-    const now = this.now()
+  private closeStreamingEntries(live: Live, flush = false, now = this.now()): void {
     const patches: Patch[] = []
     for (const id of live.thread.order) {
       const entry = live.thread.byId[id]
@@ -31568,6 +31571,7 @@ ${bounded}
     live.scope.thoughts.clear()
     live.scope.thoughtStarts.clear()
     if (patches.length > 0) this.emit(live, patches)
+    if (flush) this.flushPatches(live)
   }
 
   /** Number of pending requests currently blocking the running turn. */
@@ -33182,6 +33186,13 @@ ${bounded}
     const chosen = live.sendNext && (stopReason === 'cancelled' || stopReason === 'end_turn')
     const chosenInterSession =
       live.sendNextInterSession && (stopReason === 'cancelled' || stopReason === 'end_turn')
+    // Keep a send-now cancellation from closing the Bot's work before its replacement turn.
+    if (
+      (chosen && live.thread.session.queue.length) ||
+      (chosenInterSession && live.pendingInterSession.length)
+    ) {
+      live.handoffSendNext = true
+    }
     const now = this.now()
     const usageModel = usageModelOf(live.thread.session.config)
     const agentStatus = this.deps.agents.has(live.record.agentId)
@@ -33487,6 +33498,14 @@ ${bounded}
     } else {
       this.pauseQueue(live)
       this.applyPendingSwitchAfterTurn(live)
+    }
+    if (live.handoffSendNext) {
+      const settle = () => {
+        live.handoffSendNext = false
+        if (!live.turn && !live.closing) this.touch(live.id)
+      }
+      if (live.applyingPendingSwitch) void live.applyingPendingSwitch.then(settle, settle)
+      else settle()
     }
     if (!turn.botWait) this.suggestNext(live, turn, stopReason)
     this.followAgentTurn(live)
@@ -41706,6 +41725,7 @@ ${bounded}
     live.pendingInterSession = live.pendingInterSession.filter((item) => !batchIds.has(item.id))
     this.syncPendingInterSessionView(live)
     const now = this.now()
+    this.closeStreamingEntries(live, true, now)
     let lastEntryId: string | null = null
     for (const item of batch) {
       const entry: ThreadEntry = {

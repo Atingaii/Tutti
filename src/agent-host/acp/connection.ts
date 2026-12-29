@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/acp/connection.ts
 // One ACP v1 connection to an agent process, through the official SDK.
 //
 // The host uses the SDK's `unstable` entrypoint: its client validates every
@@ -4433,6 +4434,7 @@ export class AcpConnection implements AgentConnection {
       this.flushAgySuggestionBoundary(sessionId, this.targets.get(sessionId), false)
       const before = this.agyWait?.generationOf(sessionId)
       const outcome = await chain.steer(() => this.sendPrompt(sessionId, prompt))
+      this.flushAgySuggestionBoundary(sessionId, this.targets.get(sessionId), false)
       if (outcome === 'injected') {
         this.agyTurnNotice.delete(sessionId)
         this.agyNotFoundRetry.get(sessionId)?.noteProgress()

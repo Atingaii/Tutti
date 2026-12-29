@@ -1551,6 +1551,7 @@ export interface SessionSummary {
   pinnedAt: number | null // when the user pinned it; a top-level session only
   pinScope?: SessionPinScope // 'project' keeps it at top of its project; omitted or 'global' means Pinned group
   archivedAt: number | null // when the user archived it; off the sidebar while set
+  autoArchived?: import('./session-auto-archive').SessionAutoArchived
   acpSessionId: string | null // the harness's own id for it, which its CLI resumes; null until known
   /** Set on untouched bot_main sessions that have no conversation content yet. */
   empty?: true

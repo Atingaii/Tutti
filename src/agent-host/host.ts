@@ -2697,8 +2697,21 @@ export class AgentHost {
           }
         },
         work: (sessionId) => this.sessions.runningWork([sessionId]),
-        archiveAfterTurn: (sessionId, agentName) =>
-          this.sessions.archiveWhenIdle(sessionId, agentName),
+        archiveAfterTurn: (sessionId, agentName, options) =>
+          this.sessions.archiveWhenIdle(sessionId, agentName, options),
+        resolveArtifactInfo: (projectPath, artifactId) =>
+          this.resolveInboxArtifactInfo(projectPath, artifactId),
+        postAutoArchiveSummary: async (sessionId, summary) => {
+          const meta = this.sessions.inboxSessionMeta(sessionId)
+          if (!meta?.turnId) throw new HostError('conflict', 'This turn has ended.')
+          const item = await this.agentInbox.upsertAutoArchiveSummary({
+            ...meta,
+            ...summary,
+            kind: 'report',
+            unread: true,
+          })
+          return { id: item.id, turnId: meta.turnId }
+        },
         archiveNow: (sessionId, agentName) => this.sessions.archiveStarted(sessionId, agentName),
         autoArchiveSettings: () => ({
           finishedSessions:
@@ -3768,6 +3781,7 @@ export class AgentHost {
           this.agentInbox.add(input)
         },
         blobHashesForSession: (sessionId) => this.agentInbox.blobHashesForSession(sessionId),
+        setSessionArchived: (id, archived) => this.agentInbox.setSessionArchived(id, archived),
         resolveOpenForSessions: (sessionIds, options) => {
           this.agentInbox.resolveOpenForSessions(sessionIds, options)
         },
@@ -4886,11 +4900,16 @@ export class AgentHost {
       const archivedIds: string[] = []
       for (const sessionId of openInboxSessions) {
         if (!host.sessions.has(sessionId)) missingIds.push(sessionId)
-        else if (host.sessions.summary(sessionId).archivedAt !== null) archivedIds.push(sessionId)
+        else {
+          const archived = host.sessions.summary(sessionId).archivedAt !== null
+          if (archived) archivedIds.push(sessionId)
+          host.agentInbox.setSessionArchived(sessionId, archived)
+        }
       }
       if (missingIds.length > 0) host.agentInbox.removeForSessions(missingIds)
       if (archivedIds.length > 0) {
         host.agentInbox.resolveOpenForSessions(archivedIds, {
+          preserveAutoArchiveSummaries: true,
           label: 'Archived',
           outcome: 'Session archived',
         })
@@ -6043,10 +6062,7 @@ export class AgentHost {
         : open.kind === 'default_chosen' && params.answer !== 'decline'
           ? 'Kept the default'
           : 'Declined'
-    const item = this.agentInbox.markAnswered(params.id, params.answer, {
-      label: resolvedLabel,
-      outcome,
-    })
+    const meta = { label: resolvedLabel, outcome }
     if (notify) {
       const text = typeof params.answer === 'object' ? params.answer.text?.trim() : undefined
       const prompt = formatAgentInboxFollowUpPrompt(open, params.answer, resolvedLabel)
@@ -6058,9 +6074,12 @@ export class AgentHost {
         label: resolvedLabel,
         ...(text ? { note: text } : {}),
       }
-      await this.sessions.deliverInboxAnswer(open.sessionId, prompt, event, portId, device)
+      const item = await this.agentInbox.deliverAnswer(params.id, params.answer, meta, () =>
+        this.sessions.deliverInboxAnswer(open.sessionId, prompt, event, portId, device),
+      )
+      return { item }
     }
-    return { item }
+    return { item: this.agentInbox.markAnswered(params.id, params.answer, meta) }
   }
 
   private renderDecisionPreviewPng(

@@ -744,6 +744,29 @@ describe('the host files', () => {
     expect(read({ skills: [], mcp: Array(30).fill('x') })).toEqual(owner)
   })
 
+  it('persists an Inbox restore target only for its matching automatic archive', () => {
+    const autoArchived = { at: 3, inboxItemId: 'ibx-123' }
+    const archived = { ...session, archivedAt: 3, autoArchived }
+    expect(parseSessionsFile({ sessions: [archived] })).toEqual({
+      version: 1,
+      sessions: [archived],
+    })
+    for (const value of [
+      { ...autoArchived, at: 2 },
+      { ...autoArchived, inboxItemId: '' },
+      { ...autoArchived, inboxItemId: 1 },
+    ]) {
+      expect(parseSessionsFile({ sessions: [{ ...archived, autoArchived: value }] })).toEqual({
+        version: 1,
+        sessions: [{ ...session, archivedAt: 3 }],
+      })
+    }
+    expect(parseSessionsFile({ sessions: [{ ...session, autoArchived }] })).toEqual({
+      version: 1,
+      sessions: [session],
+    })
+  })
+
   it('keeps the sub-sessions a session archived alone left in the list', () => {
     const archived: SessionRecord = { ...session, archivedAt: 3, leftSubSessions: ['c1', 'c2'] }
     expect(parseSessionsFile({ sessions: [archived] })).toEqual({

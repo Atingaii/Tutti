@@ -17409,6 +17409,90 @@ describe('stop_session cascade teardown (#3505)', () => {
     }
   }
 
+  it.each(['user', 'inbox_answer', 'decision_answer', 'decision_undo'] as const)(
+    'lets a %s follow-up run when the agent requested archive in the same turn',
+    async (kind) => {
+      const fx = await setupStopHarness('archive-follow-' + kind)
+      const { id } = await fx.sessions.create({ agentId: 'codex', projectPath: fx.repo })
+      await fx.sessions.open(id)
+      await fx.sessions.prompt(id, [{ type: 'text', text: 'Finish and archive' }])
+      await vi.waitFor(() => expect(fx.promptCalls).toHaveLength(1))
+      fx.sessions.archiveWhenIdle(id, 'Codex', { inboxItemId: 'ibx-1' })
+      if (kind === 'inbox_answer') {
+        expect(
+          await fx.sessions.deliverInboxAnswer(id, 'Check again', {
+            kind,
+            inboxId: 'ibx-1',
+            inboxKind: 'report',
+          }),
+        ).toBe(true)
+      } else if (kind === 'user') {
+        await fx.sessions.queue(id, [{ type: 'text', text: 'Check again' }])
+      } else {
+        const event =
+          kind === 'decision_undo'
+            ? { kind, decisionId: 'd1' }
+            : { kind, decisionId: 'd1', answer: 'revise' as const }
+        await fx.sessions.queue(
+          id,
+          [{ type: 'text', text: 'Check again' }],
+          undefined,
+          undefined,
+          undefined,
+          {
+            kettu: true,
+            from: { sessionId: '', title: '', report: false, event },
+          },
+        )
+      }
+      fx.activePrompts.values().next().value!.resolve({ stopReason: 'end_turn', tokens: null })
+      await vi.waitFor(() => expect(fx.promptCalls).toHaveLength(2))
+      expect(fx.sessions.sessionInfo(id)?.archived).toBe(false)
+      fx.activePrompts.values().next().value!.resolve({ stopReason: 'end_turn', tokens: null })
+      await vi.waitFor(() => expect(fx.sessions.sessionInfo(id)?.status).toBe('ready'))
+      expect(fx.sessions.sessionInfo(id)?.archived).toBe(false)
+    },
+  )
+
+  it('only restores the session that was auto-archived for the answered summary', async () => {
+    const fx = await setupStopHarness('archive-restore')
+    const { id } = await fx.sessions.create({ agentId: 'codex', projectPath: fx.repo })
+    await fx.sessions.open(id)
+    await fx.sessions.prompt(id, [{ type: 'text', text: 'Finish and archive' }])
+    await vi.waitFor(() => expect(fx.promptCalls).toHaveLength(1))
+    fx.sessions.archiveWhenIdle(id, 'Codex', { inboxItemId: 'ibx-current' })
+    fx.activePrompts.values().next().value!.resolve({ stopReason: 'end_turn', tokens: null })
+    await vi.waitFor(() => expect(fx.sessions.sessionInfo(id)?.archived).toBe(true))
+    const answer = (inboxId: string) =>
+      fx.sessions.deliverInboxAnswer(id, 'Please continue', {
+        kind: 'inbox_answer',
+        inboxId,
+        inboxKind: 'report',
+      })
+    expect(await answer('ibx-old')).toBe(false)
+    expect(fx.sessions.sessionInfo(id)?.archived).toBe(true)
+    expect(await answer('ibx-current')).toBe(true)
+    await vi.waitFor(() => expect(fx.promptCalls).toHaveLength(2))
+    expect(fx.sessions.sessionInfo(id)?.archived).toBe(false)
+    fx.activePrompts.values().next().value!.resolve({ stopReason: 'end_turn', tokens: null })
+    await vi.waitFor(() => expect(fx.sessions.sessionInfo(id)?.status).toBe('ready'))
+    await fx.sessions.archive(id)
+    expect(await answer('ibx-current')).toBe(false)
+    expect(fx.sessions.sessionInfo(id)?.archived).toBe(true)
+  })
+
+  it('does not auto-archive a cancelled turn', async () => {
+    const fx = await setupStopHarness('archive-cancel')
+    const { id } = await fx.sessions.create({ agentId: 'codex', projectPath: fx.repo })
+    await fx.sessions.open(id)
+    await fx.sessions.prompt(id, [{ type: 'text', text: 'Finish and archive' }])
+    await vi.waitFor(() => expect(fx.promptCalls).toHaveLength(1))
+    fx.sessions.archiveWhenIdle(id, 'Codex', { inboxItemId: 'ibx-cancelled' })
+    fx.activePrompts.values().next().value!.resolve({ stopReason: 'cancelled', tokens: null })
+    await vi.waitFor(() => expect(fx.sessions.sessionInfo(id)?.status).toBe('ready'))
+    expect(fx.sessions.sessionInfo(id)?.archived).toBe(false)
+  })
+
   it.each([
     ['claude-code', 'default'],
     ['codex', 'read-only'],

@@ -581,6 +581,7 @@ export interface SessionRecord {
   /** Saved only for Undo. Ordinary restores start unpinned. */
   archivedPin?: { at: number; scope: SessionPinScope }
   archivedAt?: number // when the user archived it; off the sidebar while set
+  autoArchived?: import('@shared/session-auto-archive').SessionAutoArchived
   /** Archived alone: the sub-sessions it left in the list, which restoring it puts back under it. */
   leftSubSessions?: string[]
   startedBy?: string // the session whose agent started it through start_session, or `plugin:<id>`
@@ -1897,6 +1898,21 @@ export function parseSessionsFile(data: Record<string, unknown>): SessionsFile |
         ? { pinScope: 'project' as const }
         : {}),
       ...(isTime(item.archivedAt) ? { archivedAt: item.archivedAt } : {}),
+      ...(isTime(item.archivedAt) &&
+      isRecord(item.autoArchived) &&
+      item.autoArchived.at === item.archivedAt &&
+      (item.autoArchived.inboxItemId === undefined ||
+        (typeof item.autoArchived.inboxItemId === 'string' &&
+          /^ibx-[a-z0-9-]{1,128}$/.test(item.autoArchived.inboxItemId)))
+        ? {
+            autoArchived: {
+              at: item.archivedAt,
+              ...(item.autoArchived.inboxItemId
+                ? { inboxItemId: item.autoArchived.inboxItemId }
+                : {}),
+            },
+          }
+        : {}),
       ...(isTime(item.archivedAt) &&
       isRecord(item.archivedPin) &&
       isTime(item.archivedPin.at) &&

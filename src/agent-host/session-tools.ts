@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/session-tools.ts
 // 普通会话与 Bot 主对话可用的会话工具（SESSION_TOOLS）：在最大深度为 1、受并发数与未归档子会话数限制的前提下，
 // 启动并协作本机项目、其他项目或已配对主机上的会话。
 
@@ -60,6 +61,8 @@ import {
   type SessionUsage,
   type StopReason,
 } from '@shared/thread'
+import { invalid, SessionToolError, type SessionToolErrorCode } from './session-tools/errors'
+import { selfArchiveSession, type ParsedArchiveSummary } from './session-tools/archive-summary'
 import { folded, type Caller } from './artifacts/tools'
 import { COORDINATION_START_FIELDS } from './bots/coordination-tools'
 import { formatHistoryTurn, HISTORY_TOOL, type HistoryPage } from './carried-context'
@@ -209,7 +212,19 @@ export interface SessionToolsDeps {
   /** What ending the session and its sub-sessions would stop, for the ones with any. */
   work(sessionId: string): RunningWork[]
   /** Archives the caller once its running turn ends, unless that turn left work running. */
-  archiveAfterTurn(sessionId: string, agentName: string): void
+  archiveAfterTurn(
+    sessionId: string,
+    agentName: string,
+    options?: { inboxItemId: string; turnId?: string },
+  ): void
+  postAutoArchiveSummary?(
+    sessionId: string,
+    summary: ParsedArchiveSummary,
+  ): Promise<{ id: string; turnId?: string }>
+  resolveArtifactInfo?(
+    projectPath: string,
+    artifactId: string,
+  ): Promise<{ title: string; kind?: string; version?: number } | null>
   /** Archives a session, not working, at once; its waiting reports go too. */
   archiveNow(sessionId: string, agentName: string): Promise<void>
   /** User auto-archive preferences from Settings › Conversation. */
@@ -666,19 +681,7 @@ export function startLimit(
   return null
 }
 
-export type SessionToolErrorCode = 'not_found' | 'not_allowed' | 'busy' | 'limit' | 'invalid'
-
-/** A refusal, returned as a tool error whose text says what to do next. */
-export class SessionToolError extends Error {
-  constructor(
-    readonly code: SessionToolErrorCode,
-    message: string,
-    readonly details?: Record<string, unknown>,
-  ) {
-    super(message)
-    this.name = 'SessionToolError'
-  }
-}
+export { SessionToolError, type SessionToolErrorCode } from './session-tools/errors'
 
 // Schemas.
 
@@ -828,7 +831,14 @@ function object(properties: Record<string, Schema>, required: string[] = []): Ob
   return { type: 'object', properties, required, additionalProperties: false }
 }
 
-const ERROR_CODES: SessionToolErrorCode[] = ['not_found', 'not_allowed', 'busy', 'limit', 'invalid']
+const ERROR_CODES: SessionToolErrorCode[] = [
+  'not_found',
+  'not_allowed',
+  'busy',
+  'limit',
+  'invalid',
+  'unavailable',
+]
 
 // The message too, since the agents give the model the structured value rather than the text.
 const ERROR = object(
@@ -1148,11 +1158,29 @@ export const SESSION_TOOLS: Tool[] = [
     name: 'archive_session',
     title: 'Archive session',
     description:
-      'Archives your session once its running turn ends, or another idle session (local or on a ' +
-      'paired remote host) at once. Refused locally while background commands, subagents or ' +
-      'scheduled jobs of the session still run; the result names them.',
-    inputSchema: object({ id: ID, host: HOST }),
-    outputSchema: output({ id: ID, archived: { type: 'string', enum: ['now', 'after_turn'] } }),
+      'Archive after turn or idle; refuses if local background work runs. Top-level self-archive only if user asked, with summary.',
+    inputSchema: object({
+      id: { type: 'string' },
+      host: { type: 'string' },
+      summary: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          done: { type: 'string' },
+          outputs: { type: 'array', items: { type: 'string' } },
+          not_done: { type: 'string' },
+        },
+        required: ['title', 'done', 'outputs', 'not_done'],
+      },
+    }),
+    outputSchema: output(
+      {
+        id: ID,
+        archived: { type: 'string', enum: ['now', 'after_turn'] },
+        inboxItemId: { type: 'string' },
+      },
+      ['id', 'archived'],
+    ),
     annotations: { destructiveHint: false, openWorldHint: false },
   },
   {
@@ -1457,10 +1485,6 @@ function args(value: unknown, allowed: readonly string[]): Args {
     if (!allowed.includes(key)) throw invalid(`Unknown argument ${key}.`)
   }
   return o as Args
-}
-
-function invalid(message: string): SessionToolError {
-  return new SessionToolError('invalid', message)
 }
 
 function notFound(sessionId: string): SessionToolError {
@@ -2092,7 +2116,7 @@ export class SessionTools {
       case 'rename_session':
         return this.rename(caller, args(input, ['title', 'id', 'host']))
       case 'archive_session':
-        return this.archive(caller, args(input, ['id', 'host']))
+        return this.archive(caller, args(input, ['id', 'host', 'summary']))
       case 'unarchive_session':
         return this.unarchive(caller, args(input, ['id', 'host']))
       case 'mark_session_read':
@@ -3403,11 +3427,7 @@ export class SessionTools {
       }
       const running = workNames(this.deps.work(session.id), session.id, true)
       if (running.length > 0) throw stillRunningHere(running)
-      this.deps.archiveAfterTurn(session.id, agentName)
-      return result(
-        `Session ${session.id} will be archived when its turn ends, unless the turn leaves work running.`,
-        { id: session.id, archived: 'after_turn' },
-      )
+      return selfArchiveSession(this.deps, caller, session, agentName, o.summary, result)
     }
     if (session.origin === 'bot_main') {
       throw notAllowed('You cannot archive a Bot main conversation.')

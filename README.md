@@ -134,6 +134,8 @@ In **Settings → Workflows**, choose the computer, set the default step agent a
 
 Refreshing the public marketplace catalog never installs anything.
 
+Open **Marketplace → Installed** on the computer that has the skills. Choose **Check for updates** next to the filters. If updates are available, the button shows their count. Update one item or choose **Update all**. A skill keeps its on/off state and assigned agents. Use the refresh button in the menu to check again.
+
 Open **Marketplace** on the selected computer to browse the public catalog and manage installed extensions. Check what a plugin or MCP server can access before installing it. In the workflow editor, select the step's role and tools under advanced settings. Files attached at launch go to the first agent step on the current computer. To try a failed scheduled task again, expand the failed run and choose **Run again**. This uses the current settings and leaves the schedule unchanged.
 
 Under **Marketplace → Appearance → Bot avatars**, hover over a pack or select an expression to preview it before installing. Animated packs change expression as the Bot works. Previously saved single images in the sidebar now nod during work and move differently when a task needs you or finishes. You can keep the existing avatar. Power saving and reduced motion still show the current state. Removing a pack keeps the applied avatar.

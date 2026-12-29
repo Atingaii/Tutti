@@ -33,6 +33,8 @@ import { errorMessage, host, type HostRequest } from '@renderer/lib/host'
 
 /** How long the directory's Community and the installed items' standings are shown before a visit reads them again. */
 const COMMUNITY_MS = 60_000
+// Keep each request within the host's market.checkSkillUpdates limit.
+const SKILLS_PER_CHECK = 200
 
 /** What a part of the Tutti Marketplace's directory is read for: a kind, a search, or filters. */
 export interface CommunityScope {
@@ -187,6 +189,8 @@ export interface MarketplaceStore {
   /** Upstream update check results for managed skills, indexed by skill ID. */
   skillUpdates: Record<string, SkillUpdateInfo>
   skillUpdatesLoading: boolean
+  skillUpdatesAt: number
+  skillUpdatesError: boolean
   /** Custom commands and roles discovered on the current host. */
   commandsAndRoles: CommandsAndRolesResult | null
   commandsAndRolesError: string | null
@@ -200,6 +204,9 @@ export interface MarketplaceStore {
   communityListings: Record<string, CommunityListingState>
   /** What was installed from the Tutti Marketplace and where each stands; null until read. */
   communityInstalled: CommunityInstalled | null
+  communityInstalledAt: number
+  communityInstalledLoading: boolean
+  communityInstalledError: boolean
   /** What is being installed or changed, by `busyKey`. */
   busy: string[]
   /** What the directory's search field holds, kept while a listing shows. */
@@ -250,7 +257,7 @@ export interface MarketplaceStore {
   loadCommunityListing(id: string, refresh?: boolean): Promise<void>
   loadCommunityInstalled(refresh?: boolean): Promise<void>
   /** Checks upstream updates for managed skills in batch. */
-  checkSkillUpdates(ids?: string[]): Promise<void>
+  checkSkillUpdates(ids?: string[], refresh?: boolean): Promise<void>
   /** Loads custom commands and roles installed on the active host. */
   loadCommandsAndRoles(): Promise<void>
   /** Loads built-in Tutti skill details. */
@@ -311,7 +318,6 @@ export function createMarketplaceStore(
   // The search asked for last; an answer to an earlier one is dropped, never kept over it.
   let searchKey: string | null = null
   let installedRead = 0
-  let installedAt = 0
   // When each list was last known to be within the host's keeping time.
   const readAt = { catalog: 0, skills: 0 }
   /** Short cache window (ms) for auxiliary state so view switches reuse recent reads without blocking refreshes. */
@@ -513,6 +519,8 @@ export function createMarketplaceStore(
     skillsLoading: false,
     skillUpdates: {},
     skillUpdatesLoading: false,
+    skillUpdatesAt: 0,
+    skillUpdatesError: false,
     commandsAndRoles: null,
     commandsAndRolesError: null,
     commandsAndRolesLoading: false,
@@ -521,6 +529,9 @@ export function createMarketplaceStore(
     communityPages: {},
     communityListings: {},
     communityInstalled: null,
+    communityInstalledAt: 0,
+    communityInstalledLoading: false,
+    communityInstalledError: false,
     busy: [],
     query: '',
     skillPublisher: 'all',
@@ -541,9 +552,7 @@ export function createMarketplaceStore(
       }
       if (s.plugins === null) void s.loadPlugins()
       s.ensureCommunity({})
-      if (!s.communityInstalled || Date.now() - installedAt >= COMMUNITY_MS) {
-        void s.loadCommunityInstalled()
-      }
+      void s.loadCommunityInstalled()
     },
     visitAuxiliary({ installed = false, item = false } = {}) {
       const s = get()
@@ -836,14 +845,29 @@ export function createMarketplaceStore(
       }
     },
     async loadCommunityInstalled(refresh = false) {
+      const state = get()
+      if (
+        !refresh &&
+        (state.communityInstalledLoading ||
+          (state.communityInstalled &&
+            !state.communityInstalledError &&
+            Date.now() - state.communityInstalledAt < COMMUNITY_MS))
+      )
+        return
       const id = ++installedRead
+      set({ communityInstalledLoading: true })
       try {
         const installed = await request('market.communityInstalled', refresh ? { refresh } : {})
         if (id !== installedRead) return
-        set({ communityInstalled: installed })
-        installedAt = Date.now()
+        set({
+          communityInstalled: installed,
+          communityInstalledAt: Date.now(),
+          communityInstalledLoading: false,
+          communityInstalledError: false,
+        })
       } catch (e) {
-        // The rows then show no update; the reason goes to the console.
+        if (id !== installedRead) return
+        set({ communityInstalledLoading: false, communityInstalledError: true })
         console.warn(`Could not read what came from the Tutti Marketplace: ${errorMessage(e)}`)
       }
     },
@@ -890,16 +914,37 @@ export function createMarketplaceStore(
       const skills = get().skills
       if (skills) set({ skills: withRepository(skills, read) })
     },
-    async checkSkillUpdates(ids) {
+    async checkSkillUpdates(ids, refresh = true) {
+      const state = get()
+      if (state.skillUpdatesLoading || ids?.length === 0) return
+      if (
+        !refresh &&
+        !state.skillUpdatesError &&
+        Date.now() - state.skillUpdatesAt < COMMUNITY_MS &&
+        ids?.every((id) => state.skillUpdates[id] && !state.skillUpdates[id].error)
+      )
+        return
       set({ skillUpdatesLoading: true })
       try {
-        const res = await request('market.checkSkillUpdates', ids?.length ? { ids } : {})
+        const updates: Record<string, SkillUpdateInfo> = {}
+        if (ids) {
+          for (let i = 0; i < ids.length; i += SKILLS_PER_CHECK) {
+            const result = await request('market.checkSkillUpdates', {
+              ids: ids.slice(i, i + SKILLS_PER_CHECK),
+            })
+            Object.assign(updates, result.updates)
+          }
+        } else {
+          Object.assign(updates, (await request('market.checkSkillUpdates', {})).updates)
+        }
         set((s) => ({
-          skillUpdates: { ...s.skillUpdates, ...res.updates },
+          skillUpdates: ids ? { ...s.skillUpdates, ...updates } : updates,
+          skillUpdatesAt: Date.now(),
+          skillUpdatesError: false,
           skillUpdatesLoading: false,
         }))
       } catch {
-        set({ skillUpdatesLoading: false })
+        set({ skillUpdatesLoading: false, skillUpdatesError: true })
       }
     },
     async loadCommandsAndRoles() {

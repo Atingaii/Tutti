@@ -70,11 +70,14 @@ function useTaskRequest(taskId: string) {
 }
 
 /** What waits for you on the task, a card each, in the order it came. */
-export function NeedCards({ view }: { view: TaskView }) {
-  if (view.status !== 'running' || view.needs.length === 0) return null
+export function NeedCards({ view, stepId }: { view: TaskView; stepId?: string }) {
+  const needs = stepId
+    ? view.needs.filter((n) => n.kind === 'circuit_breaker' || n.stepId === stepId)
+    : view.needs
+  if (view.status !== 'running' || needs.length === 0) return null
   return (
     <div className="mt-2 flex flex-col gap-3">
-      {view.needs.map((need) => (
+      {needs.map((need) => (
         <NeedCard key={needKey(need)} view={view} need={need} />
       ))}
     </div>

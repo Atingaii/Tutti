@@ -55,6 +55,7 @@ import { availablePage, OPEN_PAGE, PAGE_ICON } from './sidebar-pages'
  */
 export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavigate'> {
   const { t } = useTranslation('sidebar')
+  const { t: to } = useTranslation('overview')
   const { t: tu } = useTranslation('usage')
   const { t: trd } = useTranslation('remoteDesktop')
   const { t: tb } = useTranslation('bots')
@@ -88,7 +89,11 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
   )
   const routines = useRoutinesRow()
   const usageEnd = useUsageEnd()
-  const overviewBadge = useOverviewBadge()
+  const { waiting, unread } = useOverviewBadge()
+  const badge = waiting || unread
+  const attention = waiting
+    ? to('badge.waiting', { count: waiting })
+    : to('badge.unread', { count: unread })
   const remoteDesktop = useRemoteDesktopAvailability()
   const focusedPaneId = useViewStore((s) => s.layout.focus)
   const focusedPending = usePendingSession((s) => Boolean(s.byPane[focusedPaneId]))
@@ -119,12 +124,16 @@ export function useSidebarNav(): Pick<AppShellProps, 'nav' | 'active' | 'onNavig
   const order = sidebarPagesForDisplay(storedOrder)
   const ends: Record<SidebarPage, Partial<ShellNavItem>> = {
     overview: {
-      end:
-        overviewBadge.waiting > 0 ? <OverviewBadge waiting={overviewBadge.waiting} /> : undefined,
+      end: badge ? <OverviewBadge count={badge} label={attention} /> : undefined,
+      ariaLabel: badge ? `${labels.overview} · ${attention}` : undefined,
     },
     artifacts: {},
     routines: { end: routines.end, ariaLabel: routines.name },
-    rooms: { end: unreadRooms ? <OverviewBadge waiting={unreadRooms} /> : undefined },
+    rooms: {
+      end: unreadRooms ? (
+        <OverviewBadge count={unreadRooms} label={to('badge.unread', { count: unreadRooms })} />
+      ) : undefined,
+    },
     marketplace: {},
     usage: { end: usageEnd },
     remoteDesktop: {

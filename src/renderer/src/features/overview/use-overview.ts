@@ -1,5 +1,5 @@
-// Unified Home page hooks and UI store: active rows for blocking task needs, blocking-only
-// sidebar badge counts, Running Now projection, and ephemeral Home workbench UI state.
+// Unified Home page hooks and UI store: active rows for blocking task needs, sidebar
+// badge counts, Running Now projection, and ephemeral Home workbench UI state.
 
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -8,6 +8,7 @@ import type { AgentId } from '@shared/thread'
 import { isBotRequestAwaitingApproval } from '@shared/bots'
 import { countBlockingHomeBadge, type HomeTab, type HomeTagTone } from '@shared/home-inbox'
 import { createConcurrencyQueue, type QueueTask } from '@renderer/lib/async-queue'
+import { useNow } from '@renderer/lib/use-now'
 import { routineHost } from '@renderer/lib/host'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useRoutinesStore } from '@renderer/stores/routines'
@@ -20,6 +21,8 @@ import {
 } from '@renderer/stores/sessions'
 import { useTasksStore } from '@renderer/stores/tasks'
 import { openOverview } from '@renderer/stores/view'
+import { useOverviewUiStore as useWorkStore } from './overview-store'
+import { inboxGroup, useInboxMessages } from './inbox-messages'
 import type { OverviewBadgeCounts } from './inbox-model'
 import { overviewRows, type OverviewRow } from './model'
 
@@ -118,19 +121,22 @@ function computeBadge(
   return counts
 }
 
-/**
- * Sidebar Home badge counts: `waiting` counts ONLY blocking items (`Needs you`) across every
- * connected host. Non-blocking `agentInbox` messages never increment this badge.
- */
-export function useOverviewBadge(): OverviewBadgeCounts {
+export function useOverviewBadge() {
   const tasks = useTasksStore((s) => s.summaries)
   const bots = useBotsStore((s) => s.byId)
-  return useSessionsStore((s) => computeBadge(tasks, s.byId, bots))
-}
-
-/** Blocking count for callers expecting a single number. */
-export function useOverviewCount(): number {
-  return useOverviewBadge().waiting
+  const blocking = useSessionsStore((s) => computeBadge(tasks, s.byId, bots))
+  const messages = useInboxMessages()
+  const now = useNow()
+  return useMemo(() => {
+    let waiting = blocking.waiting
+    let unread = 0
+    for (const message of Object.values(messages)) {
+      const group = inboxGroup(message, now)
+      if (group === 'waiting') waiting++
+      if (group === 'news') unread++
+    }
+    return { waiting, unread }
+  }, [blocking, messages, now])
 }
 
 // Cap concurrent task detail fetches so opening Home with many tasks avoids IPC bursts.
@@ -187,6 +193,7 @@ export interface DoneBlockingItem {
 /** Ephemeral Home workbench UI state kept across route switches and reset on sidebar re-click. */
 interface HomeUiStore {
   tab: HomeTab
+  revealSeq: number
   pickedOpen: string | null
   pickedDone: string | null
   enlargedKey: string | null
@@ -207,6 +214,7 @@ const MAX_RECENT_DONE_BLOCKING = 50
 
 export const useOverviewUiStore = create<HomeUiStore>()((set) => ({
   tab: 'open',
+  revealSeq: 0,
   pickedOpen: null,
   pickedDone: null,
   enlargedKey: null,
@@ -235,13 +243,19 @@ export const useOverviewUiStore = create<HomeUiStore>()((set) => ({
     }),
 }))
 
-/** Opens Home with a specific blocking request selected (and optionally enlarged for comparison). */
-export function openOverviewDecision(sessionId: string, entryId: string, enlarge = false): void {
-  const key = `${sessionId}:${entryId}`
-  useOverviewUiStore.setState({
+export function openInboxItem(key: string | null, enlarge = false): void {
+  const work = useWorkStore.getState()
+  work.setInboxProjectFilter(null)
+  work.setTab('inbox')
+  useOverviewUiStore.setState((s) => ({
     tab: 'open',
     pickedOpen: key,
     enlargedKey: enlarge ? key : null,
-  })
+    revealSeq: s.revealSeq + 1,
+  }))
+}
+
+export function openOverviewDecision(sessionId: string, entryId: string, enlarge = false): void {
+  openInboxItem(`${sessionId}:${entryId}`, enlarge)
   openOverview()
 }

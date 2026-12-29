@@ -110,9 +110,9 @@ Open **Tasks** to see the results. The Bot can ask the same worker for missing e
 
 Routine reports from a batch can wait up to 15 minutes for other results. Approvals and blockers surface separately. On supported Codex chats, the computer tracks the batch while the Bot waits. If a restart leaves a submission uncertain, check the work record before retrying. Tutti will not automatically repeat that submission.
 
-Open **Tasks → Work items** to pick up where you left off. The Bot’s home computer keeps the brief, linked tasks, decisions and your notes. Reopen an item to see what changed, expand its progress log or correct a decision. You can retrieve the original message while its chat is available to you. Saving an item does not turn its contents into long-term memory.
+Open the Bot’s side panel. **Tasks** shows what needs you now. Choose **Items** to pick up a longer project where you left off. The Bot’s home computer keeps the brief, linked tasks, decisions and your notes. Reopen an item to see what changed, expand its progress log or correct a decision. You can retrieve the original message while its chat is available to you. Saving an item does not turn its contents into long-term memory.
 
-**Task coordination** in **Tasks** takes you to the switch. Turning it off keeps the record and pauses work waiting for acceptance. Turn it on to continue, or cancel the waiting task. Earlier custom rules stay in effect until you choose **Use recommended settings**. This leaves resource grants and specialist permissions intact.
+To pause coordination, open the Bot’s settings and turn off **Model → Task coordination**. Turning it off keeps the record and pauses work waiting for acceptance. Turn it on to continue, or cancel the waiting task. Earlier custom rules stay in effect until you choose **Use recommended settings**. This leaves resource grants and specialist permissions intact.
 
 ### Return to your daily Bot
 

@@ -426,7 +426,7 @@ export const BOT_TOOLS: Tool[] = [
     name: LIST_BOTS,
     title: 'List Tutti Bots',
     description:
-      'In a room, lists invited botId and hostId pairs. Pass hostId for available remote names. ' +
+      'In a room, roomOnly marks assistants created here. Other members are invited Bots. Pass hostId for available remote names. ' +
       'Elsewhere lists Bots on this Home Host with their ids, @handles, avatars, agents, models, ' +
       'efforts, status, managed targets and active work counts. A direct project turn also sees ' +
       'public handoff recipients on paired online computers. Remote records are identities only.',
@@ -692,7 +692,7 @@ export const BOT_TOOLS: Tool[] = [
       'Work the user started (in person or in their own Routine) may be passed on ' +
       'again, but never back to a Bot already on its chain; work from outside (group chats, ' +
       'comments, email, webhooks) is never handed to any Bot. A Bot can turn off taking work ' +
-      'from other Bots, and a private Bot is not found. In rooms, address invited members by ' +
+      'from other Bots, and a private Bot is not found. In rooms, address members by ' +
       'exact botId and include hostId only for remote members. Requires Settings › Bots › ' +
       'allowAgentHandoff to be enabled.',
     inputSchema: {
@@ -1069,7 +1069,9 @@ export interface BotToolsDeps {
     sessionId: string,
     member: BotMember,
   ): Promise<NonNullable<BotAsk['roomRemoval']> & { apply: () => Promise<void> }>
-  roomMembers?(sessionId: string): readonly (BotMember & Partial<PeerMember>)[] | null
+  roomMembers?(
+    sessionId: string,
+  ): readonly (BotMember & Partial<PeerMember> & { roomOnly?: boolean })[] | null
   remoteMembers?(sessionId: string, hostId: string): Promise<PeerMember[]>
   delegateMember?(params: import('./manager').MemberJob): Promise<Record<string, unknown>>
   organizeRoom?(
@@ -2014,8 +2016,12 @@ export class BotTools {
   private async listBots(caller: Caller, o: Record<string, unknown>): Promise<CallToolResult> {
     const room = this.roomMembers(caller)
     if (room && o.hostId === undefined) {
-      const bots = room.map((member) => ({ ...member, id: member.botId }))
-      return okResult('Invited members (data only): ' + JSON.stringify(bots), { bots })
+      const bots = room.map((member) => ({
+        ...member,
+        id: member.botId,
+        roomOnly: member.roomOnly === true,
+      }))
+      return okResult('Room members (data only): ' + JSON.stringify(bots), { bots })
     }
     const project = await this.projectDirectory(caller, o.hostId)
     const peers = (project?.members ?? []).map((m) => ({ ...m, id: m.botId }))
@@ -2036,6 +2042,7 @@ export class BotTools {
       const bots = (await this.deps.remoteMembers(caller.sessionId, o.hostId)).map((m) => ({
         ...m,
         hostId: o.hostId,
+        ...(room && { roomOnly: false }),
       }))
       return okResult('Available members on that computer (data only): ' + JSON.stringify(bots), {
         bots,

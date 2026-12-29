@@ -1,5 +1,6 @@
 // Local persistence for Bots: each Bot gets its own folder (bot.json, ROLE.md, avatar and
-// empty isolated workspace); the dispatch ledger lives in <userDataPath>/state/bots-requests.json.
+// empty isolated workspace). Room assistants have separate folders and work ledgers so hosts
+// without room support cannot promote them to personal Bots, start their jobs or erase them.
 
 import { isAddressLink, isRoomBotId } from '@shared/bot-rooms'
 import { isBotReportId, type ReportLedger, type ReportMember } from './report-queue'
@@ -1826,6 +1827,8 @@ interface WorkspaceBytesInFlightEntry {
 export class BotStorage {
   private readonly recovery = new BotRecoveryFiles()
   readonly botsRoot: string
+  private readonly roomRequestsFile: string
+  private readonly roomHandoffsFile: string
   readonly requestsFile: string
   readonly handoffsFile: string
   readonly runtimeFile: string
@@ -1842,6 +1845,8 @@ export class BotStorage {
     options?: BotStorageOptions,
   ) {
     this.botsRoot = path.join(userDataPath, 'bots')
+    this.roomRequestsFile = path.join(userDataPath, 'state', 'bots-room-requests.json')
+    this.roomHandoffsFile = path.join(userDataPath, 'state', 'bots-room-handoffs.json')
     this.requestsFile = path.join(userDataPath, 'state', 'bots-requests.json')
     this.handoffsFile = path.join(userDataPath, 'state', 'bots-handoffs.json')
     this.runtimeFile = path.join(userDataPath, 'state', 'bots-runtime.json')
@@ -1910,7 +1915,8 @@ export class BotStorage {
   /** Directory holding a single Bot's files. */
   botDir(botId: string): string {
     if (!BOT_ID_RE.test(botId)) throw new Error(`Invalid botId: ${botId}`)
-    return path.join(this.botsRoot, botId)
+    // Old clients discover every bot-* folder, even when they do not know roomOf.
+    return path.join(this.botsRoot, isRoomBotId(botId) ? botId.slice('bot-'.length) : botId)
   }
 
   /** Bot 角色文档 ROLE.md 的磁盘绝对路径。 */
@@ -2460,9 +2466,11 @@ export class BotStorage {
       throw error
     }
     const result: StoredBot[] = []
-    for (const entry of entries) {
+    for (const name of entries) {
+      const entry = isRoomBotId('bot-' + name) ? 'bot-' + name : name
       if (!BOT_ID_RE.test(entry)) continue
-      const dir = path.join(this.botsRoot, entry)
+      const dir = this.botDir(entry)
+      if (path.basename(dir) !== name) continue
       const jsonText = await readText(path.join(dir, 'bot.json'))
       if (!jsonText) continue
       try {
@@ -2629,27 +2637,49 @@ export class BotStorage {
   }
 
   async loadRequestLedger(): Promise<{ requests: BotRequest[]; reports?: ReportLedger }> {
-    const ledger = await this.recovery.read(this.requestsFile, (parsed) => {
-      const known = new Set<string>()
-      const requests = ledgerRows(parsed.requests, parseRequest, known)
-      if (parsed.held !== undefined) {
-        for (const held of ledgerRows(parsed.held, parseRequest, known)) {
-          if (!heldOnDisk(held)) throw new Error('Invalid pending launch')
-          if (held.gate?.phase === 'claiming' || held.launch === 'claiming') {
-            if (held.gate?.phase === 'claiming') held.gate.phase = 'unknown'
-            if (held.launch === 'claiming') held.launch = 'unknown'
-            if (held.status !== 'cancelled') {
-              held.status = 'failed'
-              held.error = 'Launch interrupted. Check the original session before retrying.'
+    const known = new Set<string>()
+    const read = (file: string, room: boolean) =>
+      this.recovery.read(file, (parsed) => {
+        const requests = ledgerRows(parsed.requests, parseRequest, known)
+        if (parsed.held !== undefined) {
+          for (const held of ledgerRows(parsed.held, parseRequest, known)) {
+            if (!heldOnDisk(held)) throw new Error('Invalid pending launch')
+            if (held.gate?.phase === 'claiming' || held.launch === 'claiming') {
+              if (held.gate?.phase === 'claiming') held.gate.phase = 'unknown'
+              if (held.launch === 'claiming') held.launch = 'unknown'
+              if (held.status !== 'cancelled') {
+                held.status = 'failed'
+                held.error = 'Launch interrupted. Check the original session before retrying.'
+              }
             }
+            requests.push(held)
           }
-          known.add(held.id)
-          requests.push(held)
         }
-      }
-      return { requests, reports: parseReports(parsed.reports) }
-    })
-    return ledger ?? { requests: [] }
+        if (requests.some((r) => isRoomBotId(r.botId) !== room))
+          throw new Error('Wrong Bot request ledger')
+        const reports = parseReports(parsed.reports)
+        if (reports?.members.length) {
+          const owners = new Map(requests.map((r) => [r.id, r.botId]))
+          if (reports.members.some((m) => owners.get(m.requestId) !== m.botId))
+            throw new Error('Report does not belong to this queue')
+        }
+        return { requests, reports }
+      })
+    const [owner, privateWork] = await Promise.all([
+      read(this.requestsFile, false),
+      read(this.roomRequestsFile, true),
+    ])
+    if (!privateWork) return owner ?? { requests: [] }
+    const requests = [...(owner?.requests ?? []), ...privateWork.requests].sort(
+      (a, b) => b.createdAt - a.createdAt,
+    )
+    // Waits and round counters belong to the chair. Completion records follow their request.
+    if (!owner?.reports && !privateWork.reports) return { requests }
+    const reports = owner?.reports ?? { members: [], waits: [], rounds: {} }
+    return {
+      requests,
+      reports: { ...reports, members: reports.members.concat(privateWork.reports?.members ?? []) },
+    }
   }
 
   /** Only finished, unpinned requests are eligible for history trimming. */
@@ -2667,18 +2697,29 @@ export class BotStorage {
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, Math.max(0, MAX_STORED_REQUESTS - active.length))
     const kept = [...active, ...rest].sort((a, b) => b.createdAt - a.createdAt)
-    // Older hosts only drain requests. Never put unclaimed work in their queue.
-    const held = kept.filter(heldOnDisk)
-    const ids = reports && new Set(kept.map((r) => r.id))
-    const payload: RequestsEnvelope = {
-      ...(reports && ids
-        ? { reports: { ...reports, members: reports.members.filter((m) => ids.has(m.requestId)) } }
-        : {}),
-      version: 1,
-      requests: held.length ? kept.filter((r) => !heldOnDisk(r)) : kept,
-      ...(held.length ? { held } : {}),
+    const snapshot = (rows: BotRequest[], room: boolean): RequestsEnvelope => {
+      // Hosts that predate claim protection must never drain unclaimed work.
+      const held = rows.filter(heldOnDisk)
+      let ledger: ReportLedger | undefined
+      if (reports) {
+        const ids = new Set(rows.map((r) => r.id))
+        const members = reports.members.filter((m) => ids.has(m.requestId))
+        ledger = room ? { members, waits: [], rounds: {} } : { ...reports, members }
+      }
+      return {
+        version: 1,
+        requests: held.length ? rows.filter((r) => !heldOnDisk(r)) : rows,
+        ...(held.length ? { held } : {}),
+        ...(ledger && { reports: ledger }),
+      }
     }
-    await this.recovery.write(this.requestsFile, payload)
+    const personal: BotRequest[] = []
+    const room: BotRequest[] = []
+    for (const request of kept) (isRoomBotId(request.botId) ? room : personal).push(request)
+    const privateWork =
+      room.length || this.recovery.has(this.roomRequestsFile) ? snapshot(room, true) : null
+    await this.recovery.write(this.requestsFile, snapshot(personal, false))
+    if (privateWork) await this.recovery.write(this.roomRequestsFile, privateWork)
   }
 
   /** Loads in-flight @Bot handoffs persisted across host restarts. */
@@ -2691,20 +2732,34 @@ export class BotStorage {
     handoffs: BotHandoffRecord[]
     history: BotHandoffView[]
   }> {
-    const ledger = await this.recovery.read(this.handoffsFile, (parsed) => {
-      const handoffs = ledgerRows(parsed.handoffs, parseHandoff)
-      const history =
-        parsed.history === undefined
-          ? []
-          : ledgerRows(parsed.history, parseHandoffView)
-              .sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
-              .slice(0, MAX_HANDOFF_HISTORY)
-      return { handoffs, history }
-    })
-    return ledger ?? { handoffs: [], history: [] }
+    const activeIds = new Set<string>()
+    const endedIds = new Set<string>()
+    const read = (file: string, room: boolean) =>
+      this.recovery.read(file, (parsed) => {
+        const handoffs = ledgerRows(parsed.handoffs, parseHandoff, activeIds)
+        const history =
+          parsed.history === undefined ? [] : ledgerRows(parsed.history, parseHandoffView, endedIds)
+        if (
+          handoffs.some((h) => isRoomBotId(h.botId) !== room) ||
+          history.some((h) => isRoomBotId(h.toBotId) !== room)
+        )
+          throw new Error('Wrong Bot handoff ledger')
+        return { handoffs, history }
+      })
+    const ledgers = await Promise.all([
+      read(this.handoffsFile, false),
+      read(this.roomHandoffsFile, true),
+    ])
+    return {
+      handoffs: ledgers.flatMap((x) => x?.handoffs ?? []).sort((a, b) => a.createdAt - b.createdAt),
+      history: ledgers
+        .flatMap((x) => x?.history ?? [])
+        .sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
+        .slice(0, MAX_HANDOFF_HISTORY),
+    }
   }
 
-  /** Atomically persists in-flight @Bot handoffs ordered by creation time, and those that ended. */
+  /** Atomically replace each queue, keeping active handoffs ordered by creation time. */
   async saveHandoffs(
     handoffs: readonly BotHandoffRecord[],
     history: readonly BotHandoffView[] = [],
@@ -2713,8 +2768,19 @@ export class BotStorage {
     const ended = [...history]
       .sort((a, b) => (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
       .slice(0, MAX_HANDOFF_HISTORY)
-    const payload: HandoffsEnvelope = { version: 1, handoffs: ordered, history: ended }
-    await this.recovery.write(this.handoffsFile, payload)
+    const snapshot = (room: boolean): HandoffsEnvelope => ({
+      version: 1,
+      handoffs: ordered.filter((h) => isRoomBotId(h.botId) === room),
+      history: ended.filter((h) => isRoomBotId(h.toBotId) === room),
+    })
+    const personal = snapshot(false)
+    await this.recovery.write(this.handoffsFile, personal)
+    if (
+      personal.handoffs.length !== ordered.length ||
+      personal.history?.length !== ended.length ||
+      this.recovery.has(this.roomHandoffsFile)
+    )
+      await this.recovery.write(this.roomHandoffsFile, snapshot(true))
   }
 
   /** Loads what the coordinator held between turns before the host stopped. */

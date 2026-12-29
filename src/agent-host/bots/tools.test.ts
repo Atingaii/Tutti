@@ -496,15 +496,22 @@ describe('owner-only Bot coordination', () => {
     deps.botIdOfSession = () => 'bot-chair1'
     deps.coordination = () => null
     const local = { botId: 'bot-local1', hostId: null, name: 'Local reviewer', handle: 'local' }
-    deps.roomMembers = () => [member, local]
+    const helper = {
+      botId: 'bot-room0123456789abcdefabcd',
+      hostId: null,
+      name: 'Reviewer',
+      roomOnly: true,
+    }
+    deps.roomMembers = () => [member, local, helper]
     deps.remoteMembers = vi.fn(async () => [
       { botId: member.botId, name: 'Reviewer', handle: 'review' },
     ])
     deps.delegateMember = vi.fn(async () => ({ handoffId: 'ho-1' }))
     const listed = await tools.call(caller, LIST_BOTS, {})
     expect(listed.structuredContent?.bots).toEqual([
-      expect.objectContaining(member),
-      expect.objectContaining(local),
+      expect.objectContaining({ ...member, roomOnly: false }),
+      expect.objectContaining({ ...local, roomOnly: false }),
+      expect.objectContaining(helper),
     ])
     const peers = await tools.call(caller, LIST_BOTS, { hostId: member.hostId })
     expect(peers.structuredContent?.bots).toContainEqual(expect.objectContaining(member))

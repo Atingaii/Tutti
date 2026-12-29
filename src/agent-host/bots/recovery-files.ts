@@ -16,6 +16,12 @@ export class BotRecoveryError extends HostError {
  * resuming any work. An unreadable file must never become an empty queue at shutdown. */
 export class BotRecoveryFiles {
   private failure?: BotRecoveryError
+  private readonly present = new Set<string>()
+
+  /** A file we have loaded or written must be cleared when its last record is removed. */
+  has(file: string): boolean {
+    return this.present.has(file)
+  }
 
   async read<T>(file: string, decode: (data: Record<string, unknown>) => T): Promise<T | null> {
     if (this.failure) throw this.failure
@@ -27,6 +33,7 @@ export class BotRecoveryFiles {
       if (text === null) return null
       const data = JSON.parse(text)
       if (!data || data.version !== 1) throw new BotRecoveryError(file)
+      this.present.add(file)
       return decode(data)
     } catch {
       // JSON parser errors may contain private message text.
@@ -38,6 +45,7 @@ export class BotRecoveryFiles {
   async write(file: string, data: object, compact = false): Promise<void> {
     if (this.failure) throw this.failure
     await writeFileAtomic(file, JSON.stringify(data, null, compact ? 0 : 2) + '\n')
+    this.present.add(file)
   }
 }
 

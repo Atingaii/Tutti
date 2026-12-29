@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { BOT_AVATAR_MAX_BYTES } from '@shared/bots'
-import { BotStorage, emptyBotRuntimeState } from './storage'
+import { BOT_ID_RE, BotStorage, emptyBotRuntimeState } from './storage'
 
 describe('Bot recovery files', () => {
   let dir: string
@@ -36,6 +36,8 @@ describe('Bot recovery files', () => {
     }
     const roomOf = { botId: 'bot-abcdef', chatId: 'chat-abcdef' }
     await writeFile(path.join(folder, 'bot.json'), JSON.stringify({ ...bot, roomOf }))
+    // A host without room support recognizes every ordinary Bot folder as personal.
+    expect((await readdir(store.botsRoot)).filter((name) => BOT_ID_RE.test(name))).toEqual([])
     expect((await store.loadAllBots())[0]?.bot).toMatchObject({
       roomOf,
       grants: [],
@@ -54,6 +56,63 @@ describe('Bot recovery files', () => {
     status: 'paused',
     updatedAt: 1,
   }
+
+  it('keeps assistant work out of the queues rewritten by an older host', async () => {
+    const botId = 'bot-room0123456789abcdefabcd'
+    await writeFile(store.requestsFile, JSON.stringify({ version: 1, requests: [paused] }))
+    const [original] = await store.loadRequests()
+    const child = { ...original!, id: 'req-child', botId }
+    const handoff = {
+      id: 'handoff-child',
+      entryId: 'e:1',
+      botId,
+      sourceSessionId: 's1',
+      prompt: 'Review.',
+      phase: 'waiting_requests' as const,
+      origin: 'owner' as const,
+      fromBotId: paused.botId,
+      title: 'Review',
+      requestIds: [child.id],
+      chain: [paused.botId, botId],
+      createdAt: 1,
+      updatedAt: 1,
+    }
+    await store.saveRequests([original!, child])
+    await store.saveHandoffs([handoff])
+    for (const file of [store.requestsFile, store.handoffsFile]) {
+      expect(await readFile(file, 'utf8')).not.toContain(botId)
+    }
+    await writeFile(store.requestsFile, JSON.stringify({ version: 1, requests: [] }))
+    await writeFile(store.handoffsFile, JSON.stringify({ version: 1, handoffs: [] }))
+    const reopened = new BotStorage(dir, () => {})
+    expect(await reopened.loadRequests()).toMatchObject([{ id: child.id, botId }])
+    expect(await reopened.loadHandoffs()).toMatchObject([handoff])
+    await reopened.saveRequests([])
+    await reopened.saveHandoffs([])
+    expect(await store.loadRequests()).toEqual([])
+    expect(await store.loadHandoffs()).toEqual([])
+  })
+
+  it('does not create room ledgers for a personal Bot', async () => {
+    await writeFile(store.requestsFile, JSON.stringify({ version: 1, requests: [paused] }))
+    await store.saveRequests(await store.loadRequests())
+    await store.saveHandoffs(await store.loadHandoffs())
+    expect((await readdir(path.join(dir, 'state'))).sort()).toEqual([
+      'bots-handoffs.json',
+      'bots-requests.json',
+    ])
+  })
+
+  it('rejects a duplicate request across the personal and room queues', async () => {
+    const child = { ...paused, botId: 'bot-room0123456789abcdefabcd' }
+    await writeFile(store.requestsFile, JSON.stringify({ version: 1, requests: [paused] }))
+    const privateFile = path.join(dir, 'state', 'bots-room-requests.json')
+    const data = JSON.stringify({ version: 1, requests: [child] })
+    await writeFile(privateFile, data)
+    await expect(store.loadRequests()).rejects.toThrow('Bot work is paused')
+    await expect(store.saveRequests([])).rejects.toThrow()
+    expect(await readFile(privateFile, 'utf8')).toBe(data)
+  })
 
   it('retains resumable work when newer deliveries exceed the history limit', async () => {
     const recent = Array.from({ length: 500 }, (_, i) => ({
@@ -75,6 +134,28 @@ describe('Bot recovery files', () => {
   it.each([
     ['requests', JSON.stringify({ version: 1, requests: [{ ...paused, status: 'unknown' }] })],
     ['requests', ''],
+    ['room-requests', JSON.stringify({ version: 1, requests: [paused] })],
+    ['room-handoffs', '{"version":1,"handoffs":[{}]}'],
+    [
+      'room-requests',
+      JSON.stringify({
+        version: 1,
+        requests: [],
+        reports: {
+          members: [
+            {
+              requestId: paused.id,
+              botId: 'bot-room0123456789abcdefabcd',
+              sessionId: 's',
+              hostId: null,
+              worker: null,
+              phase: 'watching',
+              revision: 1,
+            },
+          ],
+        },
+      }),
+    ],
     ['requests', '{"version":1,"requests":['],
     ['requests', '{"version":2,"requests":[]}'],
     ['requests', '{"version":1,"requests":[{}]}'],
@@ -94,6 +175,8 @@ describe('Bot recovery files', () => {
     await writeFile(file, text)
     const load = {
       requests: () => store.loadRequestLedger(),
+      'room-requests': () => store.loadRequestLedger(),
+      'room-handoffs': () => store.loadHandoffLedger(),
       handoffs: () => store.loadHandoffLedger(),
       runtime: () => store.loadRuntime(),
     }

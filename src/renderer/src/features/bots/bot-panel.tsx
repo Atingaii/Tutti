@@ -108,7 +108,7 @@ import { BotItemDisclosure } from './bot-item-disclosure'
 import { useBotLastSync } from './bot-last-sync'
 import { useBotChannels, usePersonalBotChat } from './bot-page-model'
 import { RoomWork } from './room-controls'
-import { useRoomWork, type RoomChat } from './room-model'
+import { useRoomActivity, type RoomChat } from './room-model'
 import { BotResultMaterials, BotResultMetadata } from './bot-result-metadata'
 import { BotTaskControls } from './bot-task-controls'
 import { useTaskWorkerOffline } from './use-task-worker-offline'
@@ -287,10 +287,15 @@ export function BotProfileColumn({
   const scrollRef = useRef<HTMLDivElement>(null)
   const idRef = useRef<HTMLDivElement>(null)
 
-  const linked = useRoomWork(bot, room)
+  const linked = useRoomActivity(bot, room)
   const requests = useBotsStore(
     useShallow((s) =>
-      room ? linked.filter((r) => r.botId === bot.id) : requestsOfBot(s.requestsById, bot.id),
+      room
+        ? linked.work.flatMap((item) => {
+            const r = 'source' in item ? item : item.request
+            return r?.botId === bot.id ? [r] : []
+          })
+        : requestsOfBot(s.requestsById, bot.id),
     ),
   )
   const proposals = useBotsStore((s) => s.memoryProposals[bot.id])
@@ -583,7 +588,7 @@ export function BotProfileColumn({
         </div>
       ) : room ? (
         <div className="kbp-body">
-          <RoomWork bot={bot} chat={room} work={linked} />
+          <RoomWork bot={bot} chat={room} activity={linked} />
         </div>
       ) : view === 'space' && previewFile !== null ? (
         <div className="kbp-body">

@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  BOT_WORKING_STATUSES,
   botHandoffInChat,
   botWorkInChat,
   normalizeBotCollab,
@@ -16,6 +15,8 @@ import { sortedBots, useBotsStore } from '@renderer/stores/bots'
 import { useSessionsStore } from '@renderer/stores/sessions'
 import { useHostsStore } from '@renderer/stores/hosts'
 import { openBot } from '@renderer/stores/view'
+import { roomReceipts, roomWorkItems, workPriority } from './room-work'
+import { useHandoffs } from './use-handoffs'
 
 export type RoomChat = BotChat & { room: BotRoom }
 export function isRoomChat(chat: BotChat): chat is RoomChat {
@@ -72,59 +73,47 @@ export function sameWork(chair: BotView, chat: BotChat, request: BotRequest) {
   return request.source.kind === 'handoff' && botWorkInChat(chair, chat, request)
 }
 
-/** Only the owner's requests and the handoffs traceable to this conversation. */
-export function useRoomWork(chair: BotView, chat: BotChat | undefined) {
-  return useBotsStore(
+export function useRoomActivity(bot: BotView, chat?: RoomChat) {
+  const summary = useSessionsStore((s) => (chat?.sessionId ? s.byId[chat.sessionId] : undefined))
+  const entries = useHandoffs(chat?.sessionId)
+  const self = useHostsStore((s) => s.status?.self.hostId)
+  const links = useMemo(() => (chat ? roomReceipts(bot, chat, entries) : []), [bot, chat, entries])
+  const requests = useBotsStore(
     useShallow((s) => {
-      if (!chat?.room) return []
+      if (!chat) return []
+      const home = s.homes[bot.id] ?? null
       const shown = new Map<string, BotRequest>()
-      const home = s.homes[chair.id] ?? null
-      for (const request of Object.values(s.requestsById)) {
-        if ((s.homes[request.botId] ?? null) !== home || request.archivedAt !== null) continue
-        if (botWorkInChat(chair, chat, request)) shown.set(request.id, request)
+      for (const r of Object.values(s.requestsById)) {
+        if ((s.homes[r.botId] ?? null) === home && botWorkInChat(bot, chat, r)) shown.set(r.id, r)
       }
-      for (const handoff of chair.handoffs ?? []) {
+      for (const link of links) {
+        if (!link.requestId) continue
+        const r = s.requestsById[link.requestId]
         if (
-          !handoff.address?.targetHostId ||
-          !handoff.requestId ||
-          !botHandoffInChat(chair, chat, handoff)
+          r &&
+          r.botId === link.botId &&
+          s.homes[r.botId] ===
+            (link.hostId === null ? home : link.hostId === self ? null : link.hostId)
         )
-          continue
-        const work = s.requestsById[handoff.requestId]
-        if (
-          work &&
-          !work.archivedAt &&
-          work.botId === handoff.toBotId &&
-          s.homes[work.botId] === clientHost(handoff.address.targetHostId, home)
-        )
-          shown.set(work.id, work)
+          shown.set(r.id, r)
       }
-      return [...shown.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+      return [...shown.values()]
     }),
   )
+  const work = useMemo(() => roomWorkItems(requests, links), [requests, links])
+  const chair =
+    summary?.permissionCount || summary?.status === 'awaiting_permission'
+      ? 'waiting_user'
+      : summary?.status === 'running' || summary?.status === 'starting'
+        ? 'running'
+        : null
+  const totalWaiting =
+    Number(chair === 'waiting_user') + work.filter((r) => workPriority(r) === 0).length
+  const working = Number(chair === 'running') + work.filter((r) => workPriority(r) === 1).length
+  return { summary, work, chair, totalWaiting, working }
 }
 
-export function useRoomActivity(bot: BotView, chat: RoomChat) {
-  const summary = useSessionsStore((s) => (chat.sessionId ? s.byId[chat.sessionId] : undefined))
-  const work = useRoomWork(bot, chat)
-  const totalWaiting =
-    Number(!!summary?.permissionCount) + work.filter((r) => r.status === 'waiting_user').length
-  const running = work.filter(
-    (r) => BOT_WORKING_STATUSES.has(r.status) && r.status !== 'waiting_user',
-  )
-  const other =
-    bot.handoffs?.filter(
-      (h) =>
-        h.status === 'running' &&
-        botHandoffInChat(bot, chat, h) &&
-        !work.some((r) => r.id === h.requestId || h.id === r.source.handoffId),
-    ) ?? []
-  const working =
-    Number(summary?.status === 'running' || summary?.status === 'starting') +
-    running.length +
-    other.length
-  return { summary, work, totalWaiting, working }
-}
+export type RoomActivity = ReturnType<typeof useRoomActivity>
 
 export function worksFor(
   chair: BotView,

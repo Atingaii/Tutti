@@ -9,7 +9,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { limitSidebarRows } from '@shared/sidebar-drafts'
 import { memberKey, ROOM_MEMBER_LIMIT, type BotMember, type BotOrigin } from '@shared/bot-rooms'
-import { botChatOfSession, type BotRequest, type BotView } from '@shared/bots'
+import { botChatOfSession, type BotView } from '@shared/bots'
 import { Button } from '@renderer/components/ui/button'
 import {
   Dialog,
@@ -30,13 +30,23 @@ import { Skeleton } from '@renderer/components/ui/skeleton'
 import { toBotPerspectiveHostId } from '@shared/bot-session-mentions'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { botHost, errorMessage } from '@renderer/lib/host'
-import { onHost } from '@renderer/lib/host-paths'
+import { hostPath, onHost } from '@renderer/lib/host-paths'
+import { openBotTask, setBotPanelOverlay } from '@renderer/stores/bot-panel'
+import { useThreadsStore } from '@renderer/stores/threads'
 import { sortedBots, useBotsStore } from '@renderer/stores/bots'
 import { useDailyBotId } from '@renderer/stores/daily-bot'
-import { isAway, useHostsStore, useOtherHost, useResolveHostLabel } from '@renderer/stores/hosts'
+import {
+  isAway,
+  useHostsStore,
+  useOtherHost,
+  useResolvedHostLabel,
+  useResolveHostLabel,
+} from '@renderer/stores/hosts'
 import { openBot, openRooms, openSession } from '@renderer/stores/view'
 import { BotAvatar } from './bot-avatar'
 import { openBotChat } from './open-bot-chat'
+import { TurnDots } from '../session/turn-dots'
+import { workPriority, type RoomReceipt } from './room-work'
 import { WorkRow } from '../session/entries/collaboration'
 import {
   canInviteBot,
@@ -44,7 +54,8 @@ import {
   clientHost,
   enterRoom,
   useMembers,
-  useRoomWork,
+  useRoomActivity,
+  type RoomActivity,
   worksFor,
   type RoomChat,
 } from './room-model'
@@ -527,16 +538,16 @@ function RoomMember({
 }
 
 export function RoomBrief({ bot, chat }: RoomTarget) {
-  const work = useRoomWork(bot, chat)
-  if (!work.length && !chat.room.origins?.length) return null
+  const activity = useRoomActivity(bot, chat)
+  if (!activity.work.length && !chat.room.origins?.length) return null
   return (
     <div className="mt-2 flex w-full max-w-prose flex-col gap-2 text-start text-small text-secondary">
-      <RoomLinks bot={bot} chat={chat} work={work} preview />
+      <RoomLinks bot={bot} chat={chat} activity={activity} preview />
     </div>
   )
 }
 
-export function RoomWork({ bot, chat, work }: RoomTarget & { work: readonly BotRequest[] }) {
+export function RoomWork({ bot, chat, activity }: RoomTarget & { activity: RoomActivity }) {
   return (
     <div className="kbp-scroll">
       <div className="flex min-w-0 flex-col gap-3 p-3 text-small text-secondary">
@@ -544,8 +555,88 @@ export function RoomWork({ bot, chat, work }: RoomTarget & { work: readonly BotR
           <RoomFaces bot={bot} chat={chat} />
           <span className="truncate font-medium text-primary">{chat.title}</span>
         </span>
-        <RoomLinks bot={bot} chat={chat} work={work} />
+        <RoomLinks bot={bot} chat={chat} activity={activity} />
       </div>
+    </div>
+  )
+}
+
+function ReceiptRow({ bot, receipt: r }: { bot: BotView; receipt: RoomReceipt }) {
+  const { t } = useTranslation('bots')
+  const home = botHost(bot.id)
+  const target = clientHost(r.hostId, home)
+  const worker = useBotsStore((s) => (s.homes[r.botId] === target ? s.byId[r.botId] : undefined))
+  const host = useResolvedHostLabel(target)
+  const name = worker?.name ?? r.name
+  const request = r.request
+  const detail = request?.sessionId ? request : r.dispatch
+  const sessionId = detail?.sessionId
+  const hostId = request?.sessionId
+    ? request.targetHostId
+    : clientHost(r.dispatch?.targetHostId ?? r.hostId, home)
+  const openTask =
+    request && worker
+      ? () => {
+          if (bot.id !== worker.id) openBot(worker.id)
+          openBotTask(worker.id, 'request', request.id)
+        }
+      : undefined
+  return (
+    <div className="flex min-w-0 flex-col gap-1 py-1">
+      <div className="flex min-w-0 items-center gap-1.5">
+        {worker && (
+          <BotAvatar botId={worker.id} name={worker.name} avatar={worker.avatar} size={20} />
+        )}
+        <span className="truncate font-medium text-primary">
+          {name || r.title || t('rooms.task')}
+        </span>
+        <span className="truncate text-hint text-tertiary">{host}</span>
+        <span className="ms-auto inline-flex shrink-0 items-center gap-1">
+          {r.status === 'running' && <TurnDots phase="working" className="text-(--thread-fox)" />}
+          {r.status === 'delivered' ? t('rooms.done') : t(`requestStatus.${r.status}`)}
+        </span>
+      </div>
+      {openTask ? (
+        <button
+          type="button"
+          onClick={openTask}
+          className="focus-ring line-clamp-2 max-w-full self-start rounded-md text-start font-medium wrap-anywhere hover:underline"
+        >
+          {r.title && name !== r.title ? r.title : t('rooms.task')}
+        </button>
+      ) : name && r.title && name !== r.title ? (
+        <span className="line-clamp-2 font-medium wrap-anywhere">{r.title}</span>
+      ) : null}
+      {r.summary && (
+        <span className="line-clamp-2 whitespace-pre-wrap wrap-anywhere text-hint text-tertiary">
+          {r.summary}
+        </span>
+      )}
+      {((sessionId && detail) || r.entryId) && (
+        <div className="flex flex-wrap items-center gap-1">
+          {sessionId && detail && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => openSession(sessionId, onHost(hostId, hostPath(detail.projectPath)))}
+            >
+              {t('rooms.viewWork')}
+            </Button>
+          )}
+          {r.entryId && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                setBotPanelOverlay(bot.id, false)
+                openBotChat(bot.id, r.sessionId, r.entryId)
+              }}
+            >
+              {t('rooms.viewReceipt')}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -553,17 +644,19 @@ export function RoomWork({ bot, chat, work }: RoomTarget & { work: readonly BotR
 function RoomLinks({
   bot,
   chat,
-  work,
+  activity,
   preview,
-}: RoomTarget & { work: readonly BotRequest[]; preview?: boolean }) {
+}: RoomTarget & { activity: RoomActivity; preview?: boolean }) {
   const { t } = useTranslation('bots')
   const { t: ts } = useTranslation('sidebar')
   const [all, setAll] = useState(false)
   const sources = chat.room.origins ?? []
+  const { work, chair } = activity
+  const ordered = useMemo(() => [...work].sort((a, b) => workPriority(a) - workPriority(b)), [work])
   const { rows, hidden } = limitSidebarRows(
-    work,
+    ordered,
     all,
-    (r) => r.status === 'waiting_user',
+    (r) => workPriority(r) < 2,
     preview ? 3 : 8,
     1,
   )
@@ -590,10 +683,35 @@ function RoomLinks({
       {work.length || !preview ? (
         <strong className="text-caption text-tertiary">{t('rooms.linked')}</strong>
       ) : null}
-      {rows.map((r) => (
-        <WorkRow key={r.id} request={r} chair={bot} />
-      ))}
-      {!work.length && !preview && <p className="kbp-none">{t('rooms.noWork')}</p>}
+      {!preview && chair && (
+        <button
+          type="button"
+          className="focus-ring flex min-w-0 items-center gap-1.5 rounded-md py-1 text-start hover:underline"
+          onClick={() => {
+            setBotPanelOverlay(bot.id, false)
+            const thread =
+              chat.sessionId && useThreadsStore.getState().replicas[chat.sessionId]?.state
+            openBotChat(bot.id, chat.sessionId, thread ? thread.order.at(-1) : null)
+          }}
+        >
+          <Face bot={bot} />
+          <span className="truncate font-medium text-primary">{bot.name}</span>
+          <span className="ms-auto inline-flex shrink-0 items-center gap-1">
+            {chair === 'running' && <TurnDots phase="working" className="text-(--thread-fox)" />}
+            {chair === 'waiting_user' ? t('rooms.waiting') : t('rooms.chairWorking')}
+          </span>
+        </button>
+      )}
+      <div className="flex min-w-0 flex-col gap-2 divide-y divide-border">
+        {rows.map((r) =>
+          'source' in r ? (
+            <WorkRow key={r.id} request={r} chair={bot} />
+          ) : (
+            <ReceiptRow key={'receipt:' + r.id} receipt={r} bot={bot} />
+          ),
+        )}
+      </div>
+      {!work.length && !chair && !preview && <p className="kbp-none">{t('rooms.noWork')}</p>}
       {(all || hidden > 0) && (
         <Button variant="ghost" size="xs" onClick={() => setAll(!all)} aria-expanded={all}>
           {all ? ts('list.showLess') : ts('list.showMore', { count: hidden })}

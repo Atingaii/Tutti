@@ -85,6 +85,8 @@ Check the level when adding resources. New projects, folders and computers defau
 
 Open **Rooms → New room** to choose a host Bot and invite other Bots. Ask the host to split the work, for example “Ask the reviewer on the other computer to compare these logs and report back here.” You can also use `@` to address a member directly. Inviting a Bot alone never starts work. Room handoffs work independently of task review and specialist delegation. Both computers must allow handoffs and the recipient must accept them.
 
+Select the room status in the top right to see when the chair is responding, which tasks need your input and what other computers delivered. Choose **View in chat** to jump to a receipt or **Open work session** to inspect the work when a session is available.
+
 In a Bot’s settings, open **Identity and instructions → Rooms** to see the rooms it hosts or has joined. When you create a room here, that Bot is already selected as the host.
 
 To reuse a Bot’s instructions, choose **Save as template** in its settings. Templates stay on the selected computer and are also available to sessions and workflows. You can copy a plugin’s read-only template to edit it.

@@ -5,6 +5,8 @@
     "sinceAway": "Since you left",
     "updates": "Changes since your last visit",
     "mergeBlocked": "Merging is on hold. Review the restriction in the work item.",
+    "chairWorking": "Chair responding",
+    "viewReceipt": "View in chat",
     "noWork": "Work from this room will appear here.",
     "placeholder": "Message {{name}} or @ a member",
     "botsCount": "Bots {{count}}",

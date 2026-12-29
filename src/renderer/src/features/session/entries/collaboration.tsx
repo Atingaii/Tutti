@@ -19,7 +19,7 @@ import { openBotTask } from '@renderer/stores/bot-panel'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useResolvedHostLabel } from '@renderer/stores/hosts'
 import { useSessionsStore } from '@renderer/stores/sessions'
-import { useThreadsStore } from '@renderer/stores/threads'
+import { useHandoffs } from '@renderer/features/bots/use-handoffs'
 import { openBot, openSession } from '@renderer/stores/view'
 import { pickRecipient } from '../composer/bot-address'
 import { Markdown } from '../markdown'
@@ -49,33 +49,6 @@ function workAt(requests: Record<string, BotRequest>, sessionId: string, entryId
     requestsIndex.set(requests, map)
   }
   return map.get(idOf(sessionId, entryId))
-}
-
-/** Only the association is indexed. Progress still comes from the current thread and work records. */
-const handoffIndex = new WeakMap<readonly string[], Map<string, string[]>>()
-function useHandoffs(sessionId: string, entryId: string) {
-  return useThreadsStore(
-    useShallow((s) => {
-      const state = s.replicas[sessionId]?.state
-      if (!state) return []
-      let map = handoffIndex.get(state.order)
-      if (!map) {
-        map = new Map()
-        for (const id of state.order) {
-          const row = state.byId[id]
-          if (row?.kind !== 'bot_handoff' || !row.messageId) continue
-          const list = map.get(row.messageId) ?? []
-          list.push(id)
-          map.set(row.messageId, list)
-        }
-        handoffIndex.set(state.order, map)
-      }
-      return (map.get(entryId) ?? []).flatMap((id) => {
-        const row = state.byId[id]
-        return row?.kind === 'bot_handoff' ? [row] : []
-      })
-    }),
-  )
 }
 
 function useChair(sessionId: string) {

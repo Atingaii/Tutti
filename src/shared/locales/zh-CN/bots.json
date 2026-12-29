@@ -5,6 +5,8 @@
     "sinceAway": "离开后有新进展",
     "updates": "离开后的变化",
     "mergeBlocked": "该事项已禁止合并。可在事项中查看或解除限制。",
+    "chairWorking": "主持 Bot 正在回复",
+    "viewReceipt": "查看回执",
     "noWork": "在房间里安排的工作会显示在这里。",
     "placeholder": "发给 {{name}}，或用 @ 点名成员",
     "botsCount": "协作 Bot {{count}} 个",

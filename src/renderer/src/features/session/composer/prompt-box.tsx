@@ -632,7 +632,7 @@ export const PromptBox = memo(function PromptBox({
     const q = mention.query.trim().toLowerCase()
     const limit = q === '' && projectSessionRows.length > 0 ? 4 : 6
     const assistants = addressChat?.room
-      ? chair?.roomAssistants?.filter((a) => a.chatId === addressChat.id)
+      ? chair?.roomAssistants?.filter((a) => !a.removed && a.chatId === addressChat.id)
       : undefined
     return [...(assistants ?? []), ...sortedBots(botsById)]
       .filter((b) => {

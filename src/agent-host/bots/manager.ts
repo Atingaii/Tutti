@@ -5582,7 +5582,13 @@ export class BotManager {
     const rooms = assistants.length ? new Map(assistants.map((a) => [a.id, a])) : null
     for (const req of this.requests.values()) {
       const assistant = rooms?.get(req.botId)
-      if (assistant && req.source.kind === 'handoff' && !req.parentRequestId && req.workspace) {
+      if (
+        assistant &&
+        !assistant.removed &&
+        req.source.kind === 'handoff' &&
+        !req.parentRequestId &&
+        req.workspace
+      ) {
         const { id, title, sessionId, projectPath, status, archivedAt, updatedAt } = req
         assistant.work.push({
           id,

@@ -150,7 +150,7 @@ export function RoomEditor({
     return (candidates.find((b) => b.id === daily) ?? candidates[0])?.id ?? ''
   })
   const chair = byId[chairId]
-  const choices = useMembers(chairId, target?.chat.id)
+  const choices = useMembers(chairId, target?.chat.id, true)
   const [members, setMembers] = useState<BotMember[]>(target?.chat.room.members ?? [])
   const [newHome, setNewHome] = useState<string | null | undefined>(() =>
     !chairId && !chairs.some((b) => !b.paused) ? (preferredHostId ?? null) : undefined,

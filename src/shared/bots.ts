@@ -1594,6 +1594,8 @@ export type RoomJob = Pick<
 
 export type RoomAssistant = Pick<Bot, 'id' | 'handle' | 'name' | 'avatar' | 'description'> & {
   chatId: string
+  /** Only the owner can restore an assistant removed from its room. */
+  removed?: true
   work: RoomJob[]
 }
 

@@ -53,7 +53,7 @@ export function roomAssistant(
 }
 
 export type MemberProfile = BotView | RoomAssistant
-export function useMembers(chairId: string, chatId?: string) {
+export function useMembers(chairId: string, chatId?: string, includeRemoved = false) {
   const byId = useBotsStore((s) => (chairId ? s.byId : null))
   const homes = useBotsStore((s) => (chairId ? s.homes : null))
   const self = useHostsStore((s) => s.status?.self.hostId)
@@ -71,13 +71,13 @@ export function useMembers(chairId: string, chatId?: string) {
     }
     if (chatId) {
       for (const bot of byId[chairId]?.roomAssistants ?? []) {
-        if (bot.chatId !== chatId) continue
+        if (bot.chatId !== chatId || (bot.removed && !includeRemoved)) continue
         const member = { hostId: null, botId: bot.id }
         members.set(memberKey(member), { member, bot, allowed: true })
       }
     }
     return members
-  }, [chairId, chatId, byId, homes, self])
+  }, [chairId, chatId, byId, homes, self, includeRemoved])
 }
 
 export function clientHost(hostId: string | null, home: string | null) {

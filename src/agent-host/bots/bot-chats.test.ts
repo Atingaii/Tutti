@@ -860,6 +860,16 @@ describe('BotManager chats', () => {
     await expect(
       reloaded.createRoomBot(a.sessionId, 'Reviewer', 'Check the proposal.'),
     ).rejects.toThrow()
+    // Removed assistants can only be reinstated by the owner in the original room.
+    const afterRemoval = await reloaded.get(botId)
+    expect(afterRemoval.roomAssistants).toContainEqual(
+      expect.objectContaining({ chatId: a.chatId, id: first.botId, removed: true, work: [] }),
+    )
+    expect(reloaded.roomMembers(a.sessionId)).toEqual([])
+    await reloaded.room(botId, { kind: 'update', chatId: a.chatId, revision: 4, members: [local] })
+    expect(reloaded.roomMembers(a.sessionId)).toMatchObject([{ ...local, name: 'Reviewer' }])
+    expect(reloaded.canSeeBot(b.sessionId, first.botId)).toBe(false)
+    expect((await reloaded.list()).bots.map((bot) => bot.id)).toEqual([botId, original.id])
   })
 
   it('deletes private room workspaces with their chair and preserves invited Bots', async () => {

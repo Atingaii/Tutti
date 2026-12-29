@@ -154,12 +154,23 @@ export function roomProfiles(chair: Bot, bots: ReadonlyMap<string, Bot>): RoomAs
   const profiles: RoomAssistant[] = []
   for (const chat of botChats(chair)) {
     if (!chat.room) continue
-    for (const m of chat.room.members) {
+    const append = (m: BotMember, removed: boolean) => {
       const child = m.hostId === null ? bots.get(m.botId) : undefined
-      if (child?.roomOf?.botId !== chair.id || child.roomOf.chatId !== chat.id) continue
+      if (child?.roomOf?.botId !== chair.id || child.roomOf.chatId !== chat.id) return
       const { id, handle, name, avatar, description } = child
-      profiles.push({ chatId: chat.id, id, handle, name, avatar, description, work: [] })
+      profiles.push({
+        chatId: chat.id,
+        id,
+        handle,
+        name,
+        avatar,
+        description,
+        ...(removed ? { removed: true } : {}),
+        work: [],
+      })
     }
+    for (const m of chat.room.members) append(m, false)
+    for (const m of chat.room.removed ?? []) append(m, true)
   }
   return profiles
 }

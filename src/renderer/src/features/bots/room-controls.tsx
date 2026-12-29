@@ -166,12 +166,14 @@ export function RoomEditor({
   const paused = !target && chair?.paused
   const canSave = Boolean(title.trim() && !busy && chair && !away && !paused)
   const selected = new Set(members.map(memberKey))
-  const all = [
-    ...members,
-    ...[...choices.values()]
-      .filter((c) => c.allowed && !selected.has(memberKey(c.member)))
-      .map((c) => c.member),
-  ]
+  // Keep rows in place while editing, including unavailable members the owner may remove.
+  const joined = new Map(target?.chat.room.members.map((m) => [memberKey(m), m]))
+  const candidates = new Map(joined)
+  for (const [key, choice] of choices) {
+    if (choice.allowed || selected.has(key)) candidates.set(key, choice.member)
+  }
+  for (const member of members) candidates.set(memberKey(member), member)
+  const all = [...candidates.values()]
   const filter = all.length > 6 ? query.trim().toLowerCase() : ''
   const shown = all.filter((m) => {
     const b = choices.get(memberKey(m))?.bot
@@ -186,7 +188,14 @@ export function RoomEditor({
   const localOnly = (m: BotMember) => !!roomAssistant(chair, target?.chat.id, m)
   const groups = [
     { label: 'rooms.roomOnly', items: shown.filter(localOnly) },
-    { label: 'rooms.existing', items: shown.filter((m) => !localOnly(m)) },
+    {
+      label: 'rooms.invited',
+      items: shown.filter((m) => joined.has(memberKey(m)) && !localOnly(m)),
+    },
+    {
+      label: 'rooms.available',
+      items: shown.filter((m) => !joined.has(memberKey(m)) && !localOnly(m)),
+    },
   ] as const
   const toggle = (member: BotMember) => {
     const key = memberKey(member)
@@ -307,7 +316,9 @@ export function RoomEditor({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t(target ? 'rooms.edit' : 'rooms.new')}</DialogTitle>
-          <DialogDescription>{t(target ? 'rooms.inviteHelp' : 'rooms.newHelp')}</DialogDescription>
+          <DialogDescription className="sr-only">
+            {t(target ? 'rooms.inviteHelp' : 'rooms.newHelp')}
+          </DialogDescription>
         </DialogHeader>
         <form
           className="flex min-w-0 flex-col gap-3"
@@ -327,43 +338,55 @@ export function RoomEditor({
           />
           <div className="flex min-w-0 items-center gap-3 text-small">
             <span className="shrink-0 text-secondary">{t('rooms.chair')}</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={!!target || !!from || busy || !chairs.length}
-                    className="min-w-0 flex-1 justify-start"
-                  />
-                }
-              >
-                {chair && <Face bot={chair} />}
-                <span className="flex-1 truncate text-start">
-                  {chair ? chair.name + ' · ' + label(home) : t('rooms.selectHost')}
-                </span>
-                {!target && !from && <Glyph icon={ArrowDown01Icon} size={14} />}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="max-h-64 overflow-y-auto">
-                {chairs.map((b) => (
-                  <DropdownMenuItem
-                    key={b.id}
-                    disabled={b.paused}
-                    onClick={() => changeChair(b.id)}
-                  >
-                    <Face bot={b} />
-                    <span className="truncate">
-                      {b.name} @{b.handle} · {label(botHost(b.id))}
-                    </span>
-                    {b.id === chairId && <Glyph icon={Tick02Icon} size={14} />}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {chair && (target || from) ? (
+              <span className="flex min-w-0 flex-1 items-center gap-2">
+                <Face bot={chair} />
+                <span className="truncate font-medium">{chair.name}</span>
+                <span className="truncate text-secondary">{label(home)}</span>
+              </span>
+            ) : (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={!!target || !!from || busy || !chairs.length}
+                      className="min-w-0 flex-1 justify-start"
+                    />
+                  }
+                >
+                  {chair && <Face bot={chair} />}
+                  <span className="flex-1 truncate text-start">
+                    {chair
+                      ? [chair.name, label(home)].filter(Boolean).join(' · ')
+                      : t('rooms.selectHost')}
+                  </span>
+                  {!target && !from && <Glyph icon={ArrowDown01Icon} size={14} />}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="max-h-64 overflow-y-auto">
+                  {chairs.map((b) => (
+                    <DropdownMenuItem
+                      key={b.id}
+                      disabled={b.paused}
+                      onClick={() => changeChair(b.id)}
+                    >
+                      <Face bot={b} />
+                      <span className="truncate">
+                        {[`${b.name} @${b.handle}`, label(botHost(b.id))]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                      {b.id === chairId && <Glyph icon={Tick02Icon} size={14} />}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
-          <div className="flex items-center justify-between gap-2 text-small text-secondary">
+          <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-small text-secondary">
             <span>
-              {t('rooms.inviteMembers')}
+              {t('rooms.members')}
               {chairId && <span> · {members.length}</span>}
             </span>
             <Button
@@ -377,7 +400,7 @@ export function RoomEditor({
               }}
             >
               <Glyph icon={Add01Icon} size={14} />
-              {t(chairId ? 'newBot' : 'rooms.createChair')}
+              {t(chairId ? 'rooms.newPersonal' : 'rooms.createChair')}
             </Button>
           </div>
           {all.length > 6 && (
@@ -388,13 +411,18 @@ export function RoomEditor({
               onChange={(e) => setQuery(e.target.value)}
             />
           )}
-          <div className="max-h-52 min-w-0 overflow-y-auto">
+          <div className="max-h-72 min-w-0 overflow-y-auto overscroll-contain">
             {groups.map(
               ({ items, label: heading }) =>
                 items.length > 0 && (
-                  <div key={heading}>
-                    {groups[0].items.length > 0 && (
-                      <h4 className="px-2 pt-2 pb-1 text-caption font-medium text-tertiary">
+                  <div
+                    key={heading}
+                    role="group"
+                    aria-label={t(heading)}
+                    className="not-first:mt-2"
+                  >
+                    {(target || heading !== 'rooms.available') && (
+                      <h4 className="px-2 pb-1 text-caption font-medium text-secondary">
                         {t(heading)}
                       </h4>
                     )}
@@ -403,6 +431,7 @@ export function RoomEditor({
                       const b = choices.get(key)?.bot
                       const active = selected.has(key)
                       const assistant = b && 'chatId' in b
+                      const hostLabel = label(clientHost(m.hostId, home))
                       return (
                         <button
                           type="button"
@@ -425,7 +454,7 @@ export function RoomEditor({
                               )}
                             </span>
                             <span className="truncate text-hint text-tertiary">
-                              {!assistant && label(clientHost(m.hostId, home)) + ' · '}
+                              {!assistant && hostLabel && hostLabel + ' · '}
                               {assistant
                                 ? b.description
                                 : b
@@ -512,7 +541,7 @@ function RoomMember({
             {assistant
               ? t('rooms.roomOnly')
               : peer
-                ? '@' + peer.handle + ' · ' + label(home) + ' · ' + peer.agentId
+                ? ['@' + peer.handle, label(home), peer.agentId].filter(Boolean).join(' · ')
                 : t('rooms.unavailable')}
           </DialogDescription>
         </DialogHeader>

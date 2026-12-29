@@ -2317,6 +2317,10 @@ export class AgentHost {
         this.filesCall(project, (root) =>
           this.files.save(root, relative, bytes, replace, expectedStamp),
         ),
+      bytes: (project, relative) =>
+        this.filesCall(project, (root) => this.files.fileBytes(root, relative, DISK_FILE_BYTES)),
+      remove: (project, relative, expected) =>
+        this.filesCall(project, (root) => this.files.removeSavedFile(root, relative, expected)),
       stamp: (project, relative) =>
         this.filesCall(project, (root) => this.files.fileStamp(root, relative)),
       scratch: (project) => this.scratch.contains(project),

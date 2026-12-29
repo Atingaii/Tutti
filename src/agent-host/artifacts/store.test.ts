@@ -156,6 +156,8 @@ describe('monotonic version notifications across concurrent writes', () => {
         files.save(root, relative, bytes, replace, expectedStamp),
       xlsxHasErrors: async () => false,
       stamp: (root, relative) => files.fileStamp(root, relative),
+      bytes: (root, relative) => files.fileBytes(root, relative, 1_000_000),
+      remove: (root, relative, expected) => files.removeSavedFile(root, relative, expected),
       scratch: () => false,
       changed: () => {},
     })

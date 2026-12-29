@@ -1140,6 +1140,19 @@ export class FilesService {
     }
   }
 
+  /** Undo one interrupted export without recursively removing a replacement directory. */
+  async removeSavedFile(root: string, relativePath: string, expected: FileStamp): Promise<void> {
+    const relative = this.editable(relativePath)
+    const at = await this.entry(root, relative)
+    const info = await this.entryStat(at, relative)
+    if (!info.isFile() || info.size !== expected.size || info.mtimeMs !== expected.mtime) return
+    try {
+      await unlink(at)
+    } catch (error) {
+      throw this.fsError(error, relative)
+    }
+  }
+
   /**
    * Writes `bytes` to the file at `relativePath`, making the folders above it, which must lead to
    * folders in the project; `replace` puts it in place of a file there, else that is `conflict`.

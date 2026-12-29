@@ -1,14 +1,13 @@
-import {
-  ADDRESS_LIMIT,
-  canResumeMember,
-  memberKey,
-  type BotMember,
-  type BotRecipient,
-} from '@shared/bot-rooms'
+import { ADDRESS_LIMIT, memberKey, type BotMember, type BotRecipient } from '@shared/bot-rooms'
 import type { BotChat, BotChatStart, BotView } from '@shared/bots'
 import type { UserContent } from '@shared/thread'
 import { toast } from '@renderer/components/ui/toast'
-import { clientHost, worksFor } from '@renderer/features/bots/room-model'
+import {
+  canResumeWork,
+  clientHost,
+  worksFor,
+  roomAssistant,
+} from '@renderer/features/bots/room-model'
 import { botHost } from '@renderer/lib/host'
 import { i18n } from '@renderer/lib/i18n'
 import { botEmptyStartKey, useBotsStore } from '@renderer/stores/bots'
@@ -45,7 +44,7 @@ export function pickRecipient(
     return warning(i18n.t('bots:rooms.limit', { count: ADDRESS_LIMIT }))
   const work = worksFor(chair, chat, member, useBotsStore.getState().requestsById)
   const home = clientHost(member.hostId, botHost(chair.id))
-  const candidates = work.filter((r) => canResumeMember(r, home))
+  const candidates = work.filter((r) => canResumeWork(r, home))
   const picked = requestId ?? (candidates.length === 1 ? candidates[0]!.id : null)
   const choose = prior?.choose?.filter((k) => k !== key) ?? []
   if (
@@ -88,12 +87,11 @@ export async function sendAddress(
   const store = useBotsStore.getState()
   for (const recipient of address.recipients) {
     const host = clientHost(recipient.hostId, botHost(chair.id))
+    const assistant = roomAssistant(chair, chat.id, recipient)
     const bot = store.byId[recipient.botId]
     const other = host && otherHosts(useHostsStore.getState()).find((h) => h.id === host)
     if (
-      !bot ||
-      bot.paused ||
-      store.homes[recipient.botId] !== host ||
+      (!assistant && (!bot || bot.paused || store.homes[recipient.botId] !== host)) ||
       (host && (!other || isAway(other.connection)))
     )
       throw new Error(i18n.t('bots:rooms.recheck'))

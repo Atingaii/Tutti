@@ -2320,6 +2320,7 @@ export interface ExtensionChangeEntry {
 /** Confirmation card proposed by an agent to create, update, or delete a Bot or edit ROLE.md. */
 export interface BotChangeEntry {
   assignment?: BotSpecialistCard
+  roomRemoval?: { key: string; title: string; name: string; hostId: string | null }
   kind: 'bot_change'
   id: string
   action: BotChangeAction
@@ -4318,6 +4319,15 @@ export function isThreadEntry(value: unknown): value is ThreadEntry {
     case 'bot_change':
       return (
         (value.assignment === undefined || isBotSpecialistCard(value.assignment)) &&
+        (value.roomRemoval === undefined ||
+          (value.assignment === undefined &&
+            value.action === 'update' &&
+            isRecord(value.roomRemoval) &&
+            typeof value.roomRemoval.key === 'string' &&
+            /^[a-f0-9]{64}$/.test(value.roomRemoval.key) &&
+            typeof value.roomRemoval.title === 'string' &&
+            typeof value.roomRemoval.name === 'string' &&
+            (value.roomRemoval.hostId === null || typeof value.roomRemoval.hostId === 'string'))) &&
         (value.action === 'create' ||
           value.action === 'update' ||
           value.action === 'delete' ||

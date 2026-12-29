@@ -19,6 +19,30 @@ describe('Bot recovery files', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  it('never promotes a damaged room binding to a personal Bot on restart', async () => {
+    const id = 'bot-room0123456789abcdefabcd'
+    const folder = store.botDir(id)
+    await mkdir(folder, { recursive: true })
+    const bot = { id, name: 'Reviewer', handle: 'review', agentId: 'codex' }
+    for (const roomOf of [
+      undefined,
+      null,
+      {},
+      { botId: id, chatId: 'chat-abcdef' },
+      { botId: 'bot-abcdef', chatId: 'bad' },
+    ]) {
+      await writeFile(path.join(folder, 'bot.json'), JSON.stringify({ ...bot, roomOf }))
+      expect(await store.loadAllBots()).toEqual([])
+    }
+    const roomOf = { botId: 'bot-abcdef', chatId: 'chat-abcdef' }
+    await writeFile(path.join(folder, 'bot.json'), JSON.stringify({ ...bot, roomOf }))
+    expect((await store.loadAllBots())[0]?.bot).toMatchObject({
+      roomOf,
+      grants: [],
+      collab: { private: true, acceptHandoffs: false },
+    })
+  })
+
   const paused = {
     id: 'req-paused',
     botId: 'bot-abcdef',

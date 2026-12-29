@@ -1,4 +1,10 @@
-import { botChats, normalizeBotCollab, type Bot, type BotChat } from '@shared/bots'
+import {
+  botChats,
+  normalizeBotCollab,
+  type Bot,
+  type BotChat,
+  type RoomAssistant,
+} from '@shared/bots'
 import {
   isBotMembers,
   memberKey,
@@ -123,4 +129,37 @@ export function roomChange(
     },
   }
   return { chat, added, unchanged: false }
+}
+
+/** The roster authorizes use. The binding alone never does, even after a crash. */
+export function roomOwns(
+  bot: Bot,
+  chair: Bot | undefined,
+  chat: BotChat | null | undefined,
+): boolean {
+  return !!(
+    bot.roomOf &&
+    chair &&
+    !chair.paused &&
+    chair.id === bot.roomOf.botId &&
+    chat?.id === bot.roomOf.chatId &&
+    !chat.archived &&
+    chat.room &&
+    !chat.room.archived &&
+    chat.room.members.some((m) => m.hostId === null && m.botId === bot.id)
+  )
+}
+
+export function roomProfiles(chair: Bot, bots: ReadonlyMap<string, Bot>): RoomAssistant[] {
+  const profiles: RoomAssistant[] = []
+  for (const chat of botChats(chair)) {
+    if (!chat.room) continue
+    for (const m of chat.room.members) {
+      const child = m.hostId === null ? bots.get(m.botId) : undefined
+      if (child?.roomOf?.botId !== chair.id || child.roomOf.chatId !== chat.id) continue
+      const { id, handle, name, avatar, description } = child
+      profiles.push({ chatId: chat.id, id, handle, name, avatar, description, work: [] })
+    }
+  }
+  return profiles
 }

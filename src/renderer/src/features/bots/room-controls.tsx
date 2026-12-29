@@ -54,6 +54,8 @@ import {
   clientHost,
   enterRoom,
   useMembers,
+  roomAssistant,
+  type MemberProfile,
   useRoomActivity,
   type RoomActivity,
   worksFor,
@@ -63,7 +65,7 @@ import { pickRecipient } from '../session/composer/bot-address'
 
 export type RoomTarget = { bot: BotView; chat: RoomChat }
 
-function Face({ bot }: { bot: BotView }) {
+function Face({ bot }: { bot: MemberProfile }) {
   return <BotAvatar botId={bot.id} name={bot.name} avatar={bot.avatar} size={22} />
 }
 
@@ -79,10 +81,12 @@ export function RoomFaces({
   return (
     <span className="flex shrink-0 items-center -space-x-1 @max-sm/room-row:[&>span~span]:hidden">
       {roster.slice(0, 4).map((member) => {
-        const target = byId[member.botId]
+        const assistant = roomAssistant(bot, chat.id, member)
+        const target = assistant ?? byId[member.botId]
         const known =
           target &&
-          (homes[member.botId] ?? null) === clientHost(member.hostId, homes[bot.id] ?? null)
+          (assistant ||
+            (homes[member.botId] ?? null) === clientHost(member.hostId, homes[bot.id] ?? null))
         const label = known ? target.name : member.botId
         const face = known ? <Face bot={target} /> : <Glyph icon={UserGroupIcon} size={16} />
         const style =
@@ -146,7 +150,7 @@ export function RoomEditor({
     return (candidates.find((b) => b.id === daily) ?? candidates[0])?.id ?? ''
   })
   const chair = byId[chairId]
-  const choices = useMembers(chairId)
+  const choices = useMembers(chairId, target?.chat.id)
   const [members, setMembers] = useState<BotMember[]>(target?.chat.room.members ?? [])
   const [newHome, setNewHome] = useState<string | null | undefined>(() =>
     !chairId && !chairs.some((b) => !b.paused) ? (preferredHostId ?? null) : undefined,
@@ -179,6 +183,11 @@ export function RoomEditor({
         .includes(filter)
     )
   })
+  const localOnly = (m: BotMember) => !!roomAssistant(chair, target?.chat.id, m)
+  const groups = [
+    { label: 'rooms.roomOnly', items: shown.filter(localOnly) },
+    { label: 'rooms.existing', items: shown.filter((m) => !localOnly(m)) },
+  ] as const
   const toggle = (member: BotMember) => {
     const key = memberKey(member)
     setError('')
@@ -195,7 +204,7 @@ export function RoomEditor({
     const guests = members.filter((m) => m.botId !== id)
     const next = guests.flatMap((m) => {
       const bot = choices.get(memberKey(m))?.bot
-      if (!bot || bot.paused) return []
+      if (!bot || 'chatId' in bot || bot.paused) return []
       const hostId = toBotPerspectiveHostId(clientHost(m.hostId, home), nextHome, self)
       if (hostId === undefined || !canInviteBot(bot, id, hostId)) return []
       return [{ botId: bot.id, hostId }]
@@ -380,38 +389,59 @@ export function RoomEditor({
             />
           )}
           <div className="max-h-52 min-w-0 overflow-y-auto">
-            {shown.map((m) => {
-              const key = memberKey(m)
-              const b = choices.get(key)?.bot
-              const active = selected.has(key)
-              return (
-                <button
-                  type="button"
-                  key={key}
-                  aria-pressed={active}
-                  disabled={busy || (!active && (members.length >= ROOM_MEMBER_LIMIT || b?.paused))}
-                  onClick={() => toggle(m)}
-                  className="focus-ring flex w-full items-center gap-2 rounded-lg p-2 text-start hover:bg-subtle disabled:opacity-50"
-                >
-                  {b ? <Face bot={b} /> : <Glyph icon={UserGroupIcon} size={18} />}
-                  <span className="flex min-w-0 flex-1 flex-col truncate text-ui">
-                    <span className="truncate">
-                      {b?.name ?? m.botId}{' '}
-                      {b && <span className="text-secondary">@{b.handle}</span>}
-                    </span>
-                    <span className="truncate text-hint text-tertiary">
-                      {label(clientHost(m.hostId, home))} ·{' '}
-                      {b
-                        ? b.paused
-                          ? t('rooms.paused')
-                          : b.description || b.agentId
-                        : t('rooms.unavailable')}
-                    </span>
-                  </span>
-                  {active && <Glyph icon={Tick02Icon} size={16} />}
-                </button>
-              )
-            })}
+            {groups.map(
+              ({ items, label: heading }) =>
+                items.length > 0 && (
+                  <div key={heading}>
+                    {groups[0].items.length > 0 && (
+                      <h4 className="px-2 pt-2 pb-1 text-caption font-medium text-tertiary">
+                        {t(heading)}
+                      </h4>
+                    )}
+                    {items.map((m) => {
+                      const key = memberKey(m)
+                      const b = choices.get(key)?.bot
+                      const active = selected.has(key)
+                      const assistant = b && 'chatId' in b
+                      return (
+                        <button
+                          type="button"
+                          key={key}
+                          aria-pressed={active}
+                          disabled={
+                            busy ||
+                            (!active &&
+                              (members.length >= ROOM_MEMBER_LIMIT || (!assistant && b?.paused)))
+                          }
+                          onClick={() => toggle(m)}
+                          className="focus-ring flex w-full items-center gap-2 rounded-lg p-2 text-start hover:bg-subtle disabled:opacity-50"
+                        >
+                          {b ? <Face bot={b} /> : <Glyph icon={UserGroupIcon} size={18} />}
+                          <span className="flex min-w-0 flex-1 flex-col truncate text-ui">
+                            <span className="truncate">
+                              {b?.name ?? m.botId}{' '}
+                              {b && !assistant && (
+                                <span className="text-secondary">@{b.handle}</span>
+                              )}
+                            </span>
+                            <span className="truncate text-hint text-tertiary">
+                              {!assistant && label(clientHost(m.hostId, home)) + ' · '}
+                              {assistant
+                                ? b.description
+                                : b
+                                  ? b.paused
+                                    ? t('rooms.paused')
+                                    : b.description || b.agentId
+                                  : t('rooms.unavailable')}
+                            </span>
+                          </span>
+                          {active && <Glyph icon={Tick02Icon} size={16} />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ),
+            )}
             {!shown.length && (
               <p className="p-3 text-center text-small text-secondary">
                 {t(
@@ -457,8 +487,9 @@ function RoomMember({
 }: RoomTarget & { member: BotMember; close: () => void }) {
   const { t } = useTranslation('bots')
   const chair = member.botId === bot.id && member.hostId === null
-  const choice = useMembers(bot.id).get(memberKey(member))
+  const choice = useMembers(bot.id, chat.id).get(memberKey(member))
   const peer = chair ? bot : choice?.bot
+  const assistant = peer && 'chatId' in peer
   const home = clientHost(member.hostId, botHost(bot.id))
   const label = useResolveHostLabel()
   const requests = useBotsStore((s) => s.requestsById)
@@ -478,9 +509,11 @@ function RoomMember({
             {peer?.name ?? member.botId}
           </DialogTitle>
           <DialogDescription>
-            {peer
-              ? '@' + peer.handle + ' · ' + label(home) + ' · ' + peer.agentId
-              : t('rooms.unavailable')}
+            {assistant
+              ? t('rooms.roomOnly')
+              : peer
+                ? '@' + peer.handle + ' · ' + label(home) + ' · ' + peer.agentId
+                : t('rooms.unavailable')}
           </DialogDescription>
         </DialogHeader>
         {peer && (
@@ -507,7 +540,7 @@ function RoomMember({
           </Button>
         ))}
         <DialogFooter>
-          {peer && (
+          {peer && !assistant && (
             <Button
               type="button"
               variant="outline"
@@ -522,7 +555,9 @@ function RoomMember({
           {!chair && peer && (
             <Button
               type="button"
-              disabled={!joined || !choice?.allowed || peer.paused || chat.room.archived}
+              disabled={
+                !joined || !choice?.allowed || (!assistant && peer.paused) || chat.room.archived
+              }
               onClick={() => {
                 pickRecipient(bot, chat, member)
                 close()
@@ -561,13 +596,15 @@ export function RoomWork({ bot, chat, activity }: RoomTarget & { activity: RoomA
   )
 }
 
-function ReceiptRow({ bot, receipt: r }: { bot: BotView; receipt: RoomReceipt }) {
+function ReceiptRow({ bot, chat, receipt: r }: RoomTarget & { receipt: RoomReceipt }) {
   const { t } = useTranslation('bots')
   const home = botHost(bot.id)
   const target = clientHost(r.hostId, home)
   const worker = useBotsStore((s) => (s.homes[r.botId] === target ? s.byId[r.botId] : undefined))
   const host = useResolvedHostLabel(target)
-  const name = worker?.name ?? r.name
+  const assistant = roomAssistant(bot, chat.id, r)
+  const profile = assistant ?? worker
+  const name = profile?.name ?? r.name
   const request = r.request
   const detail = request?.sessionId ? request : r.dispatch
   const sessionId = detail?.sessionId
@@ -584,13 +621,14 @@ function ReceiptRow({ bot, receipt: r }: { bot: BotView; receipt: RoomReceipt })
   return (
     <div className="flex min-w-0 flex-col gap-1 py-1">
       <div className="flex min-w-0 items-center gap-1.5">
-        {worker && (
-          <BotAvatar botId={worker.id} name={worker.name} avatar={worker.avatar} size={20} />
-        )}
+        {profile && <Face bot={profile} />}
         <span className="truncate font-medium text-primary">
           {name || r.title || t('rooms.task')}
         </span>
-        <span className="truncate text-hint text-tertiary">{host}</span>
+        <span className="truncate text-hint text-tertiary">
+          {assistant ? t('rooms.roomOnly') : host}
+          {r.archived && <> · {t('rooms.archived')}</>}
+        </span>
         <span className="ms-auto inline-flex shrink-0 items-center gap-1">
           {r.status === 'running' && <TurnDots phase="working" className="text-(--thread-fox)" />}
           {r.status === 'delivered' ? t('rooms.done') : t(`requestStatus.${r.status}`)}
@@ -707,7 +745,7 @@ function RoomLinks({
           'source' in r ? (
             <WorkRow key={r.id} request={r} chair={bot} />
           ) : (
-            <ReceiptRow key={'receipt:' + r.id} receipt={r} bot={bot} />
+            <ReceiptRow key={'receipt:' + r.id} receipt={r} bot={bot} chat={chat} />
           ),
         )}
       </div>

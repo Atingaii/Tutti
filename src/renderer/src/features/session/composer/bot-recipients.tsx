@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { ArrowDown01Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { useShallow } from 'zustand/react/shallow'
-import { canLinkMember, canResumeMember, memberKey, type BotRecipient } from '@shared/bot-rooms'
+import { memberKey, type BotRecipient } from '@shared/bot-rooms'
 import { botChats } from '@shared/bots'
 import { Button } from '@renderer/components/ui/button'
 import {
@@ -11,7 +11,13 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/components/ui/dropdown-menu'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
-import { clientHost, worksFor } from '@renderer/features/bots/room-model'
+import {
+  canLinkWork,
+  canResumeWork,
+  clientHost,
+  worksFor,
+  roomAssistant,
+} from '@renderer/features/bots/room-model'
 import { Glyph } from '@renderer/features/shell/glyph'
 import { botHost } from '@renderer/lib/host'
 import { useBotsStore } from '@renderer/stores/bots'
@@ -35,7 +41,9 @@ function Recipient({
   const target = useBotsStore((s) =>
     s.homes[recipient.botId] === host ? s.byId[recipient.botId] : undefined,
   )
-  const name = target?.name ?? recipient.botId
+  const assistant = roomAssistant(chair, address.chatId, recipient)
+  const profile = assistant ?? target
+  const name = profile?.name ?? recipient.botId
   const chat = chair ? botChats(chair).find((c) => c.id === address.chatId) : undefined
   const works = useBotsStore(
     useShallow((s) => (chair && chat ? worksFor(chair, chat, recipient, s.requestsById) : [])),
@@ -59,18 +67,18 @@ function Recipient({
   const hint = needsChoice
     ? t('rooms.choose')
     : recipient.previousRequestId
-      ? selected && canLinkMember(selected, host)
+      ? selected && canLinkWork(selected, host)
         ? t('rooms.linkedSession') + ' · ' + selected.title
         : t('rooms.missingWork')
       : recipient.requestId
-        ? selected && canResumeMember(selected, host)
+        ? selected && canResumeWork(selected, host)
           ? t('rooms.resume') + ' · ' + selected.title
           : t('rooms.missingWork')
         : t('rooms.newWork')
   return (
     <span className="flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-subtle ps-2 text-small">
-      {target && (
-        <BotAvatar name={target.name} avatar={target.avatar} botId={target.id} size={16} />
+      {profile && (
+        <BotAvatar name={profile.name} avatar={profile.avatar} botId={profile.id} size={16} />
       )}
       <DropdownMenu>
         <DropdownMenuTrigger
@@ -90,12 +98,12 @@ function Recipient({
         <DropdownMenuContent align="start" className="max-w-xs">
           {!target?.specialistOf && (
             <DropdownMenuItem onClick={() => pick()}>
-              {t('rooms.newWork')} · {t('rooms.readOnly')}
+              {t('rooms.newWork')} · {t(assistant ? 'rooms.roomOnly' : 'rooms.readOnly')}
             </DropdownMenuItem>
           )}
           {works.map((w) => {
-            const resume = canResumeMember(w, host)
-            const link = !target?.specialistOf && canLinkMember(w, host)
+            const resume = canResumeWork(w, host)
+            const link = !target?.specialistOf && canLinkWork(w, host)
             return (
               <DropdownMenuItem
                 key={w.id}
@@ -118,7 +126,7 @@ function Recipient({
               </DropdownMenuItem>
             )
           })}
-          {needsChoice && !works.some((w) => canResumeMember(w, host)) && (
+          {needsChoice && !works.some((w) => canResumeWork(w, host)) && (
             <DropdownMenuItem disabled>{t('rooms.unableToContinue')}</DropdownMenuItem>
           )}
         </DropdownMenuContent>

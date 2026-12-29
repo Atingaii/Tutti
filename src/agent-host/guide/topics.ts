@@ -772,7 +772,11 @@ export const SKILL_SPECS: readonly SkillSpec[] = [
       'outside (group chats, comments, email, webhooks) is never handed to any Bot. Private Bots ' +
       'are not listed. Who created a Bot is a record, not authority.\n' +
       '- In a Tutti room, the chair can hand off a direct user request to invited members ' +
-      'even when task review is off. Use `list_bots` for the roster and pass a listed `hostId` ' +
+      'even when task review is off. Reuse suitable members first. If a role is missing, use ' +
+      '`manage_room` with action=create, name and responsibility. The new Bot joins only this room. ' +
+      'To invite an existing Bot at the owner’s request, use candidates then invite with its exact ' +
+      'botId and remote hostId. Removal needs confirmation and never deletes a personal Bot. ' +
+      'Use `list_bots` for the roster and pass a listed `hostId` ' +
       'to look up names on that computer. Use `handoff_to_bot` with `bot` set to the exact ' +
       '`botId`, `text`, and the matching `hostId` for remote members. Omit `requestId` on ' +
       'a new job. Check the receipt and wait for the reply in this room. Room membership does ' +

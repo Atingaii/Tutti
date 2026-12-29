@@ -1,5 +1,12 @@
 {
   "rooms": {
+    "roomOnly": "仅限本房间",
+    "existing": "已有 Bot",
+    "removeAsk": "<bold>{{proposer}}</bold> 想移除房间成员",
+    "removeAction": "移出房间",
+    "removeTarget": "将 {{name}} 移出「{{room}}」？",
+    "removeDone": "已将 {{name}} 移出「{{room}}」",
+    "removeNote": "已有任务继续运行，Bot 会保留。",
     "linkedSession": "新建关联会话",
     "previousWork": "前序工作",
     "sinceAway": "离开后有新进展",
@@ -121,8 +128,8 @@
     "createChair": "新建主持 Bot",
     "chairNote": "创建后会自动选为主持 Bot。接下来可以为房间取名、邀请成员。",
     "createAndContinue": "创建并设置房间",
-    "inviteNewBot": "为房间新建 Bot",
-    "inviteNote": "新 Bot 会自动选中，保存房间后加入。",
+    "inviteNewBot": "新建个人 Bot",
+    "inviteNote": "会显示在侧边栏，保存后加入房间。",
     "createAndSelect": "创建并选中"
   },
   "taskUsage": {

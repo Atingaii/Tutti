@@ -1516,6 +1516,8 @@ export function normalizeBotChats(
 export interface Bot {
   /** A managed role cannot in turn create or assign a specialist. */
   specialistOf?: string
+  /** Host-owned binding. Only the creating room can use this Bot. */
+  roomOf?: { botId: string; chatId: string }
   coordination?: BotCoordination
   id: string
   name: string
@@ -1580,7 +1582,22 @@ export interface BotReturnChanges {
 }
 
 /** Full Bot view sent to clients, combining bot.json, ROLE.md and live aggregate counts. */
+export type RoomJob = Pick<
+  BotRequest,
+  'id' | 'sessionId' | 'title' | 'projectPath' | 'status' | 'archivedAt' | 'updatedAt'
+> & {
+  resume: boolean
+  link: boolean
+}
+
+export type RoomAssistant = Pick<Bot, 'id' | 'handle' | 'name' | 'avatar' | 'description'> & {
+  chatId: string
+  work: RoomJob[]
+}
+
 export interface BotView extends Bot {
+  /** Profiles for this chair's rooms only. These do not enter the global directory. */
+  roomAssistants?: RoomAssistant[]
   delegation?: BotDelegationView
   coordinationSupported?: true
   /** v2 adds displayed-brief receipts and owner-requested reviews with the Bot's model. */

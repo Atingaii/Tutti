@@ -1,7 +1,7 @@
 // Local persistence for Bots: each Bot gets its own folder (bot.json, ROLE.md, avatar and
 // empty isolated workspace); the dispatch ledger lives in <userDataPath>/state/bots-requests.json.
 
-import { isAddressLink } from '@shared/bot-rooms'
+import { isAddressLink, isRoomBotId } from '@shared/bot-rooms'
 import { isBotReportId, type ReportLedger, type ReportMember } from './report-queue'
 import { BotRecoveryFiles, ledgerRows } from './recovery-files'
 import { heldOnDisk, storedReview, storedGate } from './review'
@@ -1319,6 +1319,23 @@ function parseBotJson(raw: unknown): Bot | null {
   ) {
     return null
   }
+  const room = o.roomOf as Partial<NonNullable<Bot['roomOf']>> | undefined
+  let roomOf: Bot['roomOf']
+  // A damaged binding must never turn a room assistant into a personal Bot.
+  if (room !== undefined || isRoomBotId(o.id)) {
+    if (
+      !isRoomBotId(o.id) ||
+      !room ||
+      o.specialistOf !== undefined ||
+      typeof room.botId !== 'string' ||
+      !BOT_ID_RE.test(room.botId) ||
+      room.botId === o.id ||
+      typeof room.chatId !== 'string' ||
+      !/^chat-[a-z0-9]{6,24}$/.test(room.chatId)
+    )
+      return null
+    roomOf = { botId: room.botId, chatId: room.chatId }
+  }
   const description =
     typeof o.description === 'string' ? o.description.slice(0, BOT_DESCRIPTION_CHARS) : ''
   const avatar = normalizeBotAvatar(o.avatar) ?? {
@@ -1382,7 +1399,7 @@ function parseBotJson(raw: unknown): Bot | null {
     // Kept only once it differs from a new Bot's, so a Bot saved before it loads unchanged.
     ...(isDefaultBotCollab(collab) ? {} : { collab }),
     // Only a missing setting takes the default. Never promote a malformed record or a specialist.
-    ...(!o.specialistOf
+    ...(!o.specialistOf && !roomOf
       ? {
           coordination: coordinationDefaults(
             parseBotCoordination(o.coordination) ?? { enabled: o.coordination === undefined },
@@ -1394,6 +1411,13 @@ function parseBotJson(raw: unknown): Bot | null {
     ...(roleChangedAt !== undefined ? { roleChangedAt } : {}),
     ...(o.unread === true ? { unread: true } : {}),
     ...(createdBy ? { createdBy } : {}),
+    ...(roomOf
+      ? {
+          roomOf,
+          grants: [],
+          collab: { private: true, acceptHandoffs: false, exceptions: [roomOf.botId] },
+        }
+      : {}),
     ...(typeof o.specialistOf === 'string' && o.specialistOf
       ? { specialistOf: o.specialistOf }
       : {}),
@@ -2454,6 +2478,7 @@ export class BotStorage {
         const upgradeAccess =
           config.chatLevel === undefined &&
           config.specialistOf === undefined &&
+          config.roomOf === undefined &&
           (config.createdBy === undefined ||
             (isBotCreatedBy(config.createdBy) && config.createdBy.kind === 'user'))
         const roleSnapshot = await this.readRole(entry)

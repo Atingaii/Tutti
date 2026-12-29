@@ -1651,6 +1651,7 @@ describe('MCP tool exposure by session role', () => {
     > = {
       'user-top': { origin: 'user', startedBy: null },
       'bot-main': { origin: 'bot_main', startedBy: null },
+      'room-chair': { origin: 'bot_main', startedBy: null },
       'derived-child': { origin: 'user', startedBy: 'user-top' },
     }
     const deps = {
@@ -1684,6 +1685,7 @@ describe('MCP tool exposure by session role', () => {
         },
       },
       bots: {
+        isRoomChat: (id: string) => id === 'room-chair',
         call: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
       },
     } as unknown as ArtifactServiceDeps
@@ -1746,6 +1748,13 @@ describe('MCP tool exposure by session role', () => {
     expect(botMain.listed).toContain('create_bot')
     expect(botMain.listed).toContain('open_bot_chat')
     expect(botMain.listed).not.toContain('report_delivery')
+    expect(botMain.listed).not.toContain('manage_room')
+    const room = await listAndCall('room-chair')
+    expect(room.listed).toContain('manage_room')
+    expect(room.listed).not.toContain('create_bot')
+    expect(room.listed).not.toContain('delete_bot')
+    expect((await room.call('manage_room')).result.isError).not.toBe(true)
+    expect((await userTop.call('manage_room')).result.isError).toBe(true)
 
     // Derived child session (leaf): self-management session tools only, no Bot tools.
     const child = await listAndCall('derived-child')

@@ -1,7 +1,7 @@
 import { parseDelegationChange } from '@shared/bot-delegation'
 import { isArtifactCommentDelivery } from '@shared/artifact-comments'
 import { isCardRef, CARD_LIMITS } from '@shared/market-cards'
-import { isRoomAction, isPeerAction, isRecipients } from '@shared/bot-rooms'
+import { isRoomBotId, isRoomAction, isPeerAction, isRecipients } from '@shared/bot-rooms'
 import { parseBotItemAction } from '@shared/bot-items'
 import { parseBotCoordination, parseBotReviewAction } from '@shared/bot-review'
 import type { McpImportChoice } from '@shared/mcp-discovery'
@@ -2843,6 +2843,13 @@ function cardRef(o: Record<string, unknown>): string {
   return o.ref
 }
 
+/** Room-only IDs are valid recipients, never entry points for direct Bot administration. */
+function personalBotId(o: Fields) {
+  const id = string(o, 'botId', ID_CHARS)
+  if (isRoomBotId(id)) throw invalidParams('Select the chair and its room.')
+  return id
+}
+
 export function createValidators(platform: Platform): Validators {
   const projectOwner = (o: Fields): { projectOwner?: string } =>
     o.projectOwner === undefined || o.projectPath === null
@@ -5088,11 +5095,11 @@ export function createValidators(platform: Platform): Validators {
     },
     'routines.markSeen': (params) => ({ routineId: routineId(fields(params)) }),
     'bots.list': none,
-    'bots.get': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.get': (params) => ({ botId: personalBotId(fields(params)) }),
     'bots.show': (params) => {
       const o = fields(params)
       return {
-        botId: o.botId === null ? null : string(o, 'botId', ID_CHARS),
+        botId: o.botId === null ? null : personalBotId(o),
         ...(o.chatSessionId === undefined || o.chatSessionId === null
           ? {}
           : { chatSessionId: string(o, 'chatSessionId', ID_CHARS) }),
@@ -5102,21 +5109,21 @@ export function createValidators(platform: Platform): Validators {
     'bots.update': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         changes: botChanges(o.changes),
       }
     },
     'bots.delete': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         ...(o.keepSessions === undefined ? {} : { keepSessions: flag(o, 'keepSessions') }),
       }
     },
-    'bots.export': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.export': (params) => ({ botId: personalBotId(fields(params)) }),
     'bots.setPaused': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), paused: flag(o, 'paused') }
+      return { botId: personalBotId(o), paused: flag(o, 'paused') }
     },
     'bots.sendMain': (params) => {
       const o = fields(params)
@@ -5127,7 +5134,7 @@ export function createValidators(platform: Platform): Validators {
       }
       return {
         ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         text,
         ...(content === undefined ? {} : { content }),
         ...(o.sourceSessionId === undefined
@@ -5141,7 +5148,7 @@ export function createValidators(platform: Platform): Validators {
         ...(o.start === undefined ? {} : { start: botChatStart(o.start) }),
       }
     },
-    'bots.resetMain': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.resetMain': (params) => ({ botId: personalBotId(fields(params)) }),
     'bots.peer': (params) => {
       if (!isPeerAction(params)) throw invalidParams('Invalid peer request.')
       return params
@@ -5157,7 +5164,7 @@ export function createValidators(platform: Platform): Validators {
       const text = boundedText(o, 'text', 12000)
       if (!text.trim() || text.includes('\0')) throw invalidParams(t('validate.promptEmpty'))
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         chatId: string(o, 'chatId', ID_CHARS),
         requestId: sendId(o),
         recipients: o.recipients,
@@ -5169,9 +5176,9 @@ export function createValidators(platform: Platform): Validators {
     'bots.room': (params) => {
       const o = fields(params)
       if (!isRoomAction(o.action)) throw invalidParams('Invalid room change.')
-      return { botId: string(o, 'botId', ID_CHARS), action: o.action }
+      return { botId: personalBotId(o), action: o.action }
     },
-    'bots.newChat': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.newChat': (params) => ({ botId: personalBotId(fields(params)) }),
     'bots.sendChat': (params) => {
       const o = fields(params)
       const text = boundedText(o, 'text', TEXT_CHARS)
@@ -5181,7 +5188,7 @@ export function createValidators(platform: Platform): Validators {
       }
       return {
         ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         chatId: string(o, 'chatId', ID_CHARS),
         text,
         ...(content === undefined ? {} : { content }),
@@ -5190,32 +5197,32 @@ export function createValidators(platform: Platform): Validators {
     },
     'bots.archiveChat': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), chatId: string(o, 'chatId', ID_CHARS) }
+      return { botId: personalBotId(o), chatId: string(o, 'chatId', ID_CHARS) }
     },
     'bots.deleteChat': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), chatId: string(o, 'chatId', ID_CHARS) }
+      return { botId: personalBotId(o), chatId: string(o, 'chatId', ID_CHARS) }
     },
     'bots.renameChat': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         chatId: string(o, 'chatId', ID_CHARS),
         title: typeof o.title === 'string' ? o.title.trim().slice(0, BOT_CHAT_TITLE_CHARS) : '',
       }
     },
     'bots.setDefaultChat': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), chatId: string(o, 'chatId', ID_CHARS) }
+      return { botId: personalBotId(o), chatId: string(o, 'chatId', ID_CHARS) }
     },
     'bots.restoreChat': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), chatId: string(o, 'chatId', ID_CHARS) }
+      return { botId: personalBotId(o), chatId: string(o, 'chatId', ID_CHARS) }
     },
     'bots.setChatLevel': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         chatId: string(o, 'chatId', ID_CHARS),
         level: grantLevel(o.level),
       }
@@ -5223,7 +5230,7 @@ export function createValidators(platform: Platform): Validators {
     'bots.dispatch': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         targetHostId: o.targetHostId === null ? null : string(o, 'targetHostId', ID_CHARS),
         projectPath: string(o, 'projectPath', PATH_CHARS),
         title: string(o, 'title', 160),
@@ -5268,13 +5275,13 @@ export function createValidators(platform: Platform): Validators {
       const o = fields(params)
       const action = parseBotItemAction(o.action)
       if (!action) throw invalidParams('Invalid Bot item action.')
-      return { botId: string(o, 'botId', ID_CHARS), action }
+      return { botId: personalBotId(o), action }
     },
     'bots.reviewWork': (params) => {
       const o = fields(params)
       const action = parseBotReviewAction(o.action)
       if (!action || action.kind === 'assess') throw invalidParams('Invalid review action')
-      return { botId: string(o, 'botId', ID_CHARS), action }
+      return { botId: personalBotId(o), action }
     },
     'bots.deliveryAction': (params) => {
       const o = fields(params)
@@ -5293,10 +5300,10 @@ export function createValidators(platform: Platform): Validators {
     }),
     'bots.moveHome': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), hostId: string(o, 'hostId', ID_CHARS) }
+      return { botId: personalBotId(o), hostId: string(o, 'hostId', ID_CHARS) }
     },
     'bots.moveIn': (params) => botMoveBundle(params),
-    'bots.archiveDone': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.archiveDone': (params) => ({ botId: personalBotId(fields(params)) }),
     'bots.archiveRequests': (params) => {
       const o = fields(params)
       if (!Array.isArray(o.requestIds) || o.requestIds.length > 200) {
@@ -5409,7 +5416,7 @@ export function createValidators(platform: Platform): Validators {
         crop = { x: c.x, y: c.y, scale: c.scale }
       }
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         mimeType: mime as BotAvatarMimeType,
         dataBase64,
         ...(crop ? { crop } : {}),
@@ -5422,7 +5429,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('Invalid Bot avatar palette')
       }
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         packId: string(o, 'packId', 64),
         avatarId: string(o, 'avatarId', 64),
         ...(palette !== undefined ? { palette } : {}),
@@ -5435,7 +5442,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('Invalid Bot avatar filename.')
       }
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         ...(file !== undefined ? { file } : {}),
       }
     },
@@ -5513,7 +5520,7 @@ export function createValidators(platform: Platform): Validators {
     'bots.listTargets': (params) => {
       if (params === undefined || params === null) return undefined
       const o = fields(params)
-      const botId = optionalString(o, 'botId', ID_CHARS)
+      const botId = o.botId === undefined ? undefined : personalBotId(o)
       return botId === undefined ? undefined : { botId }
     },
     'bots.checkFolder': (params) => {
@@ -5535,7 +5542,7 @@ export function createValidators(platform: Platform): Validators {
       return {
         ...(target ? { targetHostId: target } : {}),
         ...(o.requestId === undefined ? {} : { requestId: sendId(o) }),
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         sessionId: sessionId(o),
         text: string(o, 'text', TEXT_CHARS),
         ...(o.contextSummary === undefined
@@ -5564,7 +5571,7 @@ export function createValidators(platform: Platform): Validators {
     },
     'bots.channelBind': (params) => {
       const o = fields(params)
-      const botId = string(o, 'botId', ID_CHARS)
+      const botId = personalBotId(o)
       const channelKey = string(o, 'channelKey', 160)
       if (!parseBotChannelKey(channelKey)) {
         throw invalidParams('channelKey must be a plugin Bot channel key')
@@ -5616,12 +5623,12 @@ export function createValidators(platform: Platform): Validators {
     },
     'bots.channelTest': (params) => {
       const o = fields(params)
-      const botId = optionalString(o, 'botId', ID_CHARS)
+      const botId = o.botId === undefined ? undefined : personalBotId(o)
       return { channelKey: botChannelKeyField(o), ...(botId ? { botId } : {}) }
     },
     'bots.channelPairStart': (params) => {
       const o = fields(params)
-      const botId = optionalString(o, 'botId', ID_CHARS)
+      const botId = o.botId === undefined ? undefined : personalBotId(o)
       return { channelKey: botChannelKeyField(o), ...(botId ? { botId } : {}) }
     },
     'bots.channelConnect': (params) => {
@@ -5638,19 +5645,19 @@ export function createValidators(platform: Platform): Validators {
         credentials[key] = value
       }
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         channelKey: botChannelKeyField(o),
         credentials,
       }
     },
     'bots.channelDisconnect': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), channelKey: botChannelKeyField(o) }
+      return { botId: personalBotId(o), channelKey: botChannelKeyField(o) }
     },
     'bots.channelOwnerUnbind': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         channelKey: botChannelKeyField(o),
         ownerId: string(o, 'ownerId', 200),
       }
@@ -5658,7 +5665,7 @@ export function createValidators(platform: Platform): Validators {
     'bots.channelGroupAnswer': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         channelKey: botChannelKeyField(o),
         chatId: string(o, 'chatId', 200),
         join: flag(o, 'join'),
@@ -5667,7 +5674,7 @@ export function createValidators(platform: Platform): Validators {
     'bots.channelGroupRemove': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         channelKey: botChannelKeyField(o),
         chatId: string(o, 'chatId', 200),
       }
@@ -5678,7 +5685,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('action must be send or keep')
       }
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         replyId: string(o, 'replyId', ID_CHARS),
         action: o.action,
         ...(o.text === undefined ? {} : { text: string(o, 'text', BOT_CHANNEL_REPLY_CHARS) }),
@@ -5687,38 +5694,38 @@ export function createValidators(platform: Platform): Validators {
     'bots.webhookCreate': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         webhook: botWebhookInput(o.webhook, false) as BotWebhookInput,
       }
     },
     'bots.webhookUpdate': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         webhookId: webhookId(o),
         changes: botWebhookInput(o.changes, true),
       }
     },
     'bots.webhookRotate': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), webhookId: webhookId(o) }
+      return { botId: personalBotId(o), webhookId: webhookId(o) }
     },
     'bots.webhookRemove': (params) => {
       const o = fields(params)
-      return { botId: string(o, 'botId', ID_CHARS), webhookId: webhookId(o) }
+      return { botId: personalBotId(o), webhookId: webhookId(o) }
     },
     'bots.workspaceList': (params) => {
       const o = fields(params)
       const rel = optionalBotWorkspacePath(o, 'path', platform)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         ...(rel === undefined ? {} : { path: rel }),
       }
     },
     'bots.workspaceRead': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         path: botWorkspacePath(o, 'path', platform),
       }
     },
@@ -5726,7 +5733,7 @@ export function createValidators(platform: Platform): Validators {
       const o = fields(params)
       const rel = optionalBotWorkspacePath(o, 'path', platform)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         ...(rel === undefined ? {} : { path: rel }),
       }
     },
@@ -5734,20 +5741,20 @@ export function createValidators(platform: Platform): Validators {
       const o = fields(params)
       const rel = optionalBotWorkspacePath(o, 'path', platform)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         ...(rel === undefined ? {} : { path: rel }),
       }
     },
-    'bots.spaceList': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.spaceList': (params) => ({ botId: personalBotId(fields(params)) }),
     'bots.spaceAdd': (params) => {
       const o = fields(params)
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         name: string(o, 'name', TEXT_CHARS),
         bytes: bytes(o, 'bytes', BOT_SPACE_ADD_MAX_BYTES),
       }
     },
-    'bots.memoryProposals': (params) => ({ botId: string(fields(params), 'botId', ID_CHARS) }),
+    'bots.memoryProposals': (params) => ({ botId: personalBotId(fields(params)) }),
     'bots.answerMemoryProposal': (params) => {
       const o = fields(params)
       const entryId = string(o, 'entryId', ID_CHARS)
@@ -5756,7 +5763,7 @@ export function createValidators(platform: Platform): Validators {
         throw invalidParams('An edited draft requires accepting a memory suggestion.')
       }
       return {
-        botId: string(o, 'botId', ID_CHARS),
+        botId: personalBotId(o),
         sessionId: sessionId(o),
         entryId,
         decision: suggestion && o.decision === 'later' ? 'later' : memoryDecision(o),

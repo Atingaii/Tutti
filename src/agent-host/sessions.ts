@@ -8639,13 +8639,14 @@ export class SessionManager {
   ): { entryId: string; answer: Promise<BotAnswer> } | null {
     const live = this.live.get(sessionId)
     if (!live) return null
-    if (ask.assignment) {
+    const review = ask.assignment ?? ask.roomRemoval
+    if (review) {
       for (let i = live.thread.order.length - 1; i >= 0; i--) {
         const prior = live.thread.byId[live.thread.order[i]!]
         if (prior?.kind === 'user') break
         if (
           prior?.kind === 'bot_change' &&
-          prior.assignment?.key === ask.assignment.key &&
+          (prior.assignment ?? prior.roomRemoval)?.key === review.key &&
           prior.outcome?.kind === 'declined'
         ) {
           throw new HostError(
@@ -8702,8 +8703,8 @@ export class SessionManager {
     if (!live || entry?.kind !== 'bot_change') throw notFound(t('session.waiting.bot.gone'))
     if (
       decision === 'confirm' &&
-      entry.assignment &&
-      (createdBotId || entry.assignment.key !== assignmentKey)
+      (entry.assignment || entry.roomRemoval) &&
+      (createdBotId || (entry.assignment ?? entry.roomRemoval)?.key !== assignmentKey)
     )
       throw new HostError('conflict', t('session.waiting.bot.reviewAssignment'))
     if (entry.outcome !== null || !this.botWaits.has(sessionId, entryId)) {

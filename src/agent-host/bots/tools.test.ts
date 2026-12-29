@@ -419,6 +419,77 @@ describe('owner-only Bot coordination', () => {
     expect(items).not.toHaveBeenCalled()
   })
 
+  it('offers room team changes only to a chair and never creates a global Bot', async () => {
+    const h = createHarness()
+    const { deps, caller, tools } = h
+    const chair = { origin: 'bot_main' as const, isDerived: false, room: true }
+    const names = botToolsForRole(chair).map((t) => t.name)
+    expect(names).toContain('manage_room')
+    for (const name of ['create_bot', 'update_bot', 'delete_bot', 'open_bot_chat'])
+      expect(names).not.toContain(name)
+    for (const role of [
+      { ...chair, isDerived: true },
+      { ...chair, room: false },
+      { ...chair, origin: 'bot_work' as const },
+    ])
+      expect(botToolsForRole(role).map((t) => t.name)).not.toContain('manage_room')
+    const target = {
+      botId: 'bot-room0123456789abcdef1234',
+      hostId: null,
+      name: 'Reviewer',
+      handle: 'room-1234',
+      description: 'Check.',
+    }
+    deps.botIdOfSession = () => h.getBot().id
+    deps.isRoomChat = () => true
+    deps.roomMembers = () => []
+    deps.createRoomBot = vi.fn(async () => target)
+    const create = { action: 'create', name: 'Reviewer', responsibility: 'Check.' }
+    for (const other of [
+      { ...caller, subagent: true as const },
+      { ...caller, external: { starterId: 'e', label: 'outside', transport: 'bridge' as const } },
+    ])
+      expect((await tools.call(other, 'manage_room', create)).isError).toBe(true)
+    for (const extra of [
+      { chatId: 'other' },
+      { botId: target.botId },
+      { hostId: 'other' },
+      { grants: [] },
+      { level: 'full' },
+    ])
+      expect((await tools.call(caller, 'manage_room', { ...create, ...extra })).isError).toBe(true)
+    expect((await tools.call(caller, 'manage_room', create)).structuredContent).toMatchObject(
+      target,
+    )
+    expect(deps.createRoomBot).toHaveBeenCalledTimes(1)
+    expect(h.asks).toHaveLength(0)
+    expect(h.createSpy).not.toHaveBeenCalled()
+    deps.roomMembers = () => [target]
+    deps.handoff = vi.fn(async () => ({ botSessionId: 'work-1', entryId: 'e:1' }))
+    expect(
+      (await tools.call(caller, HANDOFF_TO_BOT, { bot: target.botId, text: 'Check this.' }))
+        .isError,
+    ).not.toBe(true)
+    expect(deps.handoff).toHaveBeenCalledWith(
+      expect.objectContaining({ botId: target.botId, sessionId: caller.sessionId }),
+    )
+    const apply = vi.fn(async () => {})
+    deps.planRoomRemoval = vi.fn(async () => ({
+      key: 'a'.repeat(64),
+      title: 'Review',
+      name: target.name,
+      hostId: null,
+      apply,
+    }))
+    const removal = tools.call(caller, 'manage_room', { action: 'remove', botId: target.botId })
+    await vi.waitFor(() => expect(h.asks).toHaveLength(1))
+    expect(h.asks[0]?.roomRemoval).toMatchObject({ name: 'Reviewer', title: 'Review' })
+    expect(apply).not.toHaveBeenCalled()
+    h.resolveCard({ decision: 'decline' })
+    await removal
+    expect(apply).not.toHaveBeenCalled()
+  })
+
   it('routes an invited room member by host and ID without granting review tools', async () => {
     const { tools, deps, caller } = createHarness()
     const member = { botId: 'bot-abcdef', hostId: 'other' }

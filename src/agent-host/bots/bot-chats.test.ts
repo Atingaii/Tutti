@@ -769,6 +769,111 @@ describe('BotManager chats', () => {
     expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps chair-created Bots private to one room, including after reload', async () => {
+    let live = true
+    h.bridge.ownerInput = (sessionId) =>
+      live ? { sessionId, messageId: 'e:1', text: 'Organize this work.' } : undefined
+    h.bridge.addHandoffEntry = vi.fn(() => 'e:2')
+    h.bridge.updateHandoffEntry = vi.fn()
+    const manager = h.makeManager()
+    const { id: botId } = await manager.create({
+      name: 'Chair',
+      handle: 'lead',
+      agentId: 'claude-code',
+      chatLevel: 'commands',
+    })
+    const original = await manager.create({ name: 'Editor', handle: 'editor', agentId: 'codex' })
+    const guest = { botId: original.id, hostId: null }
+    const open = async (title: string) => {
+      const { chatId } = await manager.room(botId, { kind: 'create', title, members: [] })
+      const { sessionId } = await manager.sendChat({ botId, chatId, text: 'Organize this work.' })
+      return { chatId, sessionId }
+    }
+    const a = await open('A')
+    const b = await open('B')
+    const create = (id: string) => manager.createRoomBot(id, 'Reviewer', 'Check the proposal.')
+    await manager.inviteRoomMember(a.sessionId, guest)
+    const [first, same] = await Promise.all([create(a.sessionId), create(a.sessionId)])
+    expect(first.botId).toBe(same.botId)
+    const local = { botId: first.botId, hostId: null }
+    expect(manager.roomMembers(a.sessionId)).toMatchObject([guest, { ...local, name: 'Reviewer' }])
+    expect(manager.roomMembers(b.sessionId)).toEqual([])
+    expect(manager.canSeeBot(a.sessionId, first.botId)).toBe(true)
+    expect(manager.canSeeBot(b.sessionId, first.botId)).toBe(false)
+    expect((await manager.list()).bots.map((bot) => bot.id)).toEqual([botId, original.id])
+    await expect(manager.get(first.botId)).rejects.toThrow()
+    await expect(manager.update(first.botId, { name: 'Leaked' })).rejects.toThrow()
+    await expect(manager.inviteRoomMember(b.sessionId, local)).rejects.toThrow()
+    await expect(
+      manager.room(botId, { kind: 'update', chatId: b.chatId, revision: 1, members: [local] }),
+    ).rejects.toThrow()
+    await expect(
+      manager.handoff({ sessionId: b.sessionId, botId: first.botId, text: 'Wrong room' }),
+    ).rejects.toThrow()
+    const second = await create(b.sessionId)
+    expect(second.botId).not.toBe(first.botId)
+    await manager.handoff({ sessionId: a.sessionId, botId: first.botId, text: 'Check this.' })
+    expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'claude-code', level: 'commands' }),
+    )
+    expect((await manager.list()).requests.some((r) => r.botId === first.botId)).toBe(false)
+    live = false
+    await expect(create(a.sessionId)).rejects.toThrow()
+    await manager.dispose()
+    const reloaded = h.makeManager()
+    const view = await reloaded.get(botId)
+    expect(view.roomAssistants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ chatId: a.chatId, id: first.botId, name: 'Reviewer' }),
+        expect.objectContaining({ chatId: b.chatId, id: second.botId, name: 'Reviewer' }),
+      ]),
+    )
+    expect((await reloaded.list()).bots.map((bot) => bot.id)).toEqual([botId, original.id])
+    live = true
+    expect(
+      (await reloaded.createRoomBot(a.sessionId, 'Reviewer', 'Check the proposal.')).botId,
+    ).toBe(first.botId)
+    await reloaded.room(botId, { kind: 'update', chatId: a.chatId, revision: 3, members: [] })
+    expect((await reloaded.get(original.id)).name).toBe('Editor')
+    expect(reloaded.canSeeBot(a.sessionId, first.botId)).toBe(false)
+    await expect(reloaded.inviteRoomMember(a.sessionId, guest)).rejects.toThrow()
+    await expect(
+      reloaded.createRoomBot(a.sessionId, 'Reviewer', 'Check the proposal.'),
+    ).rejects.toThrow()
+  })
+
+  it('binds the invitation and removal of an existing Bot to the live owner message and room', async () => {
+    let messageId = 'e:1'
+    h.bridge.ownerInput = (sessionId) => ({ sessionId, messageId, text: 'Update this team.' })
+    const manager = h.makeManager(undefined, async (call) => {
+      if (call.kind === 'list_targets')
+        return { ok: true, data: [{ hostId: 'away', name: 'Office', online: true, self: false }] }
+      if (call.kind === 'peer') return { ok: true, data: await manager.peer(call.action, 'local') }
+      return { ok: true, data: [] }
+    })
+    const { id: botId } = await manager.create({ name: 'Chair', handle: 'chair', agentId: 'codex' })
+    const editor = await manager.create({ name: 'Editor', handle: 'editor', agentId: 'codex' })
+    const { chatId } = await manager.room(botId, { kind: 'create', title: 'Review', members: [] })
+    const { sessionId } = await manager.sendChat({ botId, chatId, text: 'Update this team.' })
+    const other = { botId: editor.id, hostId: 'away' }
+    expect(await manager.roomCandidates(sessionId)).toContainEqual(expect.objectContaining(other))
+    await manager.inviteRoomMember(sessionId, other)
+    await manager.inviteRoomMember(sessionId, other)
+    expect(manager.roomMembers(sessionId)).toEqual([other])
+    const proposal = await manager.planRoomRemoval(sessionId, other)
+    messageId = 'e:2'
+    await expect(proposal.apply()).rejects.toThrow()
+    expect(manager.roomMembers(sessionId)).toEqual([other])
+    const current = await manager.planRoomRemoval(sessionId, other)
+    await current.apply()
+    expect(manager.roomMembers(sessionId)).toEqual([])
+    expect((await manager.get(editor.id)).handle).toBe('editor')
+    await expect(manager.inviteRoomMember(sessionId, other)).rejects.toThrow()
+    expect(await manager.roomCandidates(sessionId)).not.toContainEqual(
+      expect.objectContaining(other),
+    )
+  })
+
   it('lets the chair reach only invited remote members without enabling task review', async () => {
     let current = true
     let asks = 0

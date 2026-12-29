@@ -169,7 +169,6 @@ export const UserEntry = memo(function UserEntry({
   return (
     <>
       <div data-kettu-slot="message-user" className={cn('ks-user', animation)}>
-        {inBot && !externalInput && <RoomSender sessionId={sessionId} user />}
         {entry.channel && (
           <ChannelSource sessionId={sessionId} channel={entry.channel} at={entry.at} />
         )}

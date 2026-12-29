@@ -22,6 +22,7 @@ export interface RoomReceipt {
   dispatch?: BotHandoffDispatchRef
   request?: BotRequest
   reused?: boolean
+  archived?: true
   title: string
   summary?: string | null
   status: BotRequestStatus
@@ -98,7 +99,10 @@ function withRequest(link: RoomReceipt, request: BotRequest): RoomReceipt {
   const useReceipt = previousTurn || (final && !BOT_TERMINAL_STATUSES.has(request.status))
   return {
     ...link,
-    request,
+    // Archiving the recipient's work closes its actions, not the room's receipt.
+    ...(request.archivedAt == null
+      ? { request }
+      : { archived: true as const, dispatch: undefined }),
     title: link.title || request.title,
     status: useReceipt ? link.status : request.status,
     summary: useReceipt
@@ -130,7 +134,7 @@ export function roomWorkItems(requests: BotRequest[], receipts: RoomReceipt[]) {
     }
     if (request && request.botId === link.botId) {
       remaining.delete(request.id)
-      if (request.archivedAt === null) items.push(withRequest(link, request))
+      items.push(withRequest(link, request))
     } else {
       items.push(link)
     }

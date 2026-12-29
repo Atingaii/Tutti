@@ -1,5 +1,12 @@
 {
   "rooms": {
+    "roomOnly": "Room only",
+    "existing": "Existing Bots",
+    "removeAsk": "<bold>{{proposer}}</bold> wants to remove a room member",
+    "removeAction": "Remove from room",
+    "removeTarget": "Remove {{name}} from {{room}}?",
+    "removeDone": "Removed {{name}} from {{room}}",
+    "removeNote": "Existing work will continue. This won't delete the Bot.",
     "linkedSession": "New linked session",
     "previousWork": "Previous work",
     "sinceAway": "Since you left",
@@ -123,8 +130,8 @@
     "createChair": "New host Bot",
     "chairNote": "This Bot will host the room. Next, name the room and invite members.",
     "createAndContinue": "Create and set up room",
-    "inviteNewBot": "New Bot for this room",
-    "inviteNote": "The new Bot will be selected. Save the room to add it.",
+    "inviteNewBot": "Create a personal Bot",
+    "inviteNote": "Appears in the sidebar and joins the room when you save.",
     "createAndSelect": "Create and select"
   },
   "taskUsage": {

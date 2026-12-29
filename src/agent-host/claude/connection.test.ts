@@ -4381,6 +4381,34 @@ describe('sessions', () => {
     ])
   })
 
+  it.each([false, true])('isolates specialist tools with artifact access %s', async (artifacts) => {
+    const { connection, sdk } = await setup()
+    await connection.newSession('/specialist', {
+      personalFollowUp: true,
+      ...(artifacts ? { specialistArtifacts: true } : {}),
+      localPlugins: ['/plugin'],
+      additionalDirectories: ['/unrelated'],
+      mcpServers: [
+        {
+          type: 'http',
+          name: 'kettu',
+          url: 'http://127.0.0.1:9/mcp',
+          headers: [],
+          autoAllow: ['create_artifact'],
+        },
+      ],
+    })
+    const query = sdk.last
+    expect(query.options).toMatchObject({ tools: [], strictMcpConfig: true, settingSources: [] })
+    expect(query.options.plugins).toBeUndefined()
+    expect(query.options.additionalDirectories).toBeUndefined()
+    expect(query.flagSettings).toMatchObject({ disableAllHooks: true })
+    expect(query.options.allowedTools).toEqual(
+      artifacts ? ['mcp__kettu__create_artifact'] : undefined,
+    )
+    expect(Object.keys(query.mcpServers ?? {})).toEqual(artifacts ? ['kettu'] : [])
+  })
+
   it('opens a hidden titles session in bare mode without tools, MCP, plugins, or hooks, and removes it', async () => {
     const s = await setup()
     const { sessionId } = await s.connection.newSession('/repo', {

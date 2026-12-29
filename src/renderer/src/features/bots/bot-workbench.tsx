@@ -1142,7 +1142,22 @@ function BotTopBarBrowserButton({
 
 /** 仅在右侧 Bot 独立列收起时挂载的顶栏状态按钮，避免列展开时与 BotProfileColumn 重复计算任务计数。 */
 function RoomStatusButton({ bot, chat }: { bot: BotView; chat: RoomChat }) {
+  const { t } = useTranslation('bots')
   const counts = useRoomActivity(bot, chat)
+  if (!counts.totalWaiting && !counts.working && counts.work.length) {
+    return (
+      <button
+        type="button"
+        className="kbw-bar-btn kbp-bar-status"
+        onClick={() => openBotColumn(bot.id, 'tasks')}
+        aria-label={`${t('rooms.linked')} ${counts.work.length}`}
+      >
+        <Glyph icon={Task01Icon} size={14} />
+        <span className="@max-[520px]/top-bar:hidden">{t('rooms.linked')}</span>
+        <span>{counts.work.length}</span>
+      </button>
+    )
+  }
   return <WorkStatusButton bot={bot} counts={counts} />
 }
 
@@ -1156,7 +1171,7 @@ function WorkStatusButton({
   counts,
 }: {
   bot: BotView
-  counts: { totalWaiting: number; working: number }
+  counts: { totalWaiting: number; working: number; chair?: string | null }
 }) {
   const { t } = useTranslation('bots')
   if (counts.totalWaiting > 0) {
@@ -1180,7 +1195,11 @@ function WorkStatusButton({
         onClick={() => openBotColumn(bot.id, 'tasks')}
       >
         <TurnDots phase="working" className="text-(--thread-fox)" />
-        <span>{t('profile.barWorking', { count: counts.working })}</span>
+        <span>
+          {counts.chair === 'running' && counts.working === 1
+            ? t('rooms.chairWorking')
+            : t('profile.barWorking', { count: counts.working })}
+        </span>
       </button>
     )
   }

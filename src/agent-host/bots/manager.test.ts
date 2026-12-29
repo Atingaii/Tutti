@@ -8,6 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentOptions, AgentStatus } from '@shared/agent-host'
+import { encodeProviderModelChoice } from '@shared/agent-providers'
 import type { AgentId } from '@shared/agents'
 import { botChatOfSession, botChats, botRequestChatSession } from '@shared/bots'
 import { botChannelKey } from '@shared/plugin-bot-channels'
@@ -3754,7 +3755,7 @@ describe('Bot acceptance and execution order', () => {
     expect(h.sentMessages.at(-1)?.text).not.toContain(a.id)
   })
 
-  async function specialistFixture() {
+  async function specialistFixture(overrides: Partial<BotManagerDeps> = {}) {
     await h.disposeAll()
     let opening = 'ask-1'
     const original = 'Please give compatibility review to a permanent specialist.'
@@ -3777,6 +3778,7 @@ describe('Bot acceptance and execution order', () => {
         remembered: {},
         observedAt: Date.now(),
       }),
+      ...overrides,
     }
     manager = h.makeManager(deps)
     await manager.load()
@@ -3825,6 +3827,28 @@ describe('Bot acceptance and execution order', () => {
     }
   }
 
+  it('keeps a specialist delivery that settles before dispatch returns across restart', async () => {
+    const { assignment, restart } = await specialistFixture()
+    const dispatch = manager.dispatch.bind(manager)
+    vi.spyOn(manager, 'dispatch').mockImplementationOnce(async (params) => {
+      const started = await dispatch(params)
+      await finish(started.sessionId!)
+      const delivered = (await manager.list()).requests.find((r) => r.id === started.id)!
+      expect(delivered.status).toBe('delivered')
+      return delivered
+    })
+    const receipt = await manager.assignSpecialist(botId, sessionId, assignment)
+    expect(receipt).toMatchObject({ kind: 'assigned', status: 'completed' })
+    if (receipt.kind !== 'assigned') throw Error('Expected a completed assignment')
+    await restart()
+    expect(await manager.assignSpecialist(botId, sessionId, assignment)).toMatchObject({
+      kind: 'assigned',
+      handoffId: receipt.handoffId,
+      status: 'completed',
+    })
+    expect((await manager.list()).requests.filter((r) => r.botId === receipt.botId)).toHaveLength(1)
+  })
+
   it('automatically assigns a private specialist and remembers an explicit revocation', async () => {
     const { assignment, next, restart } = await specialistFixture()
     const view = (await manager.get(botId)).delegation!
@@ -3833,7 +3857,7 @@ describe('Bot acceptance and execution order', () => {
     if (first.kind !== 'assigned') throw Error('Expected a default assignment')
     const specialist = await manager.get(first.botId)
     expect(specialist).toMatchObject({
-      agentId: 'codex',
+      agentId: 'claude-code',
       model: 'model-a',
       grants: [],
       chatLevel: 'read',
@@ -3858,6 +3882,203 @@ describe('Bot acceptance and execution order', () => {
       kind: 'assigned',
       botId: first.botId,
     })
+  })
+
+  it.each([
+    'claude-code~second',
+    'codex',
+    'deepseek',
+    'pi',
+    'cline',
+    'opencode',
+    'gemini',
+  ] as const)(
+    'binds automatic specialists to the owner account and its read-only work session on %s',
+    async (agentId) => {
+      const { assignment, restart } = await specialistFixture()
+      await manager.update(botId, { agentId, model: 'model-a' })
+      const pair = { agentId, model: 'model-a' }
+      expect((await manager.get(botId)).delegation?.automaticModel).toEqual(pair)
+      const job = await manager.assignSpecialist(botId, sessionId, assignment)
+      if (job.kind !== 'assigned') throw Error('Expected an automatic assignment')
+      expect(await manager.get(job.botId)).toMatchObject({
+        ...pair,
+        grants: [],
+        chatLevel: 'read',
+        specialistOf: botId,
+      })
+      expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ...pair,
+          level: 'read',
+          registerProject: false,
+          bot: expect.objectContaining({
+            role: 'work',
+            sourceKind: 'handoff',
+            specialist: 'create_artifact',
+          }),
+        }),
+      )
+      await restart()
+      expect(await manager.assignSpecialist(botId, sessionId, assignment)).toMatchObject({
+        kind: 'assigned',
+        handoffId: job.handoffId,
+        botId: job.botId,
+      })
+      expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('keeps a specialist without a model selector on its native default and rejects arbitrary models', async () => {
+    const { assignment } = await specialistFixture({
+      agentOptions: (agentId) => ({
+        agentId,
+        config: [],
+        remembered: {},
+        levels: {},
+        observedAt: 1,
+      }),
+    })
+    await manager.update(botId, { agentId: 'gemini', model: null })
+    expect((await manager.get(botId)).delegation?.automaticModel).toEqual({
+      agentId: 'gemini',
+      model: null,
+    })
+    await expect(
+      manager.assignSpecialist(botId, sessionId, {
+        ...assignment,
+        agentId: 'gemini',
+        model: 'not-a-model',
+      }),
+    ).rejects.toThrow()
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
+    const job = await manager.assignSpecialist(botId, sessionId, assignment)
+    if (job.kind !== 'assigned') throw Error('Expected an automatic assignment')
+    expect(await manager.get(job.botId)).toMatchObject({ agentId: 'gemini', model: null })
+    expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'gemini', model: null, level: 'read' }),
+    )
+  })
+
+  it('does not switch a new specialist to a native account after a provider is unbound', async () => {
+    const { assignment } = await specialistFixture({
+      agentOptions: () => null,
+      providerConfig: () => ({
+        bindings: [],
+        defaultSelection: { kind: 'provider', providerId: 'removed', model: 'vendor/review' },
+      }),
+    })
+    await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow(
+      /no longer available/,
+    )
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
+  })
+
+  it('keeps a native main chat on its account after the host default changes to an API', async () => {
+    const providerId = 'new-default'
+    const model = 'vendor/review'
+    const { assignment } = await specialistFixture({
+      ownerSelection: () => ({ kind: 'official' }),
+      providerConfig: () => ({
+        bindings: [{ providerId }],
+        defaultSelection: { kind: 'provider', providerId, model },
+      }),
+      provider: () => ({
+        endpoints: { anthropic: 'https://model.example.test' },
+        models: [{ id: model, enabled: true, source: 'custom', contextWindow: null, price: null }],
+      }),
+    })
+    await manager.assignSpecialist(botId, sessionId, assignment)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'claude-code', model: 'model-a' }),
+    )
+  })
+
+  it('uses the model API selected by the main chat when the host has no default', async () => {
+    const providerId = 'secondary'
+    const model = 'vendor/review'
+    const value = encodeProviderModelChoice(providerId, model)
+    const { assignment } = await specialistFixture({
+      ownerSelection: (id, agent) =>
+        id === sessionId && agent === 'claude-code'
+          ? { kind: 'provider', providerId, model }
+          : undefined,
+      providerConfig: () => ({ bindings: [{ providerId, mainModel: model }] }),
+      provider: () => ({
+        endpoints: { anthropic: 'https://model.example.test' },
+        models: [{ id: model, enabled: true, source: 'custom', contextWindow: null, price: null }],
+      }),
+    })
+    expect((await manager.get(botId)).delegation?.automaticModel).toEqual({
+      agentId: 'claude-code',
+      model: value,
+    })
+    await manager.assignSpecialist(botId, sessionId, assignment)
+    expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'claude-code', model: value }),
+    )
+  })
+
+  it('pins the specialist to the owner model API and refuses a removed model or binding', async () => {
+    const providerId = 'reports/api'
+    const model = 'vendor/review'
+    const value = encodeProviderModelChoice(providerId, model)
+    let bound = true
+    let enabled = true
+    const { assignment, next, restart } = await specialistFixture({
+      providerConfig: (id) => ({
+        bindings: id === 'claude-code' && bound ? [{ providerId }] : [],
+        defaultSelection: { kind: 'provider', providerId, model },
+      }),
+      provider: (id) =>
+        id === providerId
+          ? {
+              endpoints: { anthropic: 'https://model.example.test' },
+              models: [{ id: model, enabled, source: 'custom', contextWindow: null, price: null }],
+            }
+          : null,
+    })
+    expect((await manager.get(botId)).delegation?.automaticModel).toEqual({
+      agentId: 'claude-code',
+      model: value,
+    })
+    const job = await manager.assignSpecialist(botId, sessionId, assignment)
+    if (job.kind !== 'assigned') throw Error('Expected the configured provider')
+    expect(h.bridge.createWorkSession).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'claude-code', model: value }),
+    )
+    const request = (await manager.list()).requests.find((r) => r.botId === job.botId)!
+    await finish(request.sessionId!)
+    await restart()
+    next('ask-2')
+    enabled = false
+    expect((await manager.get(botId)).delegation?.automaticModel).toBeUndefined()
+    await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow()
+    enabled = true
+    bound = false
+    await expect(manager.assignSpecialist(botId, sessionId, assignment)).rejects.toThrow()
+    expect(h.bridge.createWorkSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a custom specialist model on its chosen agent across restarts', async () => {
+    const { grant, assignment, restart } = await specialistFixture()
+    const view = (await grant()).delegation!
+    const pair = { agentId: 'deepseek~reports', model: 'model-a' } as const
+    await manager.delegation({
+      botId,
+      action: 'save',
+      revision: view.revision,
+      policy: { ...view.policy!, ...pair },
+    })
+    await restart()
+    expect((await manager.get(botId)).delegation?.policy).toMatchObject(pair)
+    await expect(
+      manager.assignSpecialist(botId, sessionId, { ...assignment, ...pair, model: 'gone' }),
+    ).rejects.toThrow()
+    expect(h.bridge.createWorkSession).not.toHaveBeenCalled()
+    const job = await manager.assignSpecialist(botId, sessionId, assignment)
+    if (job.kind !== 'assigned') throw Error('Expected a custom assignment')
+    expect(await manager.get(job.botId)).toMatchObject({ ...pair, grants: [], chatLevel: 'read' })
   })
 
   it('admits independent simultaneous specialist roles within one grant exactly once', async () => {

@@ -32,7 +32,7 @@ import { emitAppEvent } from '@renderer/app/events'
 import { BotAvatar } from '@renderer/features/bots/bot-avatar'
 import { host, hostAt } from '@renderer/lib/host'
 import { cn } from '@renderer/lib/utils'
-import { agentName } from '@renderer/stores/agents'
+import { botEngineLabel } from '@renderer/lib/bot-ui-state'
 import { useBotsStore } from '@renderer/stores/bots'
 import { useHostsStore, useResolveHostLabel } from '@renderer/stores/hosts'
 import { openBot, openBotEditor } from '@renderer/stores/view'
@@ -175,9 +175,7 @@ function BotChangeCard({
   const homeHostLabel = sessionHostName ?? selfName ?? t('bots:thisComputer')
   const limits = entry.bot.limits ?? DEFAULT_BOT_LIMITS
   const agentLabel = (fields: Entry['bot']): string =>
-    [agentName(fields.agentId, hostId), fields.model, formatEffort(fields.effort)]
-      .filter(Boolean)
-      .join(' · ')
+    [botEngineLabel(fields, hostId), formatEffort(fields.effort)].filter(Boolean).join(' · ')
   const grantLabel = (grant: BotGrant): string =>
     `${grantName(grant, homeHostLabel, resolveHostName)} · ${levelName(grant, t)}`
   const limitsLabel = (value: BotLimits): string => {

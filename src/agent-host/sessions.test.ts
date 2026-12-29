@@ -17234,11 +17234,13 @@ describe('stop_session cascade teardown (#3505)', () => {
     name: string,
     settings?: Record<string, unknown>,
     cancelFallbackMs?: number,
+    extraModes: string[] = [],
   ) {
     const repo = path.join(dir, name)
     await mkdir(repo, { recursive: true })
 
     let acpSeq = 0
+    const starts: SessionOptions[] = []
     const targets = new Map<string, SessionTarget>()
     const activePrompts = new Map<
       string,
@@ -17257,6 +17259,7 @@ describe('stop_session cascade teardown (#3505)', () => {
       type: 'select',
       value,
       choices: [
+        ...extraModes.map((value) => ({ value, name: value })),
         { value: 'read-only', name: 'Read-only' },
         { value: 'auto', name: 'Auto' },
         { value: 'full-access', name: 'Full access' },
@@ -17273,7 +17276,8 @@ describe('stop_session cascade teardown (#3505)', () => {
         targets.delete(id)
       },
       reopen: () => {},
-      newSession: async () => {
+      newSession: async (_cwd: string, options: SessionOptions) => {
+        starts.push(options)
         const acpId = `acp-${++acpSeq}`
         sessionModes.set(acpId, 'auto')
         return { sessionId: acpId, config: [modeOption('auto')] }
@@ -17389,6 +17393,8 @@ describe('stop_session cascade teardown (#3505)', () => {
 
     return {
       repo,
+      starts,
+      sessionModes,
       sessions,
       tools,
       targets,
@@ -17402,6 +17408,106 @@ describe('stop_session cascade teardown (#3505)', () => {
       },
     }
   }
+
+  it.each([
+    ['claude-code', 'default'],
+    ['codex', 'read-only'],
+    ['deepseek', 'read-only'],
+    ['opencode', 'plan'],
+    ['pi', 'default'],
+    ['cline', null],
+    ['gemini', null],
+  ] as const)(
+    'opens a specialist with only assignment-scoped options on %s',
+    async (agentId, mode) => {
+      const fx = await setupStopHarness('specialist', undefined, undefined, mode ? [mode] : [])
+      const params = {
+        projectPath: fx.repo,
+        agentId,
+        model: null,
+        prompt: 'Review the text',
+        title: 'Review',
+        level: 'read' as const,
+        registerProject: false,
+        bot: {
+          botId: 'bot-specialist',
+          role: 'work' as const,
+          requestId: 'req-review',
+          sourceKind: 'handoff' as const,
+          specialist: 'none' as const,
+        },
+      }
+      const { sessionId } = await fx.sessions.createBotWorkSession(params)
+      await vi.waitFor(() => expect(fx.activePrompts.size).toBe(1))
+      const acpId = fx.activePrompts.keys().next().value!
+      if (mode) expect(fx.sessionModes.get(acpId)).toBe(mode)
+      const entry = {
+        id: 'edit',
+        kind: 'tool' as const,
+        title: 'Edit',
+        toolKind: 'edit' as const,
+        status: 'in_progress' as const,
+        locations: [{ path: path.join(fx.repo, 'private.txt') }],
+        content: [],
+        permission: null,
+        permissionResult: null,
+      }
+      const answer = await fx.targets.get(acpId)!.requestPermission(
+        {
+          toolEntryId: entry.id,
+          toolCallId: entry.id,
+          options: [
+            { id: 'allow', name: 'Allow', kind: 'allow_once' },
+            { id: 'deny', name: 'Deny', kind: 'reject_once' },
+          ],
+          output: { patches: [{ op: 'entry.add', entry }], effects: [] },
+        },
+        new AbortController().signal,
+      )
+      expect(answer).toEqual({ optionId: 'deny' })
+      expect(fx.starts[0]).toMatchObject({ personalFollowUp: true, enforcePermissions: true })
+      expect(fx.starts[0]?.mcpServers ?? []).toHaveLength(0)
+      expect(fx.starts[0]?.additionalDirectories ?? []).toHaveLength(0)
+      expect(fx.sessions.summary(sessionId)).toMatchObject({ origin: 'bot_work', agentId })
+      fx.activePrompts.values().next().value!.resolve({ stopReason: 'end_turn', tokens: null })
+      await vi.waitFor(() => expect(fx.sessions.summary(sessionId).status).toBe('ready'))
+    },
+  )
+
+  it('rejects a specialist requesting project write access or another computer before launch', async () => {
+    const fx = await setupStopHarness('invalid-specialist')
+    const params = {
+      projectPath: fx.repo,
+      agentId: 'claude-code' as const,
+      model: null,
+      prompt: 'Review',
+      title: 'Review',
+      level: 'read' as const,
+      registerProject: false,
+      bot: {
+        botId: 'bot-specialist',
+        role: 'work' as const,
+        requestId: 'req-review',
+        sourceKind: 'handoff' as const,
+        specialist: 'none' as const,
+      },
+    }
+    for (const change of [
+      { level: 'full' as const },
+      { bot: { ...params.bot, homeHostId: 'remote' } },
+      { bot: { ...params.bot, sourceKind: 'main' as const } },
+      { registerProject: true },
+    ]) {
+      await expect(
+        fx.sessions.createBotWorkSession({ ...params, ...change }),
+      ).rejects.toMatchObject({ code: 'forbidden' })
+    }
+    expect(fx.starts).toHaveLength(0)
+    await expect(fx.sessions.createBotWorkSession(params)).rejects.toMatchObject({
+      code: 'restricted',
+    })
+    expect(fx.promptCalls).toHaveLength(0)
+  })
 
   it('binds task control to the owning computer and adopts only after the worker confirms stop', async () => {
     const fx = await setupStopHarness('repo-controlled-bot')

@@ -85,6 +85,8 @@ Check the level when adding resources. New projects, folders and computers defau
 
 Open **Rooms → New room** to choose a host Bot and invite other Bots. Ask the host to split the work, for example “Ask the reviewer on the other computer to compare these logs and report back here.” You can also use `@` to address a member directly. Inviting a Bot alone never starts work. Room handoffs work independently of task review and specialist delegation. Both computers must allow handoffs and the recipient must accept them.
 
+Select the room status in the top right to see when the chair is responding, which tasks need your input and what other computers delivered. Choose **View in chat** to jump to a receipt or **Open work session** to inspect the work when a session is available.
+
 In a Bot’s settings, open **Identity and instructions → Rooms** to see the rooms it hosts or has joined. When you create a room here, that Bot is already selected as the host.
 
 To reuse a Bot’s instructions, choose **Save as template** in its settings. Templates stay on the selected computer and are also available to sessions and workflows. You can copy a plugin’s read-only template to edit it.
@@ -119,18 +121,20 @@ Pause, resume and take over apply to the selected task. Confirming takeover lets
 
 For a continuing responsibility, ask in the personal main chat. Try “Assign a specialist to review upgrade compatibility from now on. First compare these two logs.” The Bot can create or reuse a specialist. Check **Model → Specialist delegation → Assigned roles** to see who took the role. Next time, try “Have the same compatibility specialist compare these two new logs.” For daily checks, also schedule a routine.
 
-With task coordination on, automatic delegation uses the Bot’s Codex model or the home computer’s Codex default. A usable Codex model is required. Custom limits and previous revocations are preserved. Choose **Ask each time** to review each assignment.
+With task coordination on, new specialists use the main Bot’s agent, account and model automatically. An agent without a model list uses its own default. Existing specialists keep their assigned models. Custom limits and previous revocations stay in effect. Choose **Ask each time** to review each assignment.
 
 - In **Memory**, edit, save or dismiss private suggestions. Only saved suggestions become long-term memories.
 - Ask the Bot to check once by a deadline or specify a schedule and reporting conditions. Check your quoted request and the scope on the confirmation card. Checks without changes can stay in the run history. Reschedule or disable them in **Routines**.
-- To limit automatic delegation, open **Model → Specialist delegation**. Choose responsibility categories, source projects, a fixed Codex model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
-- Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Native read-only Codex can still read files outside the workspace. Check this before approving a specialist or a scheduled model check. Revoking a grant stops future assignments. Stop active work in task details.
+- To limit automatic delegation, open **Model → Specialist delegation**. Choose responsibility categories, source projects, an agent, a model and tools. Limit the number of specialists, concurrent tasks, starts per UTC day and runtime per task. Model calls may incur charges. These limits do not cap your bill. An assignment outside the grant requires separate confirmation.
+- Specialists work on supplied text in their own workspace. Selecting a source project grants no access to it. Tutti requests read-only access. The agent’s runtime determines which files it can read and whether it can access the network. Revoking a grant stops future assignments. Stop active work in task details.
 
 ## Marketplace and workflows
 
 In **Settings → Workflows**, choose the computer, set the default step agent and concurrency, and review which models Auto may use. To keep manual workflows without suggestions in chat, turn off suggestions only. New sessions remember the last Chat or Workflow mode for each project. The same page links to the template catalog and installed workflows.
 
 Refreshing the public marketplace catalog never installs anything.
+
+Open **Marketplace → Installed** on the computer that has the skills. Choose **Check for updates** next to the filters. If updates are available, the button shows their count. Update one item or choose **Update all**. A skill keeps its on/off state and assigned agents. Use the refresh button in the menu to check again.
 
 Open **Marketplace** on the selected computer to browse the public catalog and manage installed extensions. Check what a plugin or MCP server can access before installing it. In the workflow editor, select the step's role and tools under advanced settings. Files attached at launch go to the first agent step on the current computer. To try a failed scheduled task again, expand the failed run and choose **Run again**. This uses the current settings and leaves the schedule unchanged.
 

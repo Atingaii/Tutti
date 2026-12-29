@@ -124,7 +124,9 @@ export function useAttentionSummary(): AttentionSummary {
         (row.differentKeys.length > 0 && row.sources.some((source) => !source.imported)),
     ).length
     const mcpDrift = (terminal ?? []).filter((row) => row.on && row.changed > 0).length
-    const skillsUpdates = Object.values(skillUpdates).filter((u) => u.hasUpdate).length
+    const skillsUpdates = keptSkills.filter(
+      ({ id, version }) => skillUpdates[id]?.hasUpdate && skillUpdates[id].current === version,
+    ).length
     const keptSkillNames = new Set(keptSkills.map((s) => s.name))
     // 对外部 Agent 目录中的技能按路径去重，统计尚未托管的条目数量。
     const externalPaths = new Set(

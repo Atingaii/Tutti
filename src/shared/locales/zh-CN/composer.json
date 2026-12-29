@@ -130,6 +130,7 @@
     "failedTitle": "{{agent}} 启动失败",
     "openSettings": "打开设置",
     "useAgent": "使用 {{agent}}",
+    "nativeDefault": "使用智能体的默认模型",
     "reading": "正在读取 {{agent}} 的模型…",
     "readFailed": "没能读取 {{agent}} 的模型",
     "retry": "重试"

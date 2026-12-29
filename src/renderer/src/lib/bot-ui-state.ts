@@ -2,6 +2,7 @@
 // BotWorkBar so core state transitions stay testable without DOM/platform imports.
 
 import type { SessionSummary } from '@shared/agent-host'
+import { decodeProviderModelChoice } from '@shared/agent-providers'
 import { grantLevelOfScope } from '@shared/bot-grants'
 import type { BotAvatar, BotGrantLevel, BotRequest } from '@shared/bots'
 import { modelHasNoLevels } from '@shared/effort'
@@ -19,8 +20,9 @@ import {
   readHostAgentOptions,
   useAgentOptionsStore,
 } from '@renderer/stores/agent-options'
-import { readHostAgents, useAgentsStore } from '@renderer/stores/agents'
+import { agentName, readHostAgents, useAgentsStore } from '@renderer/stores/agents'
 import { useBotsStore } from '@renderer/stores/bots'
+import { providerName } from '@renderer/stores/providers'
 
 export const DEFAULT_BOT_AVATAR: BotAvatar = {
   kind: 'preset',
@@ -68,6 +70,20 @@ export interface BotAgentChoice {
   agentId: AgentId
   model: string | null
   effort: string | null
+}
+
+export function botEngineLabel(
+  { agentId, model }: Pick<BotAgentChoice, 'agentId' | 'model'>,
+  home: string | null,
+): string {
+  const route = model && decodeProviderModelChoice(model)
+  return [
+    agentName(agentId, home),
+    route && (providerName(route.providerId, home) ?? route.providerId),
+    route ? route.modelId : model,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 const isModelOption = (o: ConfigOption): o is SelectOption => o.category === 'model' && isSelect(o)

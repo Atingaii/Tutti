@@ -1,19 +1,13 @@
-// Marketplace > Installed: Needs attention first (no colored left stripes), single-line updates
-// and agent-import notices, kind filter chips, grouped lists (Plugins, Skills, MCP servers,
-// Workflows), Built into Tutti last, and an empty state with starter suggestions.
-
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Alert02Icon,
   ArrowRight01Icon,
   ComputerTerminal01Icon,
-  Download01Icon,
   PackageIcon,
   PaintBoardIcon,
   Search01Icon,
 } from '@hugeicons/core-free-icons'
 import { useTranslation } from 'react-i18next'
-import { listingIdOf } from '@shared/market-community'
 import { displayTitle, type MarketServer, type MarketSkill } from '@shared/marketplace'
 import { MCP_TERMINAL_APPS, terminalApp, type McpTerminalRow } from '@shared/mcp-terminal'
 import {
@@ -30,20 +24,13 @@ import { AgentMark } from '@renderer/components/agents/agent-mark'
 import { BrandIcon } from '@renderer/components/brand'
 import { toast } from '@renderer/components/ui/toast'
 import { SettingSwitch } from '@renderer/features/settings/controls'
-import { useCloudOffHere } from '@renderer/features/settings/use-cloud-off-here'
 import { errorMessage } from '@renderer/lib/host'
 import { currentLocale } from '@renderer/lib/i18n'
 import { isWeb } from '@renderer/lib/platform'
 import { useHostScope } from '@renderer/stores/host-scope'
-import { receiveThemes, useThemesStore } from '@renderer/stores/themes'
+import { useThemesStore } from '@renderer/stores/themes'
 import { openMarketplace, type MarketplaceInstalledTab } from '@renderer/stores/view'
-import {
-  setServerOn,
-  setSkillOn,
-  updateCommunityServer,
-  updateCommunitySkill,
-  updateManagedSkill,
-} from './actions'
+import { setServerOn, setSkillOn } from './actions'
 import { buildDiscoverAllSections } from './discover-model'
 import {
   useAgentName,
@@ -60,19 +47,12 @@ import {
   useAvatarPacksStore,
 } from '@renderer/stores/avatar-packs'
 import { InstalledThemesSection } from './installed-themes'
+import { InstalledUpdates } from './installed-updates'
 import { DiscoverCard } from './market-card'
 import { McpSignIn } from './mcp-library'
 import { DriftDialog } from './mcp-terminal'
 import { McpToolChangesDialog } from './mcp-tool-changes'
-import {
-  asksFirst,
-  itemKey,
-  keptItemKey,
-  matchesText,
-  oauthFlow,
-  updateFor,
-  type Listing,
-} from './model'
+import { itemKey, keptItemKey, matchesText, oauthFlow, type Listing } from './model'
 import { nativePluginItemKey, useNativePlugins } from './native-plugin-hooks'
 import { NativePluginIcon } from './native-plugin-icon'
 import { setPluginOn } from './plugin-actions'
@@ -84,8 +64,8 @@ import { KETTU_ITEM } from './published-keys'
 import { SkeletonRows } from './rows'
 import { kettuPluginSubject, serverSubject, skillSubject, workflowSubject } from './tile-art'
 import { ItemTile } from './tiles'
-import { addCommunityWorkflow, setWorkflowEnabled, useWorkflows } from './workflow-actions'
-import { listingOrigin, workflowMatches, workflowName, workflowState } from './workflow-model'
+import { setWorkflowEnabled, useWorkflows } from './workflow-actions'
+import { workflowMatches, workflowName, workflowState } from './workflow-model'
 
 type InstalledKindFilter = 'all' | 'plugins' | 'skills' | 'mcp' | 'workflows' | 'themes'
 
@@ -110,12 +90,6 @@ interface AttentionEntry {
   note: string
   action: ReactNode
   onOpen: () => void
-}
-
-interface UpdateCandidate {
-  key: string
-  name: string
-  run: () => Promise<void>
 }
 
 /** Shared agent switch row reused by BuiltinServerPage. */
@@ -248,7 +222,6 @@ export function InstalledView({
     [keptSkills, query],
   )
   const skillsData = useMarketplaceStore((s) => s.skills)
-  const skillUpdates = useMarketplaceStore((s) => s.skillUpdates)
   const mcpChecks = useMarketplaceStore((s) => s.mcpChecks)
   const connections = useMarketplaceStore((s) => s.connections)
   const toolChangesMap = useMarketplaceStore((s) => s.mcpToolChanges)
@@ -256,7 +229,6 @@ export function InstalledView({
   const terminalRows = useMarketplaceStore((s) => s.terminal)
   const catalog = useMarketplaceStore((s) => s.catalog)
   const communityPages = useMarketplaceStore((s) => s.communityPages)
-  const communityInstalled = useMarketplaceStore((s) => s.communityInstalled)
   const installedPlugins = useInstalledPlugins()
   const pluginsError = useMarketplaceStore((s) => s.pluginsError)
   const pluginsLoading = installedPlugins === null && !pluginsError
@@ -305,14 +277,12 @@ export function InstalledView({
     [allWorkflows, query, locale],
   )
   const themesState = useThemesStore((s) => s.state)
-  const cloudOff = useCloudOffHere()
   const installedThemes = themesState.installed
   const failedTheme = scope.hostId === null ? themesState.failed : null
 
   const [reviewServerId, setReviewServerId] = useState<string | null>(null)
   const [updatePluginId, setUpdatePluginId] = useState<string | null>(null)
   const [driftRow, setDriftRow] = useState<McpTerminalRow | null>(null)
-  const [updatingAll, setUpdatingAll] = useState(false)
 
   const importSummary = useMemo(
     () =>
@@ -326,108 +296,6 @@ export function InstalledView({
       ),
     [discovery, skillsData?.own, keptSkills, agentName, t, locale],
   )
-
-  // Gather actionable updates across skills, community items and workflows.
-  const updates = useMemo<UpdateCandidate[]>(() => {
-    const standings = communityInstalled?.standings
-    const list: UpdateCandidate[] = []
-    const seen = new Set<string>()
-    for (const skill of keptSkills) {
-      const hasSkillUpdate = skillUpdates[skill.id]?.hasUpdate
-      const listingId = skill.source === 'kettu' ? listingIdOf(skill.id) : null
-      const communityVer = listingId ? updateFor(standings?.[listingId], skill.version) : null
-      if (hasSkillUpdate || communityVer) {
-        const key = `skill:${skill.id}`
-        if (!seen.has(key)) {
-          seen.add(key)
-          list.push({
-            key,
-            name: displayTitle(skill.name),
-            run: () =>
-              skill.source === 'kettu'
-                ? updateCommunitySkill(scope, skill)
-                : updateManagedSkill(scope, skill),
-          })
-        }
-      }
-    }
-    for (const { server } of servers) {
-      if (server.source !== 'kettu') continue
-      const listingId = listingIdOf(server.id)
-      const nextVer = listingId ? updateFor(standings?.[listingId], server.version) : null
-      if (!nextVer || !listingId) continue
-      const key = `mcp:${server.id}`
-      if (!seen.has(key)) {
-        seen.add(key)
-        list.push({
-          key,
-          name: server.title,
-          run: async () => {
-            const page = await scope.request('market.communityListing', { id: listingId })
-            if (page.state === 'listed' && page.server && !asksFirst(page.server.spec)) {
-              await updateCommunityServer(scope, server, page.server)
-            } else {
-              openMarketplace({ item: keptItemKey('mcp', server.id), tab: 'installed' })
-            }
-          },
-        })
-      }
-    }
-    for (const entry of allWorkflows) {
-      const origin = listingOrigin(entry)
-      if (!origin) continue
-      const nextVer = updateFor(standings?.[origin.listingId], origin.version)
-      if (!nextVer) continue
-      const key = `wf:${entry.id}`
-      if (!seen.has(key)) {
-        seen.add(key)
-        const name = workflowName(entry, locale)
-        list.push({
-          key,
-          name,
-          run: () =>
-            addCommunityWorkflow(
-              scope,
-              { id: origin.listingId, name },
-              { update: true, tab: 'installed' },
-            ),
-        })
-      }
-    }
-    if (!cloudOff && scope.hostId === null) {
-      for (const theme of installedThemes) {
-        const listingId = theme.marketplace?.listingId
-        if (!listingId) continue
-        const nextVer = updateFor(standings?.[listingId], theme.marketplace!.version)
-        if (!nextVer) continue
-        const key = `theme:${theme.id}`
-        if (!seen.has(key)) {
-          seen.add(key)
-          list.push({
-            key,
-            name: theme.theme.name,
-            run: async () => {
-              await window.tutti.themes.installMarketplace(listingId, { update: true })
-              receiveThemes(await window.tutti.themes.get())
-              void useMarketplaceStore.getState().loadCommunityInstalled(true)
-            },
-          })
-        }
-      }
-    }
-    return list
-  }, [
-    keptSkills,
-    skillUpdates,
-    servers,
-    allWorkflows,
-    installedThemes,
-    cloudOff,
-    communityInstalled,
-    scope,
-    useMarketplaceStore,
-    locale,
-  ])
 
   // Build "Needs attention" rows matching the orange count badge.
   const attentionRows = useMemo<AttentionEntry[]>(() => {
@@ -727,21 +595,6 @@ export function InstalledView({
     return (featured?.entries ?? []).slice(0, 3)
   }, [totalCount, catalog, skillsData, allWorkflows, workflowsLoaded, communityPages])
 
-  const runUpdateAll = async () => {
-    if (updatingAll || updates.length === 0) return
-    setUpdatingAll(true)
-    try {
-      for (const item of updates) {
-        await item.run()
-      }
-      toast(t('marketplace:redesign.installed.updatedAll', { count: updates.length }), undefined, {
-        tone: 'success',
-      })
-    } finally {
-      setUpdatingAll(false)
-    }
-  }
-
   const loadingInitial =
     filter !== 'themes' && pluginsLoading && !workflowsLoaded && totalCount === 0
 
@@ -822,28 +675,33 @@ export function InstalledView({
       query,
     )
 
+  const filters = (
+    <div
+      className="mx-chips mx-chips--installed"
+      role="group"
+      aria-label={t('marketplace:v2.installedFilter')}
+    >
+      {chips.map((chip) => (
+        <button
+          key={chip.id}
+          type="button"
+          className="mx-chip"
+          aria-pressed={filter === chip.id}
+          disabled={chip.id !== 'all' && chip.count === 0}
+          onClick={() => onSubtabChange(chip.targetSubtab)}
+        >
+          <span>{chip.label}</span>
+          <small>{chip.count}</small>
+        </button>
+      ))}
+      <InstalledUpdates key={scope.hostId} workflows={allWorkflows} />
+    </div>
+  )
+
   if (filter !== 'themes' && totalCount === 0 && !query.trim()) {
     return (
       <div className="mx-installed">
-        <div
-          className="mx-chips mx-chips--installed"
-          role="group"
-          aria-label={t('marketplace:v2.installedFilter')}
-        >
-          {chips.map((chip) => (
-            <button
-              key={chip.id}
-              type="button"
-              className="mx-chip"
-              aria-pressed={filter === chip.id}
-              disabled={chip.id !== 'all' && chip.count === 0}
-              onClick={() => onSubtabChange(chip.targetSubtab)}
-            >
-              <span>{chip.label}</span>
-              <small>{chip.count}</small>
-            </button>
-          ))}
-        </div>
+        {filters}
 
         <div className="mx-empty">
           <Icon icon={PackageIcon} size={28} />
@@ -883,13 +741,6 @@ export function InstalledView({
     )
   }
 
-  const updateNames =
-    updates.length <= 3
-      ? updates.map((item) => item.name).join(', ')
-      : `${updates
-          .slice(0, 3)
-          .map((item) => item.name)
-          .join(', ')}…`
   const importSources = formatSourceList(importSummary.sourceNames, locale)
 
   return (
@@ -934,25 +785,6 @@ export function InstalledView({
         </section>
       )}
 
-      {updates.length > 0 && (
-        <div className="mx-note" role="status">
-          <Icon icon={Download01Icon} size={15} />
-          <span className="mx-note__text">
-            <b>{t('marketplace:redesign.installed.updatesCount', { count: updates.length })}</b>
-            {' · '}
-            {updateNames}
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={updatingAll}
-            onClick={() => void runUpdateAll()}
-          >
-            {t('marketplace:redesign.installed.updateAll')}
-          </Button>
-        </div>
-      )}
-
       {importSummary.total > 0 && (
         <div className="mx-note" role="status">
           <Icon icon={Search01Icon} size={15} />
@@ -976,25 +808,7 @@ export function InstalledView({
         </div>
       )}
 
-      <div
-        className="mx-chips mx-chips--installed"
-        role="group"
-        aria-label={t('marketplace:v2.installedFilter')}
-      >
-        {chips.map((chip) => (
-          <button
-            key={chip.id}
-            type="button"
-            className="mx-chip"
-            aria-pressed={filter === chip.id}
-            disabled={chip.id !== 'all' && chip.count === 0}
-            onClick={() => onSubtabChange(chip.targetSubtab)}
-          >
-            <span>{chip.label}</span>
-            <small>{chip.count}</small>
-          </button>
-        ))}
-      </div>
+      {filters}
 
       {(filter === 'all' || filter === 'plugins') && pluginsCount > 0 && (
         <section className="mx-group">

@@ -81,7 +81,6 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   ALREADY_ANSWERED,
-  type AgentOptions,
   type AgentStatus,
   type HostEvent,
   type Project,
@@ -406,6 +405,7 @@ import {
   type ReportLedger,
 } from './report-queue'
 import { resolveBotAgentSwitchSelection } from './agent-switch'
+import { specialistModel, type SpecialistCatalog } from './specialist-model'
 import { OPEN_BOT_CHAT_BRIEF_CHARS } from './tools'
 import {
   checkWebhookAuth,
@@ -962,7 +962,7 @@ export interface BotWebhookDeps {
   retryMs?: readonly number[]
 }
 
-export interface BotManagerDeps {
+export interface BotManagerDeps extends SpecialistCatalog {
   userDataPath: string
   platform: Platform
   /** Optional home directory override for extra-folder safety checks (defaults to os.homedir()). */
@@ -974,7 +974,6 @@ export interface BotManagerDeps {
   /** Registers an existing local directory as a sidebar project after explicit user confirmation. */
   addProject?(folderPath: string): Promise<Project>
   agents(): readonly AgentStatus[]
-  agentOptions?(agentId: AgentId): AgentOptions | null
   /** 触发无人值守配额保护前按需刷新本地 Agent 最新套餐额度，避免官方提前重置后仍被旧缓存误拦。 */
   refreshAgentLimits?(agentId: AgentId): Promise<void>
   /** True when `agentId` currently binds the given third-party model provider id. */
@@ -1922,21 +1921,16 @@ export class BotManager {
         return { input, scope, readOnly }
       },
       defaultModel: (bot) => {
-        const agentId = harnessOf(bot.agentId) === 'codex' ? bot.agentId : 'codex'
-        const options = this.deps.agentOptions?.(agentId)
-        const option = options?.config.find((o) => o.category === 'model')
-        if (!option || option.type !== 'select') return
-        const model = (agentId === bot.agentId ? bot.model : null) ?? option.value
-        if (typeof model === 'string' && model && option.choices?.some((c) => c.value === model))
-          return { agentId, model }
+        const { agentId } = bot
+        const model = specialistModel(this.deps, agentId, bot.model, bot)
+        if (model !== undefined) return { agentId, model }
       },
       model: (agentId, model) => {
         assertBotAgentUsable(agentId, this.deps.agents(), this.deps.settings())
-        const option = this.deps.agentOptions?.(agentId)?.config.find((o) => o.category === 'model')
-        if (!option || option.type !== 'select' || !option.choices?.some((c) => c.value === model))
+        if (specialistModel(this.deps, agentId, model) !== model)
           throw new HostError(
             'unavailable',
-            'Refresh the Codex model list and choose an available model.',
+            'This agent or model is no longer available. Refresh the Bot model list.',
           )
       },
       project: async (botId, scope) => {
@@ -12908,7 +12902,8 @@ export class BotManager {
     } finally {
       this.startingHandoffs.delete(record.id)
     }
-    if (BOT_TERMINAL_STATUSES.has(request.status)) {
+    // A fast worker can deliver while dispatch is still persisting the handoff.
+    if (request.status !== 'delivered' && BOT_TERMINAL_STATUSES.has(request.status)) {
       const message = cleanText(request.error) ?? 'The work did not start.'
       await this.settleHandoff(record, 'failed', message, true, false)
       throw new HostError('conflict', `${bot.name} could not start the work: ${message}`)

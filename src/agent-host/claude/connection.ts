@@ -1466,7 +1466,11 @@ export class ClaudeConnection implements AgentConnection {
     const previous = this.sessions.get(sessionId)
     if (previous) void this.stop(previous)
     const hidden = options.hidden
-    const bare = hidden === 'sample' || hidden === 'titles' || hidden === 'side'
+    const bare =
+      hidden === 'sample' ||
+      hidden === 'titles' ||
+      hidden === 'side' ||
+      options.personalFollowUp === true
     const sources = hidden === 'limits' || bare ? [] : USER_SOURCES
     const settings = await this.settings(cwd, sources)
     const cliPlatform: Platform =
@@ -1560,7 +1564,7 @@ export class ClaudeConnection implements AgentConnection {
     // requests and sign-ins elsewhere; a hidden session runs no hooks.
     const held = await this.hooksHeld(cwd, options, settings, !hidden)
     session.hooksHeld = !hidden && held
-    if (hidden || held) flags.disableAllHooks = true
+    if (hidden || held || options.personalFollowUp) flags.disableAllHooks = true
     if (held) {
       Object.assign(flags, settings.helpers)
       const withheld = heldEnv(settings.sources, env)
@@ -1665,7 +1669,15 @@ export class ClaudeConnection implements AgentConnection {
           ? settings.values.model.trim()
           : null),
     }
-    const servers = bare ? [] : (options.mcpServers ?? [])
+    // A specialist can receive only the document server scoped to its assignment.
+    const servers =
+      options.personalFollowUp && options.specialistArtifacts && !hidden
+        ? (options.mcpServers ?? []).filter(
+            (server) => server.type === 'http' && server.name === SERVICE_NAME,
+          )
+        : bare
+          ? []
+          : (options.mcpServers ?? [])
     const provided = new Set(servers.map((server) => server.name))
     // Additional copies in Claude Code's own config that share an endpoint under another name are
     // denied by name; never deny a name Tutti itself provides.
@@ -1800,7 +1812,7 @@ export class ClaudeConnection implements AgentConnection {
       // Hidden utility sessions and side forks get no tools or user MCP servers.
       tools: bare ? [] : { type: 'preset', preset: 'claude_code' },
       ...(bare ? { strictMcpConfig: true } : {}),
-      ...(allowedTools.length > 0 && !bare ? { allowedTools } : {}),
+      ...(allowedTools.length > 0 ? { allowedTools } : {}),
       // Tutti keeps a session in its folder: the panels, the diffs and the permission scope follow
       // that folder, and a worktree is Tutti's to make.
       ...(bare ? {} : { disallowedTools: [...WORKTREE_TOOLS] }),

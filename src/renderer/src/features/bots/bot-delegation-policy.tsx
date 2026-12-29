@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { harnessOf, type AgentId } from '@shared/agents'
+import { harnessOf } from '@shared/agents'
 import {
   DELEGATION_LIMITS,
   delegationKey,
@@ -35,6 +35,8 @@ export function BotDelegationPolicyForm({
   botId,
   home,
   policy,
+  initialModel,
+  botModels,
   disabled,
   onCancel,
   onSave,
@@ -42,14 +44,18 @@ export function BotDelegationPolicyForm({
   botId: string
   home: string | null
   policy: BotDelegationPolicy | null
+  initialModel?: Pick<BotDelegationPolicy, 'agentId' | 'model'>
+  botModels: boolean
   disabled: boolean
   onCancel?: () => void
   onSave: (policy: BotDelegationPolicy) => void
 }) {
   const { t } = useTranslation('bots', { keyPrefix: 'delegation' })
-  const agents = useBotAgentChoices(home).filter((agent) => harnessOf(agent.id) === 'codex')
-  const [agentId, setAgentId] = useState<AgentId | null>(policy?.agentId ?? null)
-  const [model, setModel] = useState(policy?.model ?? null)
+  const available = useBotAgentChoices(home)
+  const agents = botModels
+    ? available
+    : available.filter((agent) => harnessOf(agent.id) === 'codex')
+  const [engine, setEngine] = useState(initialModel)
   const [pickerOpen, setPickerOpen] = useState(false)
   const picker = useRef<HTMLDivElement>(null)
   const [categoryLines, setCategoryLines] = useState(policy?.categories.join('\n') ?? '')
@@ -82,8 +88,9 @@ export function BotDelegationPolicyForm({
     }
   }, [botId, home, reload])
 
-  const selectedAgent = agentId ?? agents[0]?.id ?? 'codex'
-  const hasModel = !!model && agents.some((agent) => agent.id === selectedAgent)
+  const selectedAgent = engine?.agentId ?? agents[0]?.id
+  const hasModel =
+    engine && (botModels || !!engine.model) && agents.some((a) => a.id === engine.agentId)
   const categories = categoryLines
     .split('\n')
     .map((line) => line.trim())
@@ -99,7 +106,7 @@ export function BotDelegationPolicyForm({
     projects: options.filter((option) => projects.some(option.matches)).map((option) => option.ref),
     tools,
     agentId: selectedAgent,
-    model,
+    model: engine?.model,
     maxRoles: Number(limits.maxRoles),
     maxConcurrent: Number(limits.maxConcurrent),
     maxDaily: Number(limits.maxDaily),
@@ -231,21 +238,20 @@ export function BotDelegationPolicyForm({
               {t('model')}
             </span>
             <div ref={picker} role="group" aria-labelledby={`${prefix}-model`}>
-              {agents.length > 0 && (
+              {agents.length > 0 && selectedAgent && (
                 <AgentModelPicker
                   surface="bot"
                   hostId={home}
                   agentId={selectedAgent}
                   agents={agents}
-                  botChoice={{ agentId: selectedAgent, model, effort: null }}
+                  botChoice={{ agentId: selectedAgent, model: engine?.model ?? null }}
                   owner={t('specialists')}
                   open={pickerOpen && !disabled}
                   onOpenChange={setPickerOpen}
                   closeOnSelect={false}
                   onBotChange={(choice) => {
-                    if (!choice.model) return
-                    setAgentId(choice.agentId)
-                    setModel(choice.model)
+                    if (!botModels && !choice.model) return
+                    setEngine({ agentId: choice.agentId, model: choice.model })
                     setPickerOpen(false)
                     picker.current?.querySelector('button')?.focus({ preventScroll: true })
                   }}

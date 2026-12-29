@@ -119,6 +119,22 @@ describe('AgentProviderManager 纯静态直连与 OpenCode 进程注入', () => 
       ANTHROPIC_MODEL: 'claude-sonnet-4-5',
     })
     expect(second.launch.claudeFlagEnv).toEqual(first.launch.claudeFlagEnv)
+
+    const pinned = {
+      agentId: 'claude-code',
+      providerId: 'magpie',
+      model: 'claude-sonnet-4-5',
+      requireBoundModel: true,
+    } as const
+    expect((await manager.prepareSessionLaunch(pinned)).model).toBe(pinned.model)
+    await expect(manager.prepareSessionLaunch({ ...pinned, model: 'missing' })).rejects.toThrow(
+      /no longer available/,
+    )
+    provider.models[0].enabled = false
+    await expect(manager.prepareSessionLaunch(pinned)).rejects.toThrow(/no longer available/)
+    provider.models[0].enabled = true
+    persisted['claude-code'] = { bindings: [] }
+    await expect(manager.prepareSessionLaunch(pinned)).rejects.toThrow(/no longer available/)
   })
 
   it('OpenCode 绑定和底层密钥变更时实时刷新 OPENCODE_CONFIG_CONTENT 镜像并触发 env 刷新回调', async () => {

@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/main/open-file.test.ts
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -135,6 +136,16 @@ describe('openLocalFile', () => {
     'site.url',
     'macro.vbs',
     'tool.jar',
+    'package.msix',
+    'PACKAGE.MSIX',
+    'suite.msixbundle',
+    'legacy.appx',
+    'legacy.appxbundle',
+    'update.appinstaller',
+    'installer.dmg',
+    'INSTALLER.DMG',
+    'package.deb',
+    'package.rpm',
   ])('rejects blocked executable or script file %s even without execute bits', async (filename) => {
     const dir = await makeTempDir()
     const file = path.join(dir, filename)
@@ -142,6 +153,38 @@ describe('openLocalFile', () => {
 
     const openPath = vi.fn(async () => '')
     await expect(openLocalFile(file, { openPath })).rejects.toThrow(/executable/i)
+    expect(openPath).not.toHaveBeenCalled()
+  })
+
+  it('blocks modern installer formats (.msix/.appx/.dmg/.deb/.rpm) across platforms and symlinks (#13130)', async () => {
+    const installers = [
+      'app.msix',
+      'app.msixbundle',
+      'app.appx',
+      'app.appxbundle',
+      'app.appinstaller',
+      'app.dmg',
+      'app.deb',
+      'app.rpm',
+    ]
+    for (const filename of installers) {
+      expect(isBlockedExecutablePath(`/tmp/${filename}`, 'linux', {})).toBe(true)
+      expect(isBlockedExecutablePath(`/Users/dev/${filename.toUpperCase()}`, 'darwin', {})).toBe(
+        true,
+      )
+      expect(
+        isBlockedExecutablePath(`C:\\Work\\${filename.toUpperCase()}. `, 'win32', { PATHEXT: '' }),
+      ).toBe(true)
+    }
+
+    const dir = await makeTempDir()
+    const target = path.join(dir, 'release.dmg')
+    const link = path.join(dir, 'readme.txt')
+    await writeFile(target, 'installer-bytes', { mode: 0o644 })
+    await symlink(target, link)
+
+    const openPath = vi.fn(async () => '')
+    await expect(openLocalFile(link, { openPath })).rejects.toThrow(/executable/i)
     expect(openPath).not.toHaveBeenCalled()
   })
 

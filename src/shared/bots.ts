@@ -1896,6 +1896,8 @@ export type BotRequestSourceKind =
 
 /** Trigger provenance attached to a BotRequest for routing, UI badges and reply delivery. */
 export interface BotRequestSource {
+  /** Preserve the external origin when routing a held run through a Bot workspace. */
+  outside?: true
   kind: BotRequestSourceKind
   /** Originating normal session and host when triggered via @Bot mention or handoff. */
   sessionId?: string

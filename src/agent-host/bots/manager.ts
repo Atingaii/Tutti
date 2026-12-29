@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/bots/manager.ts
 import { renamedProviderChoice, type ProviderModelsRenamed } from '@shared/agent-providers'
 import { withoutReplyCards } from '@shared/reply-cards'
 import { cutText } from '@shared/whole-text'
@@ -78,7 +79,13 @@ import { AvatarPackStore, type ReadPackAvatarResult } from './avatar-packs'
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { estimatedTokens, type RebuildShares } from './context-budget'
-import { realpathSync, type Stats } from 'node:fs'
+import type { Stats } from 'node:fs'
+import {
+  computeBotReadRoots,
+  computeBotWriteRoots,
+  computeBotHandoffWorkspaceAccess,
+  handoffDirectoryNote,
+} from './work-roots'
 import { realpath, rm, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -258,6 +265,9 @@ import {
   entryCeiling,
   grantLevelForTarget,
   grantLevelOfScope,
+  grantLevelOfWorkflowPermission,
+  requestedModeGrantLevel,
+  trustedDispatchSource,
   grantLevelRank,
   grantsFromAuthorizedHosts,
   hasBotMcpToolGrant,
@@ -4775,71 +4785,26 @@ export class BotManager {
     return minGrantLevel(level, ceiling)
   }
 
-  /** Expands local root paths with their resolved realpaths so symlinked grants match cleanly. */
-  private expandLocalRootPaths(rawPaths: Iterable<string>): string[] {
-    const out = new Set<string>()
-    for (const raw of rawPaths) {
-      const trimmed = raw.trim()
-      if (!trimmed) continue
-      out.add(trimmed)
-      try {
-        const resolved = realpathSync(trimmed)
-        if (resolved) out.add(resolved)
-      } catch {
-        // Keep the configured path even if the folder is temporarily unavailable.
+  private rootOptions(botId: string, sessionId: string) {
+    const bot = this.bots.get(botId)
+    return (
+      bot && {
+        bot,
+        projects: this.deps.projects(),
+        temporaryGrants: this.getTemporaryGrants(botId, sessionId),
+        platform: this.deps.platform,
       }
-    }
-    return [...out]
+    )
   }
 
-  /**
-   * Folders on this computer a Bot session may read outside its own folder: every granted local
-   * project and folder, and what the user allowed once in that session.
-   */
   readRoots(botId: string, sessionId: string): string[] {
-    const bot = this.bots.get(botId)
-    if (!bot) return []
-    const roots: string[] = []
-    const localProjects = () =>
-      this.deps
-        .projects()
-        .filter((p) => !p.missing)
-        .map((p) => p.path)
-    for (const grant of bot.grants) {
-      if (!isBotPlaceGrant(grant) || grant.hostId !== null) continue
-      if (grant.kind === 'computer') roots.push(...localProjects())
-      else roots.push(grant.path)
-    }
-    for (const once of this.getTemporaryGrants(botId, sessionId)) {
-      if (once.hostId !== null) continue
-      if (once.projectMode === 'all_projects') roots.push(...localProjects())
-      else roots.push(...once.projectPaths)
-      if (once.folderPaths?.length) roots.push(...once.folderPaths)
-    }
-    return this.expandLocalRootPaths(roots)
+    const options = this.rootOptions(botId, sessionId)
+    return options ? computeBotReadRoots(options) : []
   }
 
-  /**
-   * Local extra folders explicitly granted write/commands/full access to this Bot (never
-   * registered Git projects, which still route edits through isolated worktree sessions).
-   */
   writeRoots(botId: string, sessionId: string): string[] {
-    const bot = this.bots.get(botId)
-    if (!bot) return []
-    const roots: string[] = []
-    for (const grant of bot.grants) {
-      if (grant.kind !== 'folder' || grant.hostId !== null) continue
-      if (grantLevelRank(grant.level) >= grantLevelRank('write')) {
-        roots.push(grant.path)
-      }
-    }
-    for (const once of this.getTemporaryGrants(botId, sessionId)) {
-      if (once.hostId !== null || !once.folderPaths?.length) continue
-      if (grantLevelRank(once.level ?? 'read') >= grantLevelRank('write')) {
-        roots.push(...once.folderPaths)
-      }
-    }
-    return this.expandLocalRootPaths(roots)
+    const options = this.rootOptions(botId, sessionId)
+    return options ? computeBotWriteRoots(options) : []
   }
 
   /** Whether `canonical` is the workspace directory of any Bot on this host. */
@@ -13133,8 +13098,29 @@ export class BotManager {
         title: job.title,
         prompt: [
           this.handoffPrompt(record, params),
+          ...(!params.specialist && !bot.roomOf
+            ? [
+                handoffDirectoryNote(
+                  computeBotHandoffWorkspaceAccess({
+                    bot,
+                    workspaceDir: this.storage.workspaceDir(bot.id),
+                    projects: this.deps.projects(),
+                    level: minGrantLevel(
+                      job.callerLevel,
+                      this.workspaceBaseLevel(
+                        bot,
+                        botDefaultChat(bot)?.sessionId ?? bot.mainSessionId,
+                      ),
+                    ),
+                    platform: this.deps.platform,
+                  }),
+                ),
+              ]
+            : []),
           ...(constraints.length ? ['Current requirements: ' + JSON.stringify(constraints)] : []),
-        ].join('\n'),
+        ]
+          .filter(Boolean)
+          .join('\n'),
         ...(params.specialist
           ? {
               level: assignment?.follow?.level ?? ('read' as const),
@@ -13471,6 +13457,7 @@ export class BotManager {
 
   /** Who a dispatch comes from, for its ceiling; a main turn answering a hand-off is that hand-off. */
   private entryOf(bot: Bot, source: BotRequestSource | undefined, fromMain: boolean): BotEntry {
+    if (source?.outside) return { kind: 'external' }
     const outside = this.outsideChatOf(bot, source?.sessionId)
     if (outside) {
       const binding = bot.channels?.[outside.channel!.channelKey]
@@ -13833,6 +13820,9 @@ export class BotManager {
     const source: BotRequestSource | undefined = parent
       ? {
           kind: parent.source.kind,
+          ...(this.isRequestFromOutside(parent) && trustedDispatchSource(parent.source.kind)
+            ? { outside: true as const }
+            : {}),
           sessionId: params.parentSessionId,
           hostId: null,
           ...(parent.source.channelTitle ? { channelTitle: parent.source.channelTitle } : {}),
@@ -13956,10 +13946,13 @@ export class BotManager {
     const entry = this.entryOf(freshBot, source, fromMainChat)
     const callerLevel = this.ownerCallerLevel(entry, source, parent, callerSessionId)
     const effectiveGrant = callerLevel !== null ? maxGrantLevel(granted, callerLevel) : granted
+    const trustedRoutine = source?.kind === 'routine' && entry.kind === 'owner' && !source.outside
+    const modeLevel = trustedRoutine ? requestedModeGrantLevel(agentId, params.mode) : null
     const level = minGrantLevel(
       effectiveGrant,
       entryCeiling(entry),
       params.level,
+      modeLevel,
       parent ? (parent.level ?? grantLevelOfScope(parent.scope.level)) : null,
     )
     const scope = scopeOfLevel(level === 'full' ? 'commands' : level)
@@ -13978,9 +13971,8 @@ export class BotManager {
       await this.assertUnattendedPlanQuota(bot, agentId, model, source, fromMain, parent)
     }
 
-    // Only the owner's personal conversation may narrow its session further with an explicit mode.
     const requestedMode =
-      fromMain &&
+      (fromMain || (modeLevel && grantLevelRank(modeLevel) <= grantLevelRank(level))) &&
       !this.outsideChatOf(freshBot, source?.sessionId) &&
       typeof params.mode === 'string' &&
       params.mode.trim() !== ''
@@ -14754,7 +14746,11 @@ export class BotManager {
     let cur: BotRequest | undefined = request
     while (cur && !seen.has(cur.id)) {
       seen.add(cur.id)
-      if (!isOwnerBotSource(cur.source.kind) && cur.source.kind !== 'handoff') return true
+      if (
+        cur.source.outside ||
+        (!isOwnerBotSource(cur.source.kind) && cur.source.kind !== 'handoff')
+      )
+        return true
       if (bot && this.outsideChatOf(bot, cur.source.sessionId)) return true
       cur = cur.parentRequestId ? this.requests.get(cur.parentRequestId) : undefined
     }
@@ -15083,7 +15079,8 @@ export class BotManager {
         : specialist
           ? { specialist: specialist.tools }
           : {}),
-      sourceKind: fromOutside && request.source.kind === 'main' ? 'channel' : request.source.kind,
+      sourceKind:
+        fromOutside && trustedDispatchSource(request.source.kind) ? 'channel' : request.source.kind,
       visibility: request.workspace
         ? 'bot_private'
         : (request.visibility ?? botDefaultWorkVisibility(bot)),
@@ -15095,8 +15092,9 @@ export class BotManager {
       extraFolder: request.extraFolder,
     })
     request.worktree = useWorktree
-    const launchRequestedMode =
-      botRef.sourceKind === 'main' ? (request.requestedMode ?? null) : null
+    const launchRequestedMode = trustedDispatchSource(botRef.sourceKind)
+      ? (request.requestedMode ?? null)
+      : null
     const writer = this.writesFiles(request)
     if (writer) this.launchingWriters.add(request.id)
     let launched = false
@@ -15204,7 +15202,7 @@ export class BotManager {
         launched = true
       } else {
         const remotePermissionMode =
-          botRef.sourceKind === 'main' && level !== 'read'
+          trustedDispatchSource(botRef.sourceKind) && level !== 'read'
             ? workflowPermissionOfGrantLevel(level)
             : level === 'full'
               ? ('full-access' as const)
@@ -17082,6 +17080,17 @@ export class BotManager {
     return facts
   }
 
+  private outsideRoutine(routine: Routine): boolean {
+    // Older imported records can carry an external hold even without a live channel.
+    return (
+      'hold' in routine &&
+      !!routine.hold &&
+      typeof routine.hold === 'object' &&
+      'outside' in routine.hold &&
+      routine.hold.outside === true
+    )
+  }
+
   /** Prepares a Routine run assigned to a Bot: enforces pause & scope ceiling and prepends ROLE.md. */
   async prepareRoutineRun(
     botId: string,
@@ -17089,6 +17098,8 @@ export class BotManager {
   ): Promise<
     | {
         ok: true
+        level?: BotGrantLevel
+        workspace?: boolean
         scope: PermissionScope
         prompt: string
         agentId?: AgentId
@@ -17244,7 +17255,21 @@ export class BotManager {
       granted = best
       isExtraFolder = level === null
     }
-    const capped = minGrantLevel(granted, grantLevelOfScope(routine.scope.level))
+    const workspace = routine.projectPath === null
+    const outside = this.outsideRoutine(routine)
+    const requested =
+      routine.permissionMode && !outside
+        ? grantLevelOfWorkflowPermission(routine.permissionMode)
+        : null
+    const scopeLevel = grantLevelOfScope(routine.scope.level)
+    const canRunFull =
+      requested === 'full' && scopeLevel === 'commands' && !this.deps.settings().strictPermissions
+    const capped = minGrantLevel(
+      workspace && canRunFull ? this.workspaceBaseLevel(bot, bot.mainSessionId) : granted,
+      canRunFull ? 'full' : scopeLevel,
+      requested,
+      outside ? 'read' : null,
+    )
     const scope: PermissionScope = {
       level: scopeLevelOf(capped === 'full' ? 'commands' : capped),
       web: routine.scope.web,
@@ -17265,6 +17290,9 @@ export class BotManager {
     return {
       ok: true,
       scope,
+      level: capped,
+      workspace,
+      ...(workspace ? { folder: await this.storage.ensureWorkspace(bot.id) } : {}),
       prompt: `${header}\n\n${routine.prompt}`,
       agentId: routine.agentId,
       worktree,
@@ -17276,7 +17304,8 @@ export class BotManager {
         homeHostId: null,
         botName: bot.name,
         botHandle: bot.handle,
-        sourceKind: 'routine',
+        sourceKind: outside ? 'channel' : 'routine',
+        ...(workspace ? { visibility: 'bot_private' as const } : {}),
       },
     }
   }
@@ -17289,6 +17318,8 @@ export class BotManager {
     sessionId: string
     projectPath: string
     scope: PermissionScope
+    level?: BotGrantLevel
+    workspace?: boolean
     agentId: AgentId
     worktree?: boolean
     branch?: string | null
@@ -17309,6 +17340,7 @@ export class BotManager {
       prompt: params.routine.prompt,
       source: {
         kind: 'routine',
+        ...(this.outsideRoutine(params.routine) ? { outside: true as const } : {}),
         routineId: params.routine.id,
         ...(params.routine.reportMode ? { reportMode: params.routine.reportMode } : {}),
         runId: params.run.id,
@@ -17325,7 +17357,8 @@ export class BotManager {
       agentId: params.agentId,
       model: typeof modelValue === 'string' ? modelValue : null,
       scope: params.scope,
-      level: grantLevelOfScope(params.scope.level),
+      level: params.level ?? grantLevelOfScope(params.scope.level),
+      ...(params.workspace ? { workspace: true, visibility: 'bot_private' as const } : {}),
       worktree: params.worktree ?? false,
       branch: params.branch ?? null,
       sessionId: params.sessionId,

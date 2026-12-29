@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/main/executable-path.ts
 // Opens an existing local regular file in the system's default app. Untrusted paths from the
 // renderer are checked before Electron's shell.openPath runs so directories, missing files,
 // network shares, and executable programs or scripts cannot be launched by mistake.
@@ -26,6 +27,11 @@ const BLOCKED_EXTENSIONS = new Set([
   '.msi',
   '.msp',
   '.msu',
+  '.msix',
+  '.msixbundle',
+  '.appx',
+  '.appxbundle',
+  '.appinstaller',
   '.scr',
   '.pif',
   '.vbs',
@@ -46,7 +52,7 @@ const BLOCKED_EXTENSIONS = new Set([
   '.scf',
   '.gadget',
   '.application',
-  // macOS app bundles, launchers, installers, scripts, and internet location shortcuts
+  // macOS app bundles, launchers, installers, configuration profiles, scripts, and internet location shortcuts
   '.app',
   '.command',
   '.tool',
@@ -54,6 +60,8 @@ const BLOCKED_EXTENSIONS = new Set([
   '.workflow',
   '.pkg',
   '.mpkg',
+  '.dmg',
+  '.mobileconfig',
   '.osx',
   '.terminal',
   '.scpt',
@@ -61,6 +69,7 @@ const BLOCKED_EXTENSIONS = new Set([
   '.applescript',
   '.inetloc',
   '.webloc',
+  '.fileloc',
   // Unix/Linux/cross-platform shell scripts, launchers, and binaries
   '.sh',
   '.bash',
@@ -71,6 +80,8 @@ const BLOCKED_EXTENSIONS = new Set([
   '.fish',
   '.desktop',
   '.appimage',
+  '.deb',
+  '.rpm',
   '.run',
   '.bin',
   '.jar',
@@ -78,8 +89,9 @@ const BLOCKED_EXTENSIONS = new Set([
   '.url',
 ])
 
-// On Windows, .js defaults to Windows Script Host (wscript.exe), which executes the file directly.
-const WINDOWS_EXTRA_BLOCKED_EXTENSIONS = new Set(['.js'])
+// On Windows, these default to Windows Script Host (wscript.exe), HTML Help (hh.exe), or the
+// Python launcher/interpreter, which execute the file directly instead of opening an editor.
+const WINDOWS_EXTRA_BLOCKED_EXTENSIONS = new Set(['.js', '.chm', '.py', '.pyw', '.pyc', '.pyz'])
 
 export interface OpenLocalFileOptions {
   platform?: Platform

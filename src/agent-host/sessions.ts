@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/agent-host/sessions.ts
 // Live sessions: the authoritative thread state, prompts, permissions, cancellation, the
 // session lifecycle, sub-sessions, and the session index.
 
@@ -258,6 +259,7 @@ import {
   botWorktreeForLevel,
   grantLevelOfScope,
   grantLevelOfWorkflowPermission,
+  trustedDispatchSource,
   minGrantLevel,
   scopeLevelOf,
   scopeOfLevel,
@@ -18889,7 +18891,7 @@ ${bounded}
       role?: string
       /** Permission ceiling enforced on this session (e.g. remote Bot work sessions). */
       scope?: PermissionScope
-      /** Optional owner-only permission preset for remote Bot work sessions (`bot.sourceKind === 'main'`). */
+      /** Permission preset for owner and trusted scheduled work. */
       permissionMode?: WorkflowPermissionMode | null
       /** Bot ownership metadata for remote Bot work sessions (`origin: 'bot_work'`). */
       bot?: BotSessionRef
@@ -19000,7 +19002,9 @@ ${bounded}
       params.registerProject === false
         ? undefined
         : (parentRecord?.projectOwner ?? this.projectOwnerOf(projectPath, within))
-    const ownerBotTier = params.bot?.sourceKind === 'main' ? (params.permissionMode ?? null) : null
+    const ownerBotTier = trustedDispatchSource(params.bot?.sourceKind)
+      ? (params.permissionMode ?? null)
+      : null
     let worktree: WorktreeRecord | undefined
     let newWorktree = false
     if (existingWorktree !== undefined) {
@@ -19095,7 +19099,9 @@ ${bounded}
     live.used = true
     if (params.language !== undefined) live.titleLanguage = params.language
     const rawRequestedMode =
-      params.bot?.sourceKind === 'main' && typeof options.mode === 'string' ? options.mode : null
+      trustedDispatchSource(params.bot?.sourceKind) && typeof options.mode === 'string'
+        ? options.mode
+        : null
     if (params.bot && ownerBotTier !== null) {
       this.configureScopedOrTieredPermission(live, {
         agentId: params.agentId,
@@ -26862,6 +26868,15 @@ ${bounded}
     this.touch(live.id)
 
     if (prevPid === nextPid) {
+      if (
+        provider &&
+        (live.thread.session.status === 'failed' || live.thread.session.status === 'auth_required')
+      ) {
+        await this.letGo(live)
+        live.failure = null
+        this.update(live, { status: 'closed', error: null })
+        this.save(live)
+      }
       if (provider && live.connection && prev?.model !== provider.model) {
         const sameWireProtocol =
           !prev?.protocol || !provider.protocol || prev.protocol === provider.protocol
@@ -27032,8 +27047,14 @@ ${bounded}
     const hasTurns = live.thread.order.some((id) => live.thread.byId[id]?.kind === 'user')
     const canRecoverWithProvider =
       (status === 'failed' || status === 'auth_required') &&
-      providerChanged &&
-      (!hasTurns || sameProtocol || !this.isProviderHandoffWhileRunning(live, prev, provider))
+      ((providerChanged &&
+        (!hasTurns || sameProtocol || !this.isProviderHandoffWhileRunning(live, prev, provider))) ||
+        (provider &&
+          prev &&
+          !providerChanged &&
+          (status === 'failed' ||
+            prev.model !== provider.model ||
+            prev.protocol !== provider.protocol)))
     if (!canSend(status) && !canRecoverWithProvider) throw busyError(status)
     live.pendingProviderSwitch = null
     return this.applyProviderSwitch(live, provider, sameProtocol)

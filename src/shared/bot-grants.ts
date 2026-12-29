@@ -1,3 +1,4 @@
+// Adapted from https://github.com/KettuAI/Kettu/blob/v0.2.0/src/shared/bot-grants.ts
 // What a Bot may touch and how far: grants, entry ceilings and the level a session runs at.
 
 import {
@@ -16,7 +17,15 @@ import {
   type BotSshGrantLevel,
   type BotTemporaryGrant,
 } from './bots'
-import type { ModeRank, WorkflowPermissionMode } from './permission-modes'
+import { harnessOf, type AgentId } from './agents'
+import {
+  isRankedHarness,
+  isWorkflowPermissionMode,
+  normalizeModeAlias,
+  permissionModeRank,
+  type ModeRank,
+  type WorkflowPermissionMode,
+} from './permission-modes'
 import type { Platform } from './platform'
 import type { PermissionScope } from './routines'
 
@@ -55,6 +64,24 @@ export function maxGrantLevel(
 
 function maxLevel(a: BotGrantLevel | null, b: BotGrantLevel): BotGrantLevel {
   return a === null || RANK[b] > RANK[a] ? b : a
+}
+
+export function trustedDispatchSource(kind: BotRequestSourceKind | undefined): boolean {
+  return kind === 'main' || kind === 'routine'
+}
+
+export function requestedModeGrantLevel(
+  agentId: AgentId,
+  requested?: string | null,
+): BotGrantLevel | null {
+  const mode = requested?.trim()
+  if (!mode) return null
+  if (isWorkflowPermissionMode(mode)) return grantLevelOfWorkflowPermission(mode)
+  const harness = harnessOf(agentId)
+  if (!isRankedHarness(harness)) return null
+  const rank = permissionModeRank(harness, normalizeModeAlias(harness, mode))
+  if (rank === null) return null
+  return rank === 4 ? 'full' : rank === 3 ? 'commands' : rank === 2 ? 'write' : 'read'
 }
 
 /** Maps a 4-tier workflow permission mode to the corresponding Bot grant level. */
